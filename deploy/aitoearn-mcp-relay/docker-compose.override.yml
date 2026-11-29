@@ -1,0 +1,4 @@
+services:
+  aitoearn-server:
+    volumes:
+      - ./mcp-relay-patch/channels.mcp.service.js:/app/apps/aitoearn-server/src/core/channels/mcp/channels.mcp.service.js:ro
