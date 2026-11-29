@@ -110,7 +110,11 @@ def aggregate_flow_status(tasks: list[dict[str, Any]]) -> str:
     statuses = [int(task.get("status", 0) or 0) for task in tasks]
     if all(status == 1 for status in statuses):
         return "published"
-    if any(status == -1 for status in statuses) and all(status == -1 for status in statuses):
+    if all(status == 9 for status in statuses):
+        return "canceled"
+    if any(status == -1 for status in statuses) and all(
+        status == -1 for status in statuses
+    ):
         return "failed"
     if any(status in {2, 4, 7, 8} for status in statuses):
         return "publishing"
@@ -162,7 +166,9 @@ async def accounts() -> dict[str, Any]:
 async def drafts(
     q: str = Query(default="", max_length=200),
     type: Literal["", "video", "image"] = "",
-    status: Literal["", "draft", "queued", "publishing", "published", "failed"] = "",
+    status: Literal[
+        "", "draft", "queued", "publishing", "published", "failed", "canceled"
+    ] = "",
     limit: int = Query(default=60, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -327,6 +333,33 @@ async def publish_draft(draft_id: str, payload: PublishRequest) -> dict[str, Any
             detail="TikTok 图文发布至少需要 2 张图片；当前版本先支持视频发布",
         )
 
+    media_url = draft.get("publish_asset_url")
+    if not media_url:
+        media_path = settings.media_dir / draft["stored_filename"]
+        if not media_path.is_file():
+            raise HTTPException(status_code=422, detail="素材文件不存在，请重新上传")
+        try:
+            asset = await client.upload_publish_asset(
+                media_path,
+                draft["original_filename"],
+                draft.get("mime_type"),
+            )
+        except AiToEarnError as exc:
+            update_draft(
+                settings.db_path,
+                draft_id,
+                {"status": "failed", "publish_error": str(exc)},
+            )
+            raise HTTPException(
+                status_code=exc.status_code, detail=error_detail(exc)
+            ) from exc
+        media_url = asset["url"]
+        update_draft(
+            settings.db_path,
+            draft_id,
+            {"publish_asset_id": asset["id"], "publish_asset_url": media_url},
+        )
+
     flow_id = f"ops-{draft_id[:10]}-{uuid4().hex[:12]}"
     publish_at = payload.publish_at or datetime.now(timezone.utc)
     if publish_at.tzinfo is None:
@@ -350,12 +383,7 @@ async def publish_draft(draft_id: str, payload: PublishRequest) -> dict[str, Any
         "content": {
             "title": title,
             "body": caption_body,
-            "media": [
-                {
-                    "url": f"{settings.public_base_url}/media/{draft['stored_filename']}",
-                    "options": {},
-                }
-            ],
+            "media": [{"url": media_url, "options": {}}],
         },
         "publishAt": publish_at.isoformat(),
         "items": items,
@@ -406,8 +434,23 @@ async def refresh_publish_status(draft_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="该素材还没有发布任务")
     try:
         result = await client.get_publish_flow(flow_id)
-    except AiToEarnError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    except AiToEarnError as flow_error:
+        try:
+            records = await client.list_publish_records()
+        except AiToEarnError:
+            raise HTTPException(
+                status_code=flow_error.status_code,
+                detail=error_detail(flow_error),
+            ) from flow_error
+        matching_records = [
+            record for record in records if record.get("flowId") == flow_id
+        ]
+        if not matching_records:
+            raise HTTPException(
+                status_code=flow_error.status_code,
+                detail=error_detail(flow_error),
+            ) from flow_error
+        result = {"tasks": matching_records, "records": matching_records}
     tasks = result.get("tasks", [])
     work_links = [task.get("workLink") for task in tasks if task.get("workLink")]
     errors = [task.get("errorMsg") for task in tasks if task.get("errorMsg")]

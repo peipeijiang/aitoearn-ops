@@ -50,6 +50,7 @@ const statusLabels = {
   publishing: "发布中",
   published: "已发布",
   failed: "失败",
+  canceled: "已取消",
 };
 
 function escapeHTML(value) {

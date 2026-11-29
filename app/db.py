@@ -53,6 +53,8 @@ def init_db(path: Path) -> None:
                 status TEXT NOT NULL DEFAULT 'draft',
                 publish_flow_id TEXT,
                 publish_record_id TEXT,
+                publish_asset_id TEXT,
+                publish_asset_url TEXT,
                 publish_account_ids_json TEXT NOT NULL DEFAULT '[]',
                 publish_at TEXT,
                 work_link TEXT,
@@ -69,6 +71,12 @@ def init_db(path: Path) -> None:
                 ON drafts(status);
             """
         )
+        columns = {
+            row["name"] for row in conn.execute("PRAGMA table_info(drafts)").fetchall()
+        }
+        for column in ("publish_asset_id", "publish_asset_url"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE drafts ADD COLUMN {column} TEXT")
 
 
 def _decode_draft(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -179,6 +187,8 @@ def update_draft(path: Path, draft_id: str, values: dict[str, Any]) -> dict[str,
         "status",
         "publish_flow_id",
         "publish_record_id",
+        "publish_asset_id",
+        "publish_asset_url",
         "publish_account_ids_json",
         "publish_at",
         "work_link",

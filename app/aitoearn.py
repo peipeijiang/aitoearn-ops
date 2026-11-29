@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import re
 from pathlib import Path
 from typing import Any
 
+import anyio
 import httpx
 
 from .config import Settings
@@ -104,6 +106,52 @@ class AiToEarnClient:
             raise AiToEarnError("AiToEarn 发布接口返回格式异常", payload=data)
         return data
 
+    async def upload_publish_asset(
+        self, path: Path, filename: str, content_type: str | None
+    ) -> dict[str, str]:
+        sign = await self._request(
+            "POST",
+            "/assets/uploadSign",
+            json_body={
+                "filename": filename,
+                "type": "publishMedia",
+                "size": path.stat().st_size,
+            },
+        )
+        if not isinstance(sign, dict):
+            raise AiToEarnError("AiToEarn 素材上传签名返回格式异常", payload=sign)
+        asset_id = sign.get("id")
+        upload_url = sign.get("uploadUrl")
+        asset_url = sign.get("url")
+        if not all(
+            isinstance(value, str) and value
+            for value in (asset_id, upload_url, asset_url)
+        ):
+            raise AiToEarnError("AiToEarn 素材上传签名缺少必要字段", payload=sign)
+
+        media_type = (
+            content_type
+            or mimetypes.guess_type(filename)[0]
+            or "application/octet-stream"
+        )
+
+        def put_file() -> None:
+            try:
+                with path.open("rb") as file_handle:
+                    with httpx.Client(timeout=600) as http:
+                        response = http.put(
+                            upload_url,
+                            content=file_handle,
+                            headers={"Content-Type": media_type},
+                        )
+                        response.raise_for_status()
+            except (OSError, httpx.HTTPError) as exc:
+                raise AiToEarnError(f"上传素材到 AiToEarn 失败：{exc}") from exc
+
+        await anyio.to_thread.run_sync(put_file)
+        await self._request("POST", f"/assets/{asset_id}/confirm", json_body={})
+        return {"id": asset_id, "url": asset_url}
+
     async def get_publish_flow(self, flow_id: str) -> dict[str, Any]:
         data = await self._request(
             "GET", f"/v2/channels/publish/flows/{flow_id}"
@@ -111,6 +159,12 @@ class AiToEarnClient:
         if not isinstance(data, dict):
             raise AiToEarnError("AiToEarn Flow 查询返回格式异常", payload=data)
         return data
+
+    async def list_publish_records(self) -> list[dict[str, Any]]:
+        data = await self._request("GET", "/v2/channels/publish/records")
+        if not isinstance(data, list):
+            raise AiToEarnError("AiToEarn 发布记录返回格式异常", payload=data)
+        return [item for item in data if isinstance(item, dict)]
 
     async def generate_copy(
         self,

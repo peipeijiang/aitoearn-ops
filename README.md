@@ -80,7 +80,7 @@ PIP_INDEX_URL=https://pypi.org/simple ./install.sh
 | `AITOEARN_AI_BASE` | `http://aitoearn-ai:3010` | AiToEarn AI 服务 |
 | `AITOEARN_TOKEN_FILE` | `/run/aitoearn/token.txt` | 自建实例长期令牌 |
 | `AITOEARN_AI_MODEL` | `DeepSeek-V4.1-Flash` | 模型内部名称 |
-| `OPS_PUBLIC_BASE_URL` | `http://152.136.42.128:8080/ops` | TikTok 后端拉取素材的公开地址 |
+| `OPS_PUBLIC_BASE_URL` | `http://152.136.42.128:8080/ops` | 浏览器访问与素材预览地址 |
 | `OPS_MAX_UPLOAD_BYTES` | `1073741824` | 单文件上限，默认 1 GiB |
 | `OPS_REQUEST_TIMEOUT` | `90` | AiToEarn 请求超时秒数 |
 
@@ -136,7 +136,7 @@ git pull
 - 当前发布版本面向 TikTok 视频账号。
 - TikTok 图文要求一次至少 2 张图，当前单素材草稿不会提交图文，避免无效任务。
 - 返回“已入队”只表示 AiToEarn 接受了发布 Flow；最终发布成功以刷新后的任务状态和作品链接为准。
-- 素材 URL 必须能被 AiToEarn 容器访问。使用 IP 部署时，`OPS_PUBLIC_BASE_URL` 必须写公网 IP，不能写 `127.0.0.1`。
+- 发布前 Ops 会自动把草稿上传到 AiToEarn 素材库。Relay 账号发布时，AiToEarn 会继续把素材转存到 Relay，避免外链域名校验和回源失败。
 
 ## 卸载
 
