@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _int_env(name: str, default: int) -> int:
+    value = os.getenv(name, str(default))
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path = Path(os.getenv("OPS_DATA_DIR", "/data"))
+    aitoearn_api_base: str = os.getenv(
+        "AITOEARN_API_BASE", "http://aitoearn-server:3002"
+    ).rstrip("/")
+    aitoearn_ai_base: str = os.getenv(
+        "AITOEARN_AI_BASE", "http://aitoearn-ai:3010"
+    ).rstrip("/")
+    aitoearn_token_file: Path = Path(
+        os.getenv("AITOEARN_TOKEN_FILE", "/run/aitoearn/token.txt")
+    )
+    public_base_url: str = os.getenv(
+        "OPS_PUBLIC_BASE_URL", "http://152.136.42.128:8080/ops"
+    ).rstrip("/")
+    ai_model: str = os.getenv("AITOEARN_AI_MODEL", "DeepSeek-V4.1-Flash")
+    max_upload_bytes: int = _int_env("OPS_MAX_UPLOAD_BYTES", 1024 * 1024 * 1024)
+    request_timeout_seconds: float = float(os.getenv("OPS_REQUEST_TIMEOUT", "90"))
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "ops.sqlite3"
+
+    @property
+    def media_dir(self) -> Path:
+        return self.data_dir / "media"
+
+    @property
+    def thumbnail_dir(self) -> Path:
+        return self.data_dir / "thumbnails"
+
+
+settings = Settings()
+

@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@contextmanager
+def connect(path: Path) -> Iterator[sqlite3.Connection]:
+    conn = sqlite3.connect(path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS drafts (
+                id TEXT PRIMARY KEY,
+                original_filename TEXT NOT NULL,
+                stored_filename TEXT NOT NULL,
+                thumbnail_filename TEXT,
+                mime_type TEXT NOT NULL,
+                media_type TEXT NOT NULL CHECK (media_type IN ('video', 'image')),
+                size_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                width INTEGER,
+                height INTEGER,
+                duration_seconds REAL,
+                title TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                notes TEXT NOT NULL DEFAULT '',
+                locale TEXT NOT NULL DEFAULT 'es-MX',
+                status TEXT NOT NULL DEFAULT 'draft',
+                publish_flow_id TEXT,
+                publish_record_id TEXT,
+                publish_account_ids_json TEXT NOT NULL DEFAULT '[]',
+                publish_at TEXT,
+                work_link TEXT,
+                publish_error TEXT,
+                last_ai_model TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_drafts_created_at
+                ON drafts(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_drafts_sha256
+                ON drafts(sha256);
+            CREATE INDEX IF NOT EXISTS idx_drafts_status
+                ON drafts(status);
+            """
+        )
+
+
+def _decode_draft(row: sqlite3.Row | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    item = dict(row)
+    item["tags"] = json.loads(item.pop("tags_json") or "[]")
+    item["publish_account_ids"] = json.loads(
+        item.pop("publish_account_ids_json") or "[]"
+    )
+    return item
+
+
+def list_drafts(
+    path: Path,
+    *,
+    query: str = "",
+    media_type: str = "",
+    status: str = "",
+    limit: int = 60,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if query:
+        clauses.append(
+            "(title LIKE ? OR body LIKE ? OR tags_json LIKE ? OR notes LIKE ? OR original_filename LIKE ?)"
+        )
+        needle = f"%{query}%"
+        params.extend([needle] * 5)
+    if media_type in {"video", "image"}:
+        clauses.append("media_type = ?")
+        params.append(media_type)
+    if status:
+        clauses.append("status = ?")
+        params.append(status)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with connect(path) as conn:
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM drafts {where}", params
+        ).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT * FROM drafts {where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+    return [item for row in rows if (item := _decode_draft(row))], total
+
+
+def get_draft(path: Path, draft_id: str) -> dict[str, Any] | None:
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM drafts WHERE id = ?", (draft_id,)
+        ).fetchone()
+    return _decode_draft(row)
+
+
+def get_draft_by_hash(path: Path, sha256: str) -> dict[str, Any] | None:
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT * FROM drafts WHERE sha256 = ? ORDER BY created_at DESC LIMIT 1",
+            (sha256,),
+        ).fetchone()
+    return _decode_draft(row)
+
+
+def insert_draft(path: Path, values: dict[str, Any]) -> dict[str, Any]:
+    now = utc_now()
+    row = {
+        "id": values["id"],
+        "original_filename": values["original_filename"],
+        "stored_filename": values["stored_filename"],
+        "thumbnail_filename": values.get("thumbnail_filename"),
+        "mime_type": values["mime_type"],
+        "media_type": values["media_type"],
+        "size_bytes": values["size_bytes"],
+        "sha256": values["sha256"],
+        "width": values.get("width"),
+        "height": values.get("height"),
+        "duration_seconds": values.get("duration_seconds"),
+        "title": values.get("title", ""),
+        "body": values.get("body", ""),
+        "tags_json": json.dumps(values.get("tags", []), ensure_ascii=False),
+        "notes": values.get("notes", ""),
+        "locale": values.get("locale", "es-MX"),
+        "status": "draft",
+        "created_at": now,
+        "updated_at": now,
+    }
+    columns = ", ".join(row)
+    placeholders = ", ".join("?" for _ in row)
+    with connect(path) as conn:
+        conn.execute(
+            f"INSERT INTO drafts ({columns}) VALUES ({placeholders})",
+            list(row.values()),
+        )
+    result = get_draft(path, row["id"])
+    assert result is not None
+    return result
+
+
+def update_draft(path: Path, draft_id: str, values: dict[str, Any]) -> dict[str, Any] | None:
+    allowed = {
+        "title",
+        "body",
+        "tags_json",
+        "notes",
+        "locale",
+        "status",
+        "publish_flow_id",
+        "publish_record_id",
+        "publish_account_ids_json",
+        "publish_at",
+        "work_link",
+        "publish_error",
+        "last_ai_model",
+    }
+    clean = {key: value for key, value in values.items() if key in allowed}
+    if not clean:
+        return get_draft(path, draft_id)
+    clean["updated_at"] = utc_now()
+    assignments = ", ".join(f"{key} = ?" for key in clean)
+    with connect(path) as conn:
+        conn.execute(
+            f"UPDATE drafts SET {assignments} WHERE id = ?",
+            [*clean.values(), draft_id],
+        )
+    return get_draft(path, draft_id)
+
+
+def delete_draft(path: Path, draft_id: str) -> dict[str, Any] | None:
+    existing = get_draft(path, draft_id)
+    if existing is None:
+        return None
+    with connect(path) as conn:
+        conn.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
+    return existing
+

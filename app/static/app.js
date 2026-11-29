@@ -1,0 +1,539 @@
+const state = {
+  drafts: [],
+  accounts: [],
+  meta: null,
+  selected: null,
+  filter: "all",
+  query: "",
+  uploading: false,
+};
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+const elements = {
+  grid: $("#draft-grid"),
+  empty: $("#empty-state"),
+  search: $("#search-input"),
+  dropzone: $("#dropzone"),
+  fileInput: $("#file-input"),
+  uploadProgress: $("#upload-progress"),
+  uploadBar: $("#upload-progress i"),
+  dialog: $("#editor-dialog"),
+  close: $("#editor-close"),
+  preview: $("#editor-media"),
+  facts: $("#file-facts"),
+  status: $("#editor-status"),
+  title: $("#draft-title"),
+  body: $("#draft-body"),
+  tags: $("#draft-tags"),
+  notes: $("#creative-notes"),
+  locale: $("#copy-locale"),
+  accounts: $("#accounts-list"),
+  accountCount: $("#account-count"),
+  privacy: $("#privacy-select"),
+  scheduleMode: $("#schedule-mode"),
+  scheduleAt: $("#schedule-at"),
+  save: $("#save-button"),
+  publish: $("#publish-button"),
+  generate: $("#generate-button"),
+  refresh: $("#refresh-button"),
+  remove: $("#delete-button"),
+  error: $("#editor-error"),
+  toastRegion: $("#toast-region"),
+  aiModel: $("#ai-model-label"),
+};
+
+const statusLabels = {
+  draft: "待发布",
+  queued: "已入队",
+  publishing: "发布中",
+  published: "已发布",
+  failed: "失败",
+};
+
+function escapeHTML(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: {
+      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(options.headers || {}),
+    },
+  });
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const detail = payload?.detail;
+    const message = typeof detail === "string" ? detail : detail?.message || `请求失败（${response.status}）`;
+    throw new Error(message);
+  }
+  return payload;
+}
+
+function toast(message, kind = "success") {
+  const item = document.createElement("div");
+  item.className = `toast${kind === "error" ? " is-error" : ""}`;
+  item.textContent = message;
+  elements.toastRegion.append(item);
+  window.setTimeout(() => item.remove(), 4200);
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return "—";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value >= 10 || unit === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unit]}`;
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds)) return "";
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function formatDate(value) {
+  if (!value) return "—";
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+}
+
+function statusPill(status) {
+  return `<span class="status-pill" data-status="${escapeHTML(status)}">${escapeHTML(statusLabels[status] || status)}</span>`;
+}
+
+function parseTags(value) {
+  return [...new Set(value.split(/[\s,，]+/).map((tag) => tag.trim()).filter(Boolean))];
+}
+
+function tagText(tags) {
+  return (tags || []).map((tag) => (String(tag).startsWith("#") ? String(tag) : `#${tag}`)).join(" ");
+}
+
+function apiFilter() {
+  if (state.filter === "video") return { type: "video" };
+  if (state.filter === "draft") return { status: "draft" };
+  if (state.filter === "published") return { status: "published" };
+  return {};
+}
+
+async function loadDrafts() {
+  const params = new URLSearchParams({ limit: "80" });
+  if (state.query) params.set("q", state.query);
+  Object.entries(apiFilter()).forEach(([key, value]) => params.set(key, value));
+  try {
+    const payload = await api(`api/drafts?${params}`);
+    state.drafts = payload.items;
+    renderDrafts();
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+async function loadAccounts() {
+  try {
+    const payload = await api("api/accounts");
+    state.accounts = payload.items || [];
+    elements.accountCount.textContent = state.accounts.length
+      ? `${state.accounts.length} 个 TikTok 账号可用`
+      : "没有可用的 TikTok 账号";
+  } catch (error) {
+    elements.accountCount.textContent = "账号读取失败";
+    toast(error.message, "error");
+  }
+  renderAccounts();
+}
+
+async function loadMeta() {
+  try {
+    state.meta = await api("api/meta");
+    elements.aiModel.textContent = state.meta.ai_model;
+    $("#max-size-label").textContent = `${state.meta.max_upload_mb} MB`;
+  } catch (error) {
+    toast(error.message, "error");
+  }
+}
+
+function renderDrafts() {
+  elements.grid.innerHTML = state.drafts
+    .map((draft, index) => {
+      const thumb = draft.thumbnail_url
+        ? `<img src="${escapeHTML(draft.thumbnail_url)}" alt="" loading="lazy" />`
+        : `<div class="no-thumb">${draft.media_type === "video" ? "VIDEO" : "IMAGE"}</div>`;
+      const duration = draft.media_type === "video" && draft.duration_seconds
+        ? `<span class="duration">${escapeHTML(formatDuration(draft.duration_seconds))}</span>`
+        : "";
+      const tags = (draft.tags || []).slice(0, 3).map((tag) => `<span>${escapeHTML(tag)}</span>`).join("");
+      return `
+        <button class="draft-card" data-draft-id="${escapeHTML(draft.id)}" style="animation-delay:${Math.min(index * 28, 240)}ms">
+          <div class="card-media">
+            ${thumb}
+            ${statusPill(draft.status)}
+            ${duration}
+          </div>
+          <div class="card-body">
+            <div class="card-copy">
+              <div class="card-title">${escapeHTML(draft.title || draft.original_filename)}</div>
+              <p class="card-subtitle">${escapeHTML(draft.body || draft.notes || "尚未生成发布文案")}</p>
+            </div>
+            <div class="card-tags">${tags}</div>
+            <div class="card-meta"><span>${escapeHTML(draft.media_type === "video" ? "视频" : "图片")} · ${escapeHTML(formatBytes(draft.size_bytes))}</span><span>${escapeHTML(formatDate(draft.created_at))}</span></div>
+          </div>
+        </button>`;
+    })
+    .join("");
+  elements.empty.hidden = state.drafts.length > 0;
+  elements.grid.hidden = state.drafts.length === 0;
+  renderSummary();
+}
+
+function renderSummary() {
+  const counts = { total: state.drafts.length, draft: 0, active: 0, published: 0 };
+  for (const draft of state.drafts) {
+    if (draft.status === "draft") counts.draft += 1;
+    if (draft.status === "queued" || draft.status === "publishing") counts.active += 1;
+    if (draft.status === "published") counts.published += 1;
+  }
+  $("#metric-total").textContent = counts.total;
+  $("#metric-ready").textContent = counts.draft;
+  $("#metric-active").textContent = counts.active;
+  $("#metric-published").textContent = counts.published;
+}
+
+function renderAccounts(selectedIds = []) {
+  if (!state.accounts.length) {
+    elements.accounts.innerHTML = `<p class="account-empty">请先在 AiToEarn 绑定 TikTok 账号。</p>`;
+    return;
+  }
+  const selected = new Set(selectedIds.length ? selectedIds : [state.accounts[0].id]);
+  elements.accounts.innerHTML = state.accounts
+    .map((account) => `
+      <label class="account-option">
+        <input type="checkbox" value="${escapeHTML(account.id)}" ${selected.has(account.id) ? "checked" : ""} />
+        <img class="account-avatar" src="${escapeHTML(account.avatar || "")}" alt="" />
+        <span><strong>${escapeHTML(account.nickname || account.account || "TikTok")}</strong><small>@${escapeHTML(account.account || "—")} · ${escapeHTML(String(account.fansCount ?? 0))} 粉丝</small></span>
+      </label>`)
+    .join("");
+}
+
+function findDraft(id) {
+  return state.drafts.find((draft) => draft.id === id) || state.selected;
+}
+
+function setEditorError(message = "") {
+  elements.error.hidden = !message;
+  elements.error.textContent = message;
+}
+
+function setButtonBusy(button, label, busy) {
+  if (!button.dataset.originalHtml) button.dataset.originalHtml = button.innerHTML;
+  button.disabled = busy;
+  button.innerHTML = busy ? label : button.dataset.originalHtml;
+}
+
+async function openEditor(id) {
+  const draft = findDraft(id);
+  if (!draft) return;
+  state.selected = draft;
+  setEditorError();
+  elements.title.value = draft.title || "";
+  elements.body.value = draft.body || "";
+  elements.tags.value = tagText(draft.tags);
+  elements.notes.value = draft.notes || "";
+  elements.locale.value = draft.locale || "es-MX";
+  elements.status.outerHTML = statusPill(draft.status).replace("class=\"status-pill\"", "id=\"editor-status\" class=\"status-pill\"");
+  elements.status = $("#editor-status");
+  elements.refresh.hidden = !draft.publish_flow_id || draft.status === "published";
+  elements.privacy.value = "PUBLIC_TO_EVERYONE";
+  elements.scheduleMode.value = "now";
+  elements.scheduleAt.value = "";
+  elements.scheduleAt.hidden = true;
+
+  const media = draft.media_type === "video"
+    ? `<video src="${escapeHTML(draft.media_url)}" poster="${escapeHTML(draft.thumbnail_url || "")}" controls preload="metadata"></video>`
+    : `<img src="${escapeHTML(draft.media_url)}" alt="${escapeHTML(draft.title || "素材预览")}" />`;
+  elements.preview.innerHTML = media;
+  elements.facts.innerHTML = `
+    <div><dt>原文件</dt><dd title="${escapeHTML(draft.original_filename)}">${escapeHTML(draft.original_filename)}</dd></div>
+    <div><dt>格式</dt><dd>${escapeHTML(draft.media_type === "video" ? "视频" : "图片")} · ${escapeHTML(formatBytes(draft.size_bytes))}</dd></div>
+    <div><dt>尺寸</dt><dd>${draft.width && draft.height ? `${draft.width} × ${draft.height}` : "—"}</dd></div>
+    <div><dt>时长</dt><dd>${draft.duration_seconds ? formatDuration(draft.duration_seconds) : "—"}</dd></div>`;
+  renderAccounts(draft.publish_account_ids || []);
+  if (draft.work_link) {
+    elements.refresh.hidden = false;
+    elements.refresh.dataset.workLink = draft.work_link;
+  }
+  if (!elements.dialog.open) elements.dialog.showModal();
+}
+
+function currentFormPayload() {
+  return {
+    title: elements.title.value.trim(),
+    body: elements.body.value.trim(),
+    tags: parseTags(elements.tags.value),
+    notes: elements.notes.value.trim(),
+    locale: elements.locale.value,
+  };
+}
+
+async function saveSelected(quiet = false) {
+  if (!state.selected) return null;
+  setButtonBusy(elements.save, "保存中…", true);
+  try {
+    const draft = await api(`api/drafts/${state.selected.id}`, {
+      method: "PATCH",
+      body: JSON.stringify(currentFormPayload()),
+    });
+    state.selected = draft;
+    const index = state.drafts.findIndex((item) => item.id === draft.id);
+    if (index >= 0) state.drafts[index] = draft;
+    if (!quiet) toast("已保存");
+    return draft;
+  } catch (error) {
+    setEditorError(error.message);
+    toast(error.message, "error");
+    return null;
+  } finally {
+    setButtonBusy(elements.save, "保存中…", false);
+  }
+}
+
+async function generateCopy() {
+  if (!state.selected) return;
+  setButtonBusy(elements.generate, "正在生成…", true);
+  setEditorError();
+  try {
+    const result = await api(`api/drafts/${state.selected.id}/ai`, {
+      method: "POST",
+      body: JSON.stringify({
+        notes: elements.notes.value.trim(),
+        locale: elements.locale.value,
+        model: state.meta?.ai_model || null,
+        tag_count: 5,
+      }),
+    });
+    elements.title.value = result.title || "";
+    elements.body.value = result.body || "";
+    elements.tags.value = tagText(result.tags);
+    await saveSelected(true);
+    toast(`文案已由 ${result.model} 生成并保存`);
+  } catch (error) {
+    setEditorError(error.message);
+  } finally {
+    setButtonBusy(elements.generate, "正在生成…", false);
+  }
+}
+
+async function publishSelected() {
+  if (!state.selected) return;
+  const accountIds = $$('#accounts-list input[type="checkbox"]:checked').map((input) => input.value);
+  if (!accountIds.length) {
+    setEditorError("请至少选择一个 TikTok 账号");
+    return;
+  }
+  let publishAt = null;
+  if (elements.scheduleMode.value === "later") {
+    if (!elements.scheduleAt.value) {
+      setEditorError("请选择定时发布时间");
+      return;
+    }
+    publishAt = new Date(elements.scheduleAt.value).toISOString();
+  }
+  setEditorError();
+  const saved = await saveSelected(true);
+  if (!saved) return;
+  setButtonBusy(elements.publish, "提交中…", true);
+  try {
+    const payload = await api(`api/drafts/${state.selected.id}/publish`, {
+      method: "POST",
+      body: JSON.stringify({
+        account_ids: accountIds,
+        publish_at: publishAt,
+        privacy: elements.privacy.value,
+        ...currentFormPayload(),
+      }),
+    });
+    state.selected = payload.item;
+    const index = state.drafts.findIndex((item) => item.id === payload.item.id);
+    if (index >= 0) state.drafts[index] = payload.item;
+    elements.status.outerHTML = statusPill(payload.item.status).replace("class=\"status-pill\"", "id=\"editor-status\" class=\"status-pill\"");
+    elements.status = $("#editor-status");
+    elements.refresh.hidden = false;
+    toast(publishAt ? "已提交定时发布任务" : "已提交发布任务");
+    renderDrafts();
+  } catch (error) {
+    setEditorError(error.message);
+  } finally {
+    setButtonBusy(elements.publish, "提交中…", false);
+  }
+}
+
+async function refreshSelected() {
+  if (!state.selected) return;
+  setButtonBusy(elements.refresh, "查询中…", true);
+  try {
+    const payload = await api(`api/drafts/${state.selected.id}/refresh`, { method: "POST" });
+    state.selected = payload.item;
+    const index = state.drafts.findIndex((item) => item.id === payload.item.id);
+    if (index >= 0) state.drafts[index] = payload.item;
+    elements.status.outerHTML = statusPill(payload.item.status).replace("class=\"status-pill\"", "id=\"editor-status\" class=\"status-pill\"");
+    elements.status = $("#editor-status");
+    if (payload.item.work_link) {
+      toast(`作品已发布：${payload.item.work_link}`);
+    } else {
+      toast(statusLabels[payload.item.status] || "状态已更新");
+    }
+    renderDrafts();
+  } catch (error) {
+    setEditorError(error.message);
+  } finally {
+    setButtonBusy(elements.refresh, "查询中…", false);
+  }
+}
+
+async function removeSelected() {
+  if (!state.selected) return;
+  const title = state.selected.title || state.selected.original_filename;
+  if (!window.confirm(`从素材库删除“${title}”？已发布作品不会受影响。`)) return;
+  const originalLabel = elements.remove.textContent;
+  elements.remove.disabled = true;
+  elements.remove.textContent = "删除中…";
+  try {
+    await api(`api/drafts/${state.selected.id}`, { method: "DELETE" });
+    state.drafts = state.drafts.filter((item) => item.id !== state.selected.id);
+    state.selected = null;
+    elements.dialog.close();
+    renderDrafts();
+    toast("素材已从素材库移除");
+  } catch (error) {
+    toast(error.message, "error");
+    elements.remove.disabled = false;
+    elements.remove.textContent = originalLabel;
+  }
+}
+
+function uploadFile(file) {
+  if (!file || state.uploading) return;
+  state.uploading = true;
+  elements.uploadProgress.hidden = false;
+  elements.uploadBar.style.width = "0%";
+  elements.dropzone.setAttribute("aria-busy", "true");
+  const form = new FormData();
+  form.append("file", file);
+  form.append("locale", "es-MX");
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "api/drafts");
+  xhr.upload.addEventListener("progress", (event) => {
+    if (event.lengthComputable) elements.uploadBar.style.width = `${Math.round((event.loaded / event.total) * 100)}%`;
+  });
+  xhr.addEventListener("load", async () => {
+    state.uploading = false;
+    elements.dropzone.removeAttribute("aria-busy");
+    window.setTimeout(() => { elements.uploadProgress.hidden = true; }, 500);
+    let payload;
+    try { payload = JSON.parse(xhr.responseText); } catch { payload = {}; }
+    if (xhr.status < 200 || xhr.status >= 300) {
+      const detail = payload?.detail;
+      toast(typeof detail === "string" ? detail : detail?.message || "上传失败", "error");
+      return;
+    }
+    if (payload.duplicate) {
+      toast("文件已存在，已为你打开原素材");
+    } else {
+      toast("素材已上传");
+    }
+    await loadDrafts();
+    openEditor(payload.item.id);
+  });
+  xhr.addEventListener("error", () => {
+    state.uploading = false;
+    elements.dropzone.removeAttribute("aria-busy");
+    elements.uploadProgress.hidden = true;
+    toast("上传连接中断", "error");
+  });
+  xhr.send(form);
+}
+
+let searchTimer;
+elements.search.addEventListener("input", () => {
+  state.query = elements.search.value.trim();
+  window.clearTimeout(searchTimer);
+  searchTimer = window.setTimeout(loadDrafts, 220);
+});
+
+$$(".filter").forEach((button) => {
+  button.addEventListener("click", () => {
+    $$(".filter").forEach((item) => item.classList.toggle("is-active", item === button));
+    state.filter = button.dataset.filter;
+    loadDrafts();
+  });
+});
+
+elements.grid.addEventListener("click", (event) => {
+  const card = event.target.closest("[data-draft-id]");
+  if (card) openEditor(card.dataset.draftId);
+});
+
+elements.dropzone.addEventListener("click", () => elements.fileInput.click());
+elements.dropzone.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    elements.fileInput.click();
+  }
+});
+elements.fileInput.addEventListener("change", () => {
+  uploadFile(elements.fileInput.files?.[0]);
+  elements.fileInput.value = "";
+});
+["dragenter", "dragover"].forEach((type) => elements.dropzone.addEventListener(type, (event) => {
+  event.preventDefault();
+  elements.dropzone.classList.add("is-dragging");
+}));
+["dragleave", "drop"].forEach((type) => elements.dropzone.addEventListener(type, (event) => {
+  event.preventDefault();
+  elements.dropzone.classList.remove("is-dragging");
+}));
+elements.dropzone.addEventListener("drop", (event) => uploadFile(event.dataTransfer?.files?.[0]));
+
+elements.close.addEventListener("click", () => elements.dialog.close());
+elements.dialog.addEventListener("click", (event) => {
+  if (event.target === elements.dialog) elements.dialog.close();
+});
+elements.save.addEventListener("click", () => saveSelected());
+elements.generate.addEventListener("click", generateCopy);
+elements.publish.addEventListener("click", publishSelected);
+elements.refresh.addEventListener("click", refreshSelected);
+elements.remove.addEventListener("click", removeSelected);
+elements.scheduleMode.addEventListener("change", () => {
+  elements.scheduleAt.hidden = elements.scheduleMode.value !== "later";
+  if (elements.scheduleMode.value === "later" && !elements.scheduleAt.value) {
+    const next = new Date(Date.now() + 60 * 60 * 1000);
+    next.setSeconds(0, 0);
+    const offset = next.getTimezoneOffset();
+    elements.scheduleAt.value = new Date(next.getTime() - offset * 60_000).toISOString().slice(0, 16);
+  }
+});
+
+Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
+

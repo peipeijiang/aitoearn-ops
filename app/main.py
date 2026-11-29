@@ -1,0 +1,445 @@
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .aitoearn import AiToEarnClient, AiToEarnError, normalize_tags
+from .config import settings
+from .db import (
+    delete_draft,
+    get_draft,
+    get_draft_by_hash,
+    init_db,
+    insert_draft,
+    list_drafts,
+    update_draft,
+    utc_now,
+)
+from .media import commit_media, inspect_media, stage_upload
+
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("aitoearn-ops")
+client = AiToEarnClient(settings)
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.media_dir.mkdir(parents=True, exist_ok=True)
+    settings.thumbnail_dir.mkdir(parents=True, exist_ok=True)
+    init_db(settings.db_path)
+    yield
+
+
+app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+class DraftPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=160)
+    body: str | None = Field(default=None, max_length=1800)
+    tags: list[str] | None = None
+    notes: str | None = Field(default=None, max_length=3000)
+    locale: Literal["es-MX", "zh-CN", "en-US"] | None = None
+
+
+class AiRequest(BaseModel):
+    notes: str = Field(default="", max_length=3000)
+    locale: Literal["es-MX", "zh-CN", "en-US"] = "es-MX"
+    model: str | None = None
+    tag_count: int = Field(default=5, ge=1, le=12)
+
+
+class PublishRequest(BaseModel):
+    account_ids: list[str] = Field(min_length=1, max_length=20)
+    publish_at: datetime | None = None
+    privacy: Literal[
+        "PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"
+    ] = "PUBLIC_TO_EVERYONE"
+    title: str | None = Field(default=None, max_length=160)
+    body: str | None = Field(default=None, max_length=1800)
+    tags: list[str] | None = None
+
+
+def public_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    item = dict(draft)
+    item["media_url"] = f"{settings.public_base_url}/media/{draft['stored_filename']}"
+    item["thumbnail_url"] = (
+        f"{settings.public_base_url}/media/thumbnails/{draft['thumbnail_filename']}"
+        if draft.get("thumbnail_filename")
+        else None
+    )
+    return item
+
+
+def require_draft(draft_id: str) -> dict[str, Any]:
+    draft = get_draft(settings.db_path, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="素材不存在")
+    return draft
+
+
+def error_detail(exc: AiToEarnError) -> dict[str, Any]:
+    return {
+        "message": str(exc),
+        "upstream": exc.payload if isinstance(exc.payload, dict) else None,
+    }
+
+
+def combined_caption(body: str, tags: list[str]) -> str:
+    body_text = body.strip()
+    tags_text = " ".join(normalize_tags(tags))
+    return "\n".join(part for part in [body_text, tags_text] if part)
+
+
+def aggregate_flow_status(tasks: list[dict[str, Any]]) -> str:
+    if not tasks:
+        return "queued"
+    statuses = [int(task.get("status", 0) or 0) for task in tasks]
+    if all(status == 1 for status in statuses):
+        return "published"
+    if any(status == -1 for status in statuses) and all(status == -1 for status in statuses):
+        return "failed"
+    if any(status in {2, 4, 7, 8} for status in statuses):
+        return "publishing"
+    return "queued"
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+async def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "service": "aitoearn-ops",
+        "data_dir": str(settings.data_dir),
+        "public_base_url": settings.public_base_url,
+        "ai_model": settings.ai_model,
+    }
+
+
+@app.get("/api/meta")
+async def meta() -> dict[str, Any]:
+    return {
+        "ai_model": settings.ai_model,
+        "max_upload_mb": round(settings.max_upload_bytes / 1024 / 1024),
+        "locales": [
+            {"value": "es-MX", "label": "墨西哥西语"},
+            {"value": "zh-CN", "label": "简体中文"},
+            {"value": "en-US", "label": "英语"},
+        ],
+    }
+
+
+@app.get("/api/accounts")
+async def accounts() -> dict[str, Any]:
+    try:
+        items = await client.list_accounts()
+    except AiToEarnError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    return {
+        "items": [item for item in items if item.get("type") == "tiktok"],
+        "unsupported": [item for item in items if item.get("type") != "tiktok"],
+    }
+
+
+@app.get("/api/drafts")
+async def drafts(
+    q: str = Query(default="", max_length=200),
+    type: Literal["", "video", "image"] = "",
+    status: Literal["", "draft", "queued", "publishing", "published", "failed"] = "",
+    limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    items, total = list_drafts(
+        settings.db_path,
+        query=q.strip(),
+        media_type=type,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
+    return {"items": [public_draft(item) for item in items], "total": total}
+
+
+@app.get("/api/drafts/{draft_id}")
+async def draft_detail(draft_id: str) -> dict[str, Any]:
+    return public_draft(require_draft(draft_id))
+
+
+@app.post("/api/drafts", status_code=201)
+async def upload_draft(
+    file: Annotated[UploadFile, File()],
+    title: Annotated[str, Form()] = "",
+    notes: Annotated[str, Form()] = "",
+    locale: Annotated[str, Form()] = "es-MX",
+) -> dict[str, Any]:
+    if locale not in {"es-MX", "zh-CN", "en-US"}:
+        raise HTTPException(status_code=422, detail="不支持的语言")
+    try:
+        staged = await stage_upload(
+            file.file,
+            file.filename or "upload",
+            file.content_type,
+            settings.data_dir,
+            settings.max_upload_bytes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    duplicate = get_draft_by_hash(settings.db_path, staged.sha256)
+    if duplicate is not None:
+        staged.temp_path.unlink(missing_ok=True)
+        return {"item": public_draft(duplicate), "duplicate": True}
+
+    draft_id = uuid4().hex
+    stored_filename, thumbnail_filename = commit_media(
+        staged, settings.media_dir, settings.thumbnail_dir
+    )
+    media_path = settings.media_dir / stored_filename
+    thumbnail_path = settings.thumbnail_dir / f"{draft_id}.jpg"
+    width, height, duration = await inspect_media(
+        media_path, staged.media_type, thumbnail_path
+    )
+    if staged.media_type == "video" and thumbnail_path.exists():
+        final_thumb = settings.thumbnail_dir / f"{staged.sha256[:24]}.jpg"
+        thumbnail_path.replace(final_thumb)
+        thumbnail_filename = final_thumb.name
+
+    clean_title = title.strip()[:160] or Path(staged.original_filename).stem[:160]
+    item = insert_draft(
+        settings.db_path,
+        {
+            "id": draft_id,
+            "original_filename": staged.original_filename,
+            "stored_filename": stored_filename,
+            "thumbnail_filename": thumbnail_filename,
+            "mime_type": staged.mime_type,
+            "media_type": staged.media_type,
+            "size_bytes": staged.size_bytes,
+            "sha256": staged.sha256,
+            "width": width,
+            "height": height,
+            "duration_seconds": duration,
+            "title": clean_title,
+            "notes": notes.strip()[:3000],
+            "locale": locale,
+        },
+    )
+    return {"item": public_draft(item), "duplicate": False}
+
+
+@app.patch("/api/drafts/{draft_id}")
+async def patch_draft(draft_id: str, payload: DraftPatch) -> dict[str, Any]:
+    require_draft(draft_id)
+    values: dict[str, Any] = {}
+    data = payload.model_dump(exclude_unset=True)
+    for key in ("title", "body", "notes", "locale"):
+        if key in data:
+            values[key] = (data[key] or "").strip()
+    if "tags" in data:
+        values["tags_json"] = json.dumps(
+            normalize_tags(data["tags"] or []), ensure_ascii=False
+        )
+    item = update_draft(settings.db_path, draft_id, values)
+    if item is None:
+        raise HTTPException(status_code=404, detail="素材不存在")
+    return public_draft(item)
+
+
+@app.delete("/api/drafts/{draft_id}")
+async def remove_draft(draft_id: str) -> dict[str, Any]:
+    item = delete_draft(settings.db_path, draft_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="素材不存在")
+    return {"deleted": True, "id": draft_id}
+
+
+@app.post("/api/drafts/{draft_id}/ai")
+async def generate_copy(draft_id: str, payload: AiRequest) -> dict[str, Any]:
+    draft = require_draft(draft_id)
+    model = payload.model or settings.ai_model
+    try:
+        result = await client.generate_copy(
+            model=model,
+            filename=draft["original_filename"],
+            media_type=draft["media_type"],
+            notes=payload.notes or draft.get("notes", ""),
+            locale=payload.locale,
+            tag_count=payload.tag_count,
+        )
+    except AiToEarnError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    update_draft(
+        settings.db_path,
+        draft_id,
+        {"last_ai_model": model, "notes": payload.notes[:3000], "locale": payload.locale},
+    )
+    return result
+
+
+@app.post("/api/drafts/{draft_id}/publish")
+async def publish_draft(draft_id: str, payload: PublishRequest) -> dict[str, Any]:
+    draft = require_draft(draft_id)
+    if draft.get("status") in {"queued", "publishing"}:
+        raise HTTPException(status_code=409, detail="该素材已有发布任务正在处理中")
+
+    title = payload.title if payload.title is not None else draft.get("title", "")
+    body = payload.body if payload.body is not None else draft.get("body", "")
+    tags = payload.tags if payload.tags is not None else draft.get("tags", [])
+    title = title.strip()
+    body = body.strip()
+    tags = normalize_tags(tags)
+    if not title and not body:
+        raise HTTPException(status_code=422, detail="请先填写标题或正文")
+
+    try:
+        available = await client.list_accounts()
+    except AiToEarnError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    account_map = {item["id"]: item for item in available}
+    selected = []
+    for account_id in dict.fromkeys(payload.account_ids):
+        account = account_map.get(account_id)
+        if account is None:
+            raise HTTPException(status_code=422, detail=f"账号不存在：{account_id}")
+        if account.get("type") != "tiktok":
+            raise HTTPException(status_code=422, detail="当前版本只开放 TikTok 账号")
+        selected.append(account)
+    if draft["media_type"] == "image" and len(payload.account_ids) > 0:
+        raise HTTPException(
+            status_code=422,
+            detail="TikTok 图文发布至少需要 2 张图片；当前版本先支持视频发布",
+        )
+
+    flow_id = f"ops-{draft_id[:10]}-{uuid4().hex[:12]}"
+    publish_at = payload.publish_at or datetime.now(timezone.utc)
+    if publish_at.tzinfo is None:
+        publish_at = publish_at.replace(tzinfo=timezone.utc)
+    caption_body = combined_caption(body, tags)
+    items = []
+    for account in selected:
+        items.append(
+            {
+                "platform": "tiktok",
+                "accountId": account["id"],
+                "option": {
+                    "privacy_level": payload.privacy,
+                    "source": "FILE_UPLOAD",
+                    "is_aigc": False,
+                },
+            }
+        )
+    flow_body = {
+        "flowId": flow_id,
+        "content": {
+            "title": title,
+            "body": caption_body,
+            "media": [
+                {
+                    "url": f"{settings.public_base_url}/media/{draft['stored_filename']}",
+                    "options": {},
+                }
+            ],
+        },
+        "publishAt": publish_at.isoformat(),
+        "items": items,
+    }
+    update_draft(
+        settings.db_path,
+        draft_id,
+        {
+            "title": title,
+            "body": body,
+            "tags_json": json.dumps(tags, ensure_ascii=False),
+            "publish_flow_id": flow_id,
+            "publish_account_ids_json": json.dumps([a["id"] for a in selected]),
+            "publish_at": publish_at.isoformat(),
+            "publish_error": None,
+            "work_link": None,
+            "status": "queued",
+            "updated_at": utc_now(),
+        },
+    )
+    try:
+        result = await client.create_publish_flow(flow_body)
+    except AiToEarnError as exc:
+        update_draft(
+            settings.db_path,
+            draft_id,
+            {"status": "failed", "publish_error": str(exc)},
+        )
+        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    returned_flow_id = str(result.get("flowId") or flow_id)
+    item = update_draft(
+        settings.db_path,
+        draft_id,
+        {
+            "publish_flow_id": returned_flow_id,
+            "status": aggregate_flow_status(result.get("tasks", [])),
+        },
+    )
+    assert item is not None
+    return {"item": public_draft(item), "flow": result}
+
+
+@app.post("/api/drafts/{draft_id}/refresh")
+async def refresh_publish_status(draft_id: str) -> dict[str, Any]:
+    draft = require_draft(draft_id)
+    flow_id = draft.get("publish_flow_id")
+    if not flow_id:
+        raise HTTPException(status_code=409, detail="该素材还没有发布任务")
+    try:
+        result = await client.get_publish_flow(flow_id)
+    except AiToEarnError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
+    tasks = result.get("tasks", [])
+    work_links = [task.get("workLink") for task in tasks if task.get("workLink")]
+    errors = [task.get("errorMsg") for task in tasks if task.get("errorMsg")]
+    item = update_draft(
+        settings.db_path,
+        draft_id,
+        {
+            "status": aggregate_flow_status(tasks),
+            "work_link": work_links[0] if work_links else None,
+            "publish_error": errors[0] if errors else None,
+        },
+    )
+    assert item is not None
+    return {"item": public_draft(item), "flow": result}
+
+
+@app.api_route("/media/thumbnails/{filename}", methods=["GET", "HEAD"])
+async def thumbnail(filename: str) -> FileResponse:
+    if "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=404)
+    path = settings.thumbnail_dir / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.api_route("/media/{filename}", methods=["GET", "HEAD"])
+async def media(filename: str) -> FileResponse:
+    if "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=404)
+    path = settings.media_dir / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000"})
+

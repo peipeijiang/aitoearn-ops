@@ -1,0 +1,36 @@
+services:
+  aitoearn-ops:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.cloud.tencent.com/pypi/simple}
+    container_name: aitoearn-ops
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - aitoearn_init-data:/run/aitoearn:ro
+    networks:
+      - aitoearn-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/api/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+networks:
+  aitoearn-network:
+    name: aitoearn-network
+    external: true
+
+volumes:
+  aitoearn_init-data:
+    name: aitoearn_init-data
+    external: true
+
