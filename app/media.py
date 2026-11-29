@@ -155,6 +155,47 @@ async def inspect_media(
     return width, height, duration
 
 
+async def extract_video_frames(
+    path: Path,
+    frame_dir: Path,
+    stem: str,
+    duration: float | None,
+    count: int = 5,
+) -> list[Path]:
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    existing = sorted(frame_dir.glob(f"{stem}-frame-*.jpg"))
+    if len(existing) >= min(count, 3):
+        return existing[:count]
+
+    for item in existing:
+        item.unlink(missing_ok=True)
+
+    safe_duration = max(float(duration or 0), 0.8)
+    frame_count = max(1, min(count, int(safe_duration / 0.8) or 1))
+    fps = frame_count / safe_duration
+    pattern = frame_dir / f"{stem}-frame-%02d.jpg"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            get_ffmpeg_exe(),
+            "-y",
+            "-i",
+            str(path),
+            "-vf",
+            f"fps={fps:.6f},scale='min(720,iw)':-2",
+            "-frames:v",
+            str(frame_count),
+            "-q:v",
+            "4",
+            str(pattern),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await proc.communicate()
+    except Exception:
+        pass
+    return sorted(frame_dir.glob(f"{stem}-frame-*.jpg"))[:count]
+
+
 def commit_media(
     upload: StagedUpload,
     media_dir: Path,

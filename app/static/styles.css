@@ -170,7 +170,16 @@ h1 span { color: var(--orange); }
 .ai-orb { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: var(--orange); color: white; font-size: 11px; font-weight: 800; box-shadow: 0 8px 18px rgba(239,90,47,.22); }
 .ai-controls { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .ai-controls label { display: grid; gap: 6px; color: var(--muted); font-size: 10px; }
+.ai-select-grid { display: grid; grid-template-columns: repeat(2, minmax(120px, 1fr)); gap: 10px; flex: 1; }
 .ai-controls select, .publish-options select { border: 1px solid var(--line); border-radius: 10px; padding: 8px 28px 8px 10px; background: var(--white); color: var(--ink); font-size: 12px; }
+.ai-insight { margin-top: 15px; padding: 13px 14px; border: 1px solid rgba(28,27,25,.08); border-radius: 13px; background: rgba(255,253,249,.72); }
+.ai-insight-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-insight-heading strong { font-size: 11px; }
+.ai-insight-heading span { color: var(--muted); font-size: 9px; }
+.ai-insight p { margin: 8px 0 0; color: #5f5a52; font-size: 11px; line-height: 1.65; }
+.ai-title-options { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; }
+.ai-title-option { border: 1px solid rgba(239,90,47,.2); border-radius: 999px; padding: 7px 10px; background: #fff8f4; color: var(--orange-dark); font-size: 10px; line-height: 1.35; text-align: left; }
+.ai-title-option:hover, .ai-title-option.is-selected { border-color: var(--orange); background: var(--orange); color: white; }
 .field-label { display: flex; align-items: center; justify-content: space-between; margin: 17px 0 8px; font-size: 12px; font-weight: 680; }
 .field-label span { color: var(--muted); font-size: 10px; font-weight: 400; }
 .text-input, textarea, .ai-panel textarea { width: 100%; border: 1px solid var(--line); border-radius: 12px; outline: none; background: #fbf8f3; color: var(--ink); font-size: 13px; transition: border-color .2s, background .2s; }
@@ -256,6 +265,7 @@ button:disabled { cursor: wait; opacity: .55; transform: none !important; }
   .editor-heading h2 { font-size: 28px; }
   .editor-heading .status-pill { margin-right: 0; }
   .ai-controls { align-items: stretch; flex-direction: column; }
+  .ai-select-grid { grid-template-columns: 1fr 1fr; }
   .publish-options { grid-template-columns: 1fr; }
   .editor-actions { align-items: stretch; flex-direction: column-reverse; }
   .action-group { display: grid; grid-template-columns: 1fr 1fr; }

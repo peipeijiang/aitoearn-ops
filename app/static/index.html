@@ -100,19 +100,38 @@
           <section class="ai-panel">
             <div class="ai-panel-title">
               <span class="ai-orb">AI</span>
-              <div><strong>一键生成文案</strong><small id="ai-model-label">DeepSeek</small></div>
+              <div><strong>看懂画面再写文案</strong><small id="ai-model-label">DeepSeek · 多帧视觉识别</small></div>
             </div>
             <label class="field-label" for="creative-notes">创作说明 <span>可选，越具体越好</span></label>
             <textarea id="creative-notes" rows="2" placeholder="例如：圣诞氛围，数码相机，面向墨西哥年轻女性"></textarea>
             <div class="ai-controls">
-              <label>语言
-                <select id="copy-locale">
-                  <option value="es-MX">墨西哥西语</option>
-                  <option value="zh-CN">简体中文</option>
-                  <option value="en-US">英语</option>
-                </select>
-              </label>
-              <button class="secondary-button" id="generate-button"><span>✦</span> 生成标题与标签</button>
+              <div class="ai-select-grid">
+                <label>语言
+                  <select id="copy-locale">
+                    <option value="es-MX">墨西哥西语</option>
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en-US">英语</option>
+                  </select>
+                </label>
+                <label>表达风格
+                  <select id="copy-tone">
+                    <option value="auto">自动匹配画面</option>
+                    <option value="natural">自然分享</option>
+                    <option value="curiosity">悬念钩子</option>
+                    <option value="humor">轻松幽默</option>
+                    <option value="conversion">种草收藏</option>
+                  </select>
+                </label>
+              </div>
+              <button class="secondary-button" id="generate-button"><span>✦</span> 识别画面并生成</button>
+            </div>
+            <div class="ai-insight" id="ai-insight" hidden>
+              <div class="ai-insight-heading">
+                <strong>画面识别</strong>
+                <span id="ai-frame-label"></span>
+              </div>
+              <p id="ai-visual-summary"></p>
+              <div class="ai-title-options" id="ai-title-options"></div>
             </div>
           </section>
 

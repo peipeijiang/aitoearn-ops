@@ -25,7 +25,7 @@ from .db import (
     update_draft,
     utc_now,
 )
-from .media import commit_media, inspect_media, stage_upload
+from .media import commit_media, extract_video_frames, inspect_media, stage_upload
 
 
 logging.basicConfig(level=logging.INFO)
@@ -58,8 +58,12 @@ class DraftPatch(BaseModel):
 class AiRequest(BaseModel):
     notes: str = Field(default="", max_length=3000)
     locale: Literal["es-MX", "zh-CN", "en-US"] = "es-MX"
+    tone: Literal["auto", "natural", "curiosity", "humor", "conversion"] = "auto"
     model: str | None = None
     tag_count: int = Field(default=5, ge=1, le=12)
+    title: str = Field(default="", max_length=160)
+    body: str = Field(default="", max_length=1800)
+    tags: list[str] = Field(default_factory=list)
 
 
 class PublishRequest(BaseModel):
@@ -280,21 +284,60 @@ async def remove_draft(draft_id: str) -> dict[str, Any]:
 async def generate_copy(draft_id: str, payload: AiRequest) -> dict[str, Any]:
     draft = require_draft(draft_id)
     model = payload.model or settings.ai_model
+    image_urls: list[str] = []
+    if draft["media_type"] == "video":
+        media_path = settings.media_dir / draft["stored_filename"]
+        if media_path.is_file():
+            frames = await extract_video_frames(
+                media_path,
+                settings.thumbnail_dir,
+                draft["sha256"][:24],
+                draft.get("duration_seconds"),
+            )
+            image_urls = [
+                f"{settings.public_base_url}/media/thumbnails/{frame.name}"
+                for frame in frames
+            ]
+    if not image_urls and draft.get("thumbnail_filename"):
+        image_urls = [
+            f"{settings.public_base_url}/media/thumbnails/{draft['thumbnail_filename']}"
+        ]
+    if not image_urls and draft["media_type"] == "image":
+        image_urls = [
+            f"{settings.public_base_url}/media/{draft['stored_filename']}"
+        ]
     try:
         result = await client.generate_copy(
             model=model,
             filename=draft["original_filename"],
             media_type=draft["media_type"],
+            image_urls=image_urls,
+            duration_seconds=draft.get("duration_seconds"),
+            width=draft.get("width"),
+            height=draft.get("height"),
             notes=payload.notes or draft.get("notes", ""),
             locale=payload.locale,
+            tone=payload.tone,
             tag_count=payload.tag_count,
+            existing_title=payload.title or draft.get("title", ""),
+            existing_body=payload.body or draft.get("body", ""),
+            existing_tags=payload.tags or draft.get("tags", []),
         )
     except AiToEarnError as exc:
         raise HTTPException(status_code=exc.status_code, detail=error_detail(exc)) from exc
     update_draft(
         settings.db_path,
         draft_id,
-        {"last_ai_model": model, "notes": payload.notes[:3000], "locale": payload.locale},
+        {
+            "last_ai_model": model,
+            "notes": payload.notes[:3000],
+            "locale": payload.locale,
+            "ai_visual_summary": result.get("visual_summary", ""),
+            "ai_title_options_json": json.dumps(
+                result.get("titles", []), ensure_ascii=False
+            ),
+            "ai_frame_count": result.get("frame_count", 0),
+        },
     )
     return result
 

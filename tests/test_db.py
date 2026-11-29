@@ -21,8 +21,18 @@ def test_draft_round_trip(tmp_path: Path):
         },
     )
     assert item["tags"] == ["#Mexico"]
-    update_draft(db, "draft-1", {"status": "queued"})
+    update_draft(
+        db,
+        "draft-1",
+        {
+            "status": "queued",
+            "ai_visual_summary": "人物正在打开纸袋",
+            "ai_title_options_json": '["标题一", "标题二"]',
+            "ai_frame_count": 5,
+        },
+    )
     assert get_draft(db, "draft-1")["status"] == "queued"
+    assert get_draft(db, "draft-1")["ai_title_options"] == ["标题一", "标题二"]
     items, total = list_drafts(db, query="Mexico")
     assert total == 1
     assert items[0]["id"] == "draft-1"

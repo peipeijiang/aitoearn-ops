@@ -60,6 +60,9 @@ def init_db(path: Path) -> None:
                 work_link TEXT,
                 publish_error TEXT,
                 last_ai_model TEXT,
+                ai_visual_summary TEXT,
+                ai_title_options_json TEXT NOT NULL DEFAULT '[]',
+                ai_frame_count INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -77,6 +80,16 @@ def init_db(path: Path) -> None:
         for column in ("publish_asset_id", "publish_asset_url"):
             if column not in columns:
                 conn.execute(f"ALTER TABLE drafts ADD COLUMN {column} TEXT")
+        if "ai_visual_summary" not in columns:
+            conn.execute("ALTER TABLE drafts ADD COLUMN ai_visual_summary TEXT")
+        if "ai_title_options_json" not in columns:
+            conn.execute(
+                "ALTER TABLE drafts ADD COLUMN ai_title_options_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        if "ai_frame_count" not in columns:
+            conn.execute(
+                "ALTER TABLE drafts ADD COLUMN ai_frame_count INTEGER NOT NULL DEFAULT 0"
+            )
 
 
 def _decode_draft(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -84,6 +97,9 @@ def _decode_draft(row: sqlite3.Row | None) -> dict[str, Any] | None:
         return None
     item = dict(row)
     item["tags"] = json.loads(item.pop("tags_json") or "[]")
+    item["ai_title_options"] = json.loads(
+        item.pop("ai_title_options_json") or "[]"
+    )
     item["publish_account_ids"] = json.loads(
         item.pop("publish_account_ids_json") or "[]"
     )
@@ -194,6 +210,9 @@ def update_draft(path: Path, draft_id: str, values: dict[str, Any]) -> dict[str,
         "work_link",
         "publish_error",
         "last_ai_model",
+        "ai_visual_summary",
+        "ai_title_options_json",
+        "ai_frame_count",
     }
     clean = {key: value for key, value in values.items() if key in allowed}
     if not clean:

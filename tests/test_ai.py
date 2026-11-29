@@ -1,4 +1,4 @@
-from app.aitoearn import normalize_tags, parse_ai_json
+from app.aitoearn import normalize_tags, normalize_title_options, parse_ai_json
 
 
 def test_parse_json_inside_fence():
@@ -19,4 +19,8 @@ def test_normalize_tags_deduplicates_and_prefixes():
         "#Mexico",
         "#fotoyvideo",
     ]
+
+
+def test_normalize_title_options_deduplicates():
+    assert normalize_title_options(["Uno", "Dos", " Uno ", ""]) == ["Uno", "Dos"]
 

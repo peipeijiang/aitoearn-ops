@@ -29,6 +29,11 @@ const elements = {
   tags: $("#draft-tags"),
   notes: $("#creative-notes"),
   locale: $("#copy-locale"),
+  tone: $("#copy-tone"),
+  aiInsight: $("#ai-insight"),
+  aiVisualSummary: $("#ai-visual-summary"),
+  aiTitleOptions: $("#ai-title-options"),
+  aiFrameLabel: $("#ai-frame-label"),
   accounts: $("#accounts-list"),
   accountCount: $("#account-count"),
   privacy: $("#privacy-select"),
@@ -169,7 +174,7 @@ async function loadAccounts() {
 async function loadMeta() {
   try {
     state.meta = await api("api/meta");
-    elements.aiModel.textContent = state.meta.ai_model;
+    elements.aiModel.textContent = `${state.meta.ai_model} · 多帧视觉识别`;
     $("#max-size-label").textContent = `${state.meta.max_upload_mb} MB`;
   } catch (error) {
     toast(error.message, "error");
@@ -253,6 +258,19 @@ function setButtonBusy(button, label, busy) {
   button.innerHTML = busy ? label : button.dataset.originalHtml;
 }
 
+function renderAiInsight(draft) {
+  const summary = draft.ai_visual_summary || "";
+  const titles = draft.ai_title_options || [];
+  elements.aiInsight.hidden = !summary && !titles.length;
+  elements.aiVisualSummary.textContent = summary;
+  elements.aiFrameLabel.textContent = draft.ai_frame_count
+    ? `已分析 ${draft.ai_frame_count} 个关键画面`
+    : "基于封面画面";
+  elements.aiTitleOptions.innerHTML = titles
+    .map((title) => `<button type="button" class="ai-title-option${title === elements.title.value ? " is-selected" : ""}" data-title-option="${escapeHTML(title)}">${escapeHTML(title)}</button>`)
+    .join("");
+}
+
 async function openEditor(id) {
   const draft = findDraft(id);
   if (!draft) return;
@@ -263,6 +281,7 @@ async function openEditor(id) {
   elements.tags.value = tagText(draft.tags);
   elements.notes.value = draft.notes || "";
   elements.locale.value = draft.locale || "es-MX";
+  elements.tone.value = "auto";
   elements.status.outerHTML = statusPill(draft.status).replace("class=\"status-pill\"", "id=\"editor-status\" class=\"status-pill\"");
   elements.status = $("#editor-status");
   elements.refresh.hidden = !draft.publish_flow_id || draft.status === "published";
@@ -285,6 +304,7 @@ async function openEditor(id) {
     elements.refresh.hidden = false;
     elements.refresh.dataset.workLink = draft.work_link;
   }
+  renderAiInsight(draft);
   if (!elements.dialog.open) elements.dialog.showModal();
 }
 
@@ -330,15 +350,23 @@ async function generateCopy() {
       body: JSON.stringify({
         notes: elements.notes.value.trim(),
         locale: elements.locale.value,
+        tone: elements.tone.value,
         model: state.meta?.ai_model || null,
         tag_count: 5,
+        title: elements.title.value.trim(),
+        body: elements.body.value.trim(),
+        tags: parseTags(elements.tags.value),
       }),
     });
     elements.title.value = result.title || "";
     elements.body.value = result.body || "";
     elements.tags.value = tagText(result.tags);
-    await saveSelected(true);
-    toast(`文案已由 ${result.model} 生成并保存`);
+    const saved = await saveSelected(true);
+    if (saved) renderAiInsight(saved);
+    const visualNote = result.vision_used
+      ? `已识别 ${result.frame_count} 个关键画面`
+      : "未取得画面，已按文本生成";
+    toast(`${visualNote}，文案已由 ${result.model} 生成并保存`);
   } catch (error) {
     setEditorError(error.message);
   } finally {
@@ -523,6 +551,12 @@ elements.dialog.addEventListener("click", (event) => {
 });
 elements.save.addEventListener("click", () => saveSelected());
 elements.generate.addEventListener("click", generateCopy);
+elements.aiTitleOptions.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-title-option]");
+  if (!button) return;
+  elements.title.value = button.dataset.titleOption;
+  $$(".ai-title-option").forEach((item) => item.classList.toggle("is-selected", item === button));
+});
 elements.publish.addEventListener("click", publishSelected);
 elements.refresh.addEventListener("click", refreshSelected);
 elements.remove.addEventListener("click", removeSelected);

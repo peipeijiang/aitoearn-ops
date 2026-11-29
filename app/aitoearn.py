@@ -172,29 +172,63 @@ class AiToEarnClient:
         model: str,
         filename: str,
         media_type: str,
+        image_urls: list[str],
+        duration_seconds: float | None,
+        width: int | None,
+        height: int | None,
         notes: str,
         locale: str,
+        tone: str,
         tag_count: int,
+        existing_title: str,
+        existing_body: str,
+        existing_tags: list[str],
     ) -> dict[str, Any]:
         language = {
             "es-MX": "墨西哥西语（自然、口语、适合 TikTok）",
             "zh-CN": "简体中文",
             "en-US": "自然美式英语",
         }.get(locale, locale)
-        prompt = f"""你是短视频内容运营。请根据素材信息生成可直接发布到 TikTok 的文案。
-语言：{language}
+        tone_name = {
+            "auto": "自动选择最适合画面的表达方式",
+            "natural": "自然分享，像真人随手记录",
+            "curiosity": "制造悬念和观看动机，但不标题党",
+            "humor": "轻松幽默，允许一点点反差感",
+            "conversion": "种草或收藏引导，但不夸大产品功效",
+        }.get(tone, tone)
+        prompt = f"""你是 TikTok 短视频视觉运营。先观察附带的视频关键画面，再结合创作者说明生成可直接发布的文案。
+
+目标语言：{language}
+表达风格：{tone_name}
 素材文件名：{filename}
 素材类型：{media_type}
+画面尺寸：{width or '未知'} × {height or '未知'}
+视频时长：{round(duration_seconds or 0, 1)} 秒
 创作说明：{notes or '未填写'}
-标签数量：{tag_count}
+已有标题：{existing_title or '未填写'}
+已有正文：{existing_body or '未填写'}
+已有标签：{' '.join(existing_tags) or '未填写'}
+标签数量：{tag_count} 个（保持在 3–5 个垂类相关标签）
 
 要求：
-1. 标题短、有钩子，避免夸张承诺和无法证实的产品功效。
-2. 正文自然，以一两句话制造观看动机，可以带一个问题。
-3. 标签必须与内容直接相关，使用目标语言，必须以 # 开头，不重复。
-4. 只输出严格 JSON，不要 Markdown，不要解释。
-5. JSON 格式：{{"title":"...","body":"...","tags":["#..."]}}
+1. 以你实际看到的画面为准，不臆测听不到的对白、声音或画面外信息。
+2. visual_summary 用中文客观概括主体、动作、场景和氛围，约 25–60 字。
+3. 生成 3 个不同角度的标题：一个自然、一个悬念、一个更有记忆点；每个都要短并可独立成立。
+4. 正文按“钩子 + 画面上下文 + 可选互动CTA”组织，不照抄标题，不堆砌形容词。
+5. 标签优先垂类和画面相关词，避免泛流量标签；只有确实合适时才使用 #parati、#fyp、#viral。
+6. 不虚构产品功效、价格、地点、人物身份或事件结果。
+7. 已有标题、正文和标签仅作为修改线索，可以明显改进，不要机械复述。
+8. 只输出严格 JSON，不要 Markdown，不要解释。
+9. JSON 格式：{{"visual_summary":"中文画面描述","titles":["标题1","标题2","标题3"],"title":"推荐标题","body":"发布正文","tags":["#标签"]}}
 """
+        content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+        content.extend(
+            {
+                "type": "image_url",
+                "image_url": {"url": image_url, "detail": "low"},
+            }
+            for image_url in image_urls[:5]
+        )
         data = await self._request(
             "POST",
             "/ai/chat",
@@ -204,11 +238,11 @@ class AiToEarnClient:
                 "messages": [
                     {
                         "role": "system",
-                        "content": "你只返回符合要求的 JSON 对象。",
+                        "content": "你是严谨的视频视觉分析员和 TikTok 文案编辑，只返回要求的 JSON 对象。",
                     },
-                    {"role": "user", "content": prompt},
+                    {"role": "user", "content": content},
                 ],
-                "temperature": 0.75,
+                "temperature": 0.65,
             },
         )
         if not isinstance(data, dict):
@@ -217,11 +251,21 @@ class AiToEarnClient:
         if not isinstance(content, str):
             raise AiToEarnError("AI 没有返回文本内容", payload=data)
         result = parse_ai_json(content)
+        titles = normalize_title_options(result.get("titles"))
+        recommended_title = str(result.get("title", "")).strip()[:160]
+        if recommended_title and recommended_title not in titles:
+            titles.insert(0, recommended_title)
+        if not recommended_title and titles:
+            recommended_title = titles[0]
         return {
-            "title": str(result.get("title", "")).strip()[:160],
+            "visual_summary": str(result.get("visual_summary", "")).strip()[:500],
+            "titles": titles[:3],
+            "title": recommended_title,
             "body": str(result.get("body", "")).strip()[:1800],
-            "tags": normalize_tags(result.get("tags", [])),
+            "tags": normalize_tags(result.get("tags", []))[:tag_count],
             "model": model,
+            "frame_count": len(image_urls[:5]),
+            "vision_used": bool(image_urls),
             "usage": data.get("usage"),
         }
 
@@ -264,5 +308,19 @@ def normalize_tags(value: Any) -> list[str]:
         if key not in seen:
             seen.add(key)
             result.append(normalized)
+    return result
+
+
+def normalize_title_options(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        title = str(item).strip()[:160]
+        key = title.casefold()
+        if title and key not in seen:
+            seen.add(key)
+            result.append(title)
     return result
 
