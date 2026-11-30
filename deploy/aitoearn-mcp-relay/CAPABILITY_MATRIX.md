@@ -63,8 +63,8 @@ extracted video frames and successful title/body/hashtag persistence.
 | --- | --- | --- |
 | `listChannelPlatforms` | Verified | Returned platform metadata. |
 | `getChannelPlatform` | Verified | Returned TikTok capabilities, limits, options, analytics and engagement support. |
-| `listBilibiliChannelPlatformCategories` | N/A | No Bilibili account is bound. |
-| `listYoutubeChannelPlatformCategories` | N/A | No YouTube account is bound. |
+| `listBilibiliChannelPlatformCategories` | N/A | Relay forwarding is implemented; no Bilibili account is bound for live verification. |
+| `listYoutubeChannelPlatformCategories` | N/A | Relay forwarding is implemented; no YouTube account is bound for live verification. |
 
 ## Works and analytics
 
