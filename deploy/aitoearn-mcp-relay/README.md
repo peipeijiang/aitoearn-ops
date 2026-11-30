@@ -28,6 +28,8 @@ The result is `This account requires relay`, with no local publish record.
   account analytics and work analytics through the official Relay.
 - Preserves official Relay business error codes/messages instead of rewriting
   every failure as `Relay server unavailable`.
+- Validates draft-generation task IDs before calling the AI service, so malformed
+  IDs return `Draft task not found` instead of `Internal server error`.
 
 The deployment uses a compiled-JS overlay because the base deployment consumes
 the prebuilt `aitoearn/aitoearn-server:latest` image.

@@ -16,9 +16,13 @@ fi
 if [[ -f "$target_dir/relay-client.service.js" ]]; then
   cp -p "$target_dir/relay-client.service.js" "$backup_dir/relay-client.service.js"
 fi
+if [[ -f "$target_dir/draft-generation.mcp.controller.js" ]]; then
+  cp -p "$target_dir/draft-generation.mcp.controller.js" "$backup_dir/draft-generation.mcp.controller.js"
+fi
 
 install -m 0644 "$patch_source/channels.mcp.service.js" "$target_dir/channels.mcp.service.js"
 install -m 0644 "$patch_source/relay-client.service.js" "$target_dir/relay-client.service.js"
+install -m 0644 "$patch_source/draft-generation.mcp.controller.js" "$target_dir/draft-generation.mcp.controller.js"
 install -m 0644 "$patch_source/docker-compose.override.yml" "$ai_root/docker-compose.override.yml"
 
 cd "$ai_root"

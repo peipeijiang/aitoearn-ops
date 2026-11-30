@@ -3,3 +3,4 @@ services:
     volumes:
       - ./mcp-relay-patch/channels.mcp.service.js:/app/apps/aitoearn-server/src/core/channels/mcp/channels.mcp.service.js:ro
       - ./mcp-relay-patch/relay-client.service.js:/app/apps/aitoearn-server/src/core/channels/relay/relay-client.service.js:ro
+      - ./mcp-relay-patch/draft-generation.mcp.controller.js:/app/apps/aitoearn-server/src/core/unified-mcp/draft-generation.mcp.controller.js:ro

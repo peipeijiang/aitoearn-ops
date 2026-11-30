@@ -54,7 +54,7 @@ deleted afterwards.
 | --- | --- | --- |
 | `createVideoDraft` | Schema verified | MCP schema correctly validates quantity/model/duration before dispatch. A live run is pending because it spends video-model credits. |
 | `createImageTextDraft` | Schema verified | MCP schema correctly validates quantity/imageCount/model before dispatch. A live run is pending because it spends image/text-model credits. |
-| `getDraftTaskStatus` | Not fully executed | An invalid synthetic task ID produces an internal error; a real generated task is required for a valid end-to-end check. |
+| `getDraftTaskStatus` | Safe validation | Invalid IDs now return `Draft task not found`; a real generated task is still required for a successful status result. |
 
 Local video visual generation through Ops was separately verified with five
 extracted video frames and successful title/body/hashtag persistence.
