@@ -164,13 +164,34 @@ let ChannelsMcpService = class ChannelsMcpService {
         return platform;
     }
     async listBilibiliChannelPlatformCategories(userId, params) {
-        return this.platformsService.getAccountValues(userId, params.accountId, 'tid');
+        try {
+            return await this.platformsService.getAccountValues(userId, params.accountId, 'tid');
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/accounts/${encodeURIComponent(relayAccountRef)}/publish-options/tid/values`);
+        }
     }
     async listYoutubeChannelPlatformCategories(userId, params) {
-        return this.platformsService.getAccountValues(userId, params.accountId, 'categoryId', {
-            id: params.id,
-            regionCode: params.regionCode,
-        });
+        try {
+            return await this.platformsService.getAccountValues(userId, params.accountId, 'categoryId', {
+                id: params.id,
+                regionCode: params.regionCode,
+            });
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/accounts/${encodeURIComponent(relayAccountRef)}/publish-options/categoryId/values`, {
+                id: params.id,
+                regionCode: params.regionCode,
+            });
+        }
     }
     async getChannelWorkLinkInfo(userId, params) {
         try {
