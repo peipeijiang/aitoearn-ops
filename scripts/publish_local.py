@@ -177,6 +177,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 client.patch(f"{base_url}/api/drafts/{draft_id}", json=patch)
             )
 
+        ai_result: dict[str, Any] | None = None
         if args.ai:
             ai_result = response_json(
                 client.post(

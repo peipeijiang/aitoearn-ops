@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">AiToEarn Ops</title>
+  <desc id="desc">A local-first creative publishing operations layer for AiToEarn with asset management, AI captions, TikTok publishing, and MCP Relay support.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffaf1"/>
+      <stop offset=".62" stop-color="#f6efe3"/>
+      <stop offset="1" stop-color="#efe6d7"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c2922"/>
+      <stop offset="1" stop-color="#33483b"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7952"/>
+      <stop offset="1" stop-color="#ed5137"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#3d3325" flood-opacity=".14"/>
+    </filter>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#8e8578" opacity=".13"/>
+    </pattern>
+    <style>
+      text { font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="360" rx="28" fill="url(#bg)"/>
+  <rect width="1280" height="360" rx="28" fill="url(#dots)"/>
+  <circle cx="1180" cy="18" r="150" fill="none" stroke="#ef5a3c" stroke-width="2" opacity=".12"/>
+  <circle cx="1180" cy="18" r="106" fill="none" stroke="#ef5a3c" stroke-width="1.5" opacity=".14"/>
+
+  <g transform="translate(64 48)">
+    <text x="0" y="0" font-size="12" font-weight="780" letter-spacing="2.8" fill="#e95237">SELF-HOSTED CREATIVE OPERATIONS</text>
+    <text x="0" y="82" font-size="58" font-weight="760" letter-spacing="-2" fill="#19251f">AiToEarn Ops</text>
+    <text x="1" y="119" font-size="19" font-weight="520" fill="#5f6963">Local-first publishing, visual captions and Relay-aware MCP operations.</text>
+    <g transform="translate(0 155)">
+      <rect width="150" height="34" rx="17" fill="#e7f1e9"/>
+      <circle cx="18" cy="17" r="5" fill="#3e936a"/>
+      <text x="32" y="22" font-size="12" font-weight="700" fill="#326c51">素材与文案</text>
+      <rect x="162" width="150" height="34" rx="17" fill="#e8eff7"/>
+      <circle cx="180" cy="17" r="5" fill="#4f82b4"/>
+      <text x="194" y="22" font-size="12" font-weight="700" fill="#416e99">TikTok 发布</text>
+      <rect x="324" width="168" height="34" rx="17" fill="#f8eadf"/>
+      <circle cx="342" cy="17" r="5" fill="#ed5b3e"/>
+      <text x="356" y="22" font-size="12" font-weight="700" fill="#aa4d38">MCP Relay</text>
+    </g>
+    <g transform="translate(0 222)">
+      <rect width="520" height="1" fill="#d9cec0"/>
+      <text x="0" y="32" font-size="11" font-weight="650" fill="#7b746b">FASTAPI · SQLITE · DOCKER COMPOSE · DEEPSEEK VISION</text>
+    </g>
+  </g>
+
+  <g transform="translate(690 44)">
+    <rect width="526" height="272" rx="28" fill="url(#panel)" filter="url(#shadow)"/>
+    <rect x="403" y="24" width="92" height="28" rx="14" fill="#3f5849"/>
+    <text x="421" y="42" font-size="10" font-weight="760" letter-spacing=".8" fill="#c9d8cf">35 MCP TOOLS</text>
+
+    <g transform="translate(28 30)">
+      <rect width="232" height="211" rx="20" fill="#27372f" stroke="#42564a"/>
+      <text x="20" y="30" font-size="10" font-weight="760" letter-spacing="1.5" fill="#94a79c">CREATIVE LIBRARY</text>
+      <g transform="translate(18 48)">
+        <rect width="60" height="104" rx="12" fill="url(#orange)"/>
+        <rect x="70" width="60" height="104" rx="12" fill="#7c9c89"/>
+        <rect x="140" width="56" height="104" rx="12" fill="#c79545"/>
+        <path d="M20 62 H40 V78 H20 Z M27 54 V62 M36 54 V62" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/>
+        <path d="M90 62 H110 V78 H90 Z M97 54 V62 M106 54 V62" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/>
+        <path d="M157 62 H177 V78 H157 Z M164 54 V62 M173 54 V62" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" opacity=".82"/>
+      </g>
+      <rect x="18" y="164" width="196" height="30" rx="15" fill="#32473b"/>
+      <text x="32" y="184" font-size="10" font-weight="650" fill="#b8c8bf">upload · dedupe · restore</text>
+    </g>
+
+    <g transform="translate(282 48)">
+      <text x="0" y="0" font-size="10" font-weight="760" letter-spacing="1.4" fill="#94a79c">MCP RELAY</text>
+      <rect x="0" y="21" width="216" height="70" rx="16" fill="#27372f" stroke="#42564a"/>
+      <rect width="150" height="70" rx="16" fill="transparent"/>
+      <circle cx="33" cy="36" r="15" fill="#ed5b3e"/>
+      <text x="25" y="41" font-size="11" font-weight="800" fill="white">MCP</text>
+      <text x="57" y="33" font-size="13" font-weight="700" fill="white">aitoearn</text>
+      <text x="57" y="51" font-size="9" fill="#9fb0a6">publish · works · analytics</text>
+
+      <rect x="0" y="103" width="216" height="70" rx="16" fill="#27372f" stroke="#42564a"/>
+      <circle cx="33" cy="138" r="15" fill="#d99a39"/>
+      <path d="M25 142 C28 127 38 127 41 142 M29 123 L33 117 L37 123" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/>
+      <text x="57" y="135" font-size="13" font-weight="700" fill="white">Relay boundary</text>
+      <text x="57" y="153" font-size="9" fill="#9fb0a6">official account routing</text>
+      <path d="M108 91 V103" stroke="#8fa398" stroke-width="2" marker-end="url(#arrow)"/>
+    </g>
+  </g>
+
+  <g transform="translate(1190 296)">
+    <text x="0" y="0" font-size="10" font-weight="700" fill="#716b62">LOCAL DATA</text>
+    <circle cx="84" cy="-3" r="4" fill="#3e936a"/>
+  </g>
+</svg>
