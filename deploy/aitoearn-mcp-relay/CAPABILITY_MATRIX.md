@@ -10,6 +10,8 @@ Status legend:
   expected validation/status error without creating an unintended post.
 - **Not executed**: intentionally not run because it spends model credits or
   would create a real engagement side effect.
+- **Schema verified**: MCP parameter validation/dispatch was exercised without
+  creating paid media.
 - **Unsupported**: the platform capability registry says TikTok does not support
   the operation.
 - **N/A**: the deployment has no account for that platform.
@@ -50,9 +52,9 @@ deleted afterwards.
 
 | Tool | Status | Verification |
 | --- | --- | --- |
-| `createVideoDraft` | Not executed | The tool is independent of Relay, but a live run spends video-model credits. |
-| `createImageTextDraft` | Not executed | The tool is independent of Relay, but a live run spends image/text-model credits. |
-| `getDraftTaskStatus` | Not fully executed | An invalid synthetic task ID produces an internal error; a real task is required for a valid end-to-end check. |
+| `createVideoDraft` | Schema verified | MCP schema correctly validates quantity/model/duration before dispatch. A live run is pending because it spends video-model credits. |
+| `createImageTextDraft` | Schema verified | MCP schema correctly validates quantity/imageCount/model before dispatch. A live run is pending because it spends image/text-model credits. |
+| `getDraftTaskStatus` | Not fully executed | An invalid synthetic task ID produces an internal error; a real generated task is required for a valid end-to-end check. |
 
 Local video visual generation through Ops was separately verified with five
 extracted video frames and successful title/body/hashtag persistence.
