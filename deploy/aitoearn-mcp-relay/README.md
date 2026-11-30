@@ -1,8 +1,8 @@
 # AiToEarn MCP Relay patch
 
-This deployment patch fixes `createChannelPublishFlow` for TikTok accounts that
-are owned by the official AiToEarn Relay service while the UI and MCP server run
-on a self-hosted instance.
+This deployment patch makes MCP operations work for TikTok accounts that are
+owned by the official AiToEarn Relay service while the UI and MCP server run on a
+self-hosted instance.
 
 ## Problem
 
@@ -22,6 +22,12 @@ The result is `This account requires relay`, with no local publish record.
 - Uploads local/private media URLs to official Relay assets.
 - Creates the publish flow through the official Relay API.
 - Leaves externally hosted media URLs unchanged.
+- Routes publish task scheduling, cancellation and immediate-publish requests to
+  the official Relay task API.
+- Routes work listing, work detail, link resolution, ownership verification,
+  account analytics and work analytics through the official Relay.
+- Preserves official Relay business error codes/messages instead of rewriting
+  every failure as `Relay server unavailable`.
 
 The deployment uses a compiled-JS overlay because the base deployment consumes
 the prebuilt `aitoearn/aitoearn-server:latest` image.
@@ -44,11 +50,20 @@ The installer backs up the previous override and overlay under
 - A private `rustfs.local` media URL was uploaded before Relay forwarding.
 - The smoke-test task was cancelled through Relay with response code `0`.
 - No local database, media volume, or AiToEarn configuration file is replaced.
+- TikTok work listing, detail, link resolution and ownership verification pass.
+- TikTok account analytics and work analytics pass. These calls can take one to
+  two minutes because they trigger the official analytics crawler.
+- Scheduled publish time update and cancellation pass for an official Relay task.
+
+See `CAPABILITY_MATRIX.md` for the per-tool verification status. TikTok comment
+listing, comment creation, and engagement functions remain unsupported by the
+platform itself. Paid AI image/video generation tools were not invoked merely to
+test the patch.
 
 ## Rollback
 
-Remove or restore the backed-up `docker-compose.override.yml`, remove
-`mcp-relay-patch/channels.mcp.service.js`, then run:
+Remove or restore the backed-up `docker-compose.override.yml`, remove the
+`mcp-relay-patch` overlays, then run:
 
 ```bash
 cd /home/gxwang9/AiToEarn

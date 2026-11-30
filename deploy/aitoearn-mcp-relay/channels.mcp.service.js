@@ -79,6 +79,15 @@ let ChannelsMcpService = class ChannelsMcpService {
         }
         return JSON.parse(bodyText);
     }
+    relayAccountRef(error, localAccountId) {
+        if (!(error instanceof relay_account_exception_1.RelayAccountException) || !this.relayClientService?.enabled) {
+            return null;
+        }
+        return error.accountIdMap.get(localAccountId) || error.relayAccountRef || null;
+    }
+    shouldForwardTaskOperation(error) {
+        return this.relayClientService?.enabled && ((error instanceof relay_account_exception_1.RelayAccountException) || (error instanceof common_2.AppException && error.code === common_2.ResponseCode.PublishTaskNotFound));
+    }
     async listChannelPublishRecords(userId, params) {
         return this.recordReadService.listByUserId(userId, params);
     }
@@ -96,19 +105,51 @@ let ChannelsMcpService = class ChannelsMcpService {
         return this.recordReadService.getByFlowId(userId, params.flowId);
     }
     async publishChannelTaskNow(userId, params) {
-        await this.publishTaskService.publishNow(userId, params.taskId);
+        try {
+            await this.publishTaskService.publishNow(userId, params.taskId);
+        }
+        catch (error) {
+            if (!this.shouldForwardTaskOperation(error)) {
+                throw error;
+            }
+            return this.relayClientService.post(`/v2/channels/publish/tasks/${encodeURIComponent(params.taskId)}/publish-now`, {});
+        }
         return { taskId: params.taskId };
     }
     async cancelChannelPublishTask(userId, params) {
-        await this.publishTaskService.cancelTask(userId, params.taskId);
+        try {
+            await this.publishTaskService.cancelTask(userId, params.taskId);
+        }
+        catch (error) {
+            if (!this.shouldForwardTaskOperation(error)) {
+                throw error;
+            }
+            return this.relayClientService.delete(`/v2/channels/publish/tasks/${encodeURIComponent(params.taskId)}`);
+        }
         return { taskId: params.taskId };
     }
     async updateChannelPublishAt(userId, params) {
-        await this.publishTaskService.updatePublishAt(userId, params.taskId, params.publishAt);
+        try {
+            await this.publishTaskService.updatePublishAt(userId, params.taskId, params.publishAt);
+        }
+        catch (error) {
+            if (!this.shouldForwardTaskOperation(error)) {
+                throw error;
+            }
+            return this.relayClientService.patch(`/v2/channels/publish/tasks/${encodeURIComponent(params.taskId)}/publish-at`, { publishAt: params.publishAt });
+        }
         return { taskId: params.taskId, publishAt: params.publishAt };
     }
     async requestChannelPublishUpdate(userId, params) {
-        await this.publishTaskService.requestUpdate(userId, params.taskId, params.data);
+        try {
+            await this.publishTaskService.requestUpdate(userId, params.taskId, params.data);
+        }
+        catch (error) {
+            if (!this.shouldForwardTaskOperation(error)) {
+                throw error;
+            }
+            return this.relayClientService.post(`/v2/channels/publish/tasks/${encodeURIComponent(params.taskId)}/update`, params.data);
+        }
         return { taskId: params.taskId };
     }
     async listChannelPlatforms() {
@@ -132,38 +173,143 @@ let ChannelsMcpService = class ChannelsMcpService {
         });
     }
     async getChannelWorkLinkInfo(userId, params) {
-        return this.workService.getLinkInfo(userId, params.platform, params.link, params.accountId);
+        try {
+            return await this.workService.getLinkInfo(userId, params.platform, params.link, params.accountId);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get('/v2/channels/works/link-info', {
+                platform: params.platform,
+                link: params.link,
+                accountId: relayAccountRef,
+            });
+        }
     }
     async listChannelWorks(userId, params) {
-        return this.workService.listWorks(userId, params.platform, params.accountId, params.pagination);
+        try {
+            return await this.workService.listWorks(userId, params.platform, params.accountId, params.pagination);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/works/${encodeURIComponent(params.platform)}`, {
+                accountId: relayAccountRef,
+                ...(params.pagination ? { pagination: params.pagination } : {}),
+            });
+        }
     }
     async getChannelWorkDetail(userId, params) {
-        return this.workService.getDetail(userId, params.platform, params.platformWorkId, params.accountId);
+        try {
+            return await this.workService.getDetail(userId, params.platform, params.platformWorkId, params.accountId);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/works/${encodeURIComponent(params.platform)}/${encodeURIComponent(params.platformWorkId)}`, { accountId: relayAccountRef });
+        }
     }
     async verifyChannelWorkOwnership(userId, params) {
-        return this.workService.verifyOwnership(userId, params.platform, params.platformWorkId, params.candidateAccountId);
+        try {
+            return await this.workService.verifyOwnership(userId, params.platform, params.platformWorkId, params.candidateAccountId);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.candidateAccountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.post(`/v2/channels/works/${encodeURIComponent(params.platform)}/${encodeURIComponent(params.platformWorkId)}/ownership/verify`, { candidateAccountId: relayAccountRef });
+        }
     }
     async getChannelAccountAnalytics(userId, params) {
-        return this.analyticsService.fetchAccountAnalytics(userId, params.accountId, {
-            since: params.since,
-            until: params.until,
-        });
+        try {
+            return await this.analyticsService.fetchAccountAnalytics(userId, params.accountId, {
+                since: params.since,
+                until: params.until,
+            });
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/accounts/${encodeURIComponent(relayAccountRef)}/analytics`, {
+                since: params.since,
+                until: params.until,
+            });
+        }
     }
     async getChannelWorkAnalytics(userId, params) {
-        return this.analyticsService.fetchWorkAnalytics(userId, params.platform, params.platformWorkId, params.accountId);
+        try {
+            return await this.analyticsService.fetchWorkAnalytics(userId, params.platform, params.platformWorkId, params.accountId);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get(`/v2/channels/works/${encodeURIComponent(params.platform)}/${encodeURIComponent(params.platformWorkId)}/analytics`, { accountId: relayAccountRef });
+        }
     }
     async listChannelEngagementComments(userId, params) {
-        return this.engagementService.listComments(userId, params.platform, params.platformWorkId, params.accountId, params.pagination);
+        try {
+            return await this.engagementService.listComments(userId, params.platform, params.platformWorkId, params.accountId, params.pagination);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.get('/v2/channels/engagement/comments', {
+                platform: params.platform,
+                platformWorkId: params.platformWorkId,
+                accountId: relayAccountRef,
+                ...(params.pagination ? { pagination: params.pagination } : {}),
+            });
+        }
     }
     async submitChannelEngagementComment(userId, params) {
-        return this.engagementService.createComment(userId, params.accountId, params.platform, params.platformWorkId, params.content, params.parentCommentId);
+        try {
+            return await this.engagementService.createComment(userId, params.accountId, params.platform, params.platformWorkId, params.content, params.parentCommentId);
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.post(`/v2/channels/engagement/comments?accountId=${encodeURIComponent(relayAccountRef)}`, {
+                platform: params.platform,
+                platformWorkId: params.platformWorkId,
+                content: params.content,
+                parentCommentId: params.parentCommentId,
+            });
+        }
     }
     async callChannelEngagementFunction(userId, params) {
-        return this.engagementService.callFunction(userId, params.accountId, {
-            platform: params.platform,
-            name: params.name,
-            data: params.data,
-        });
+        try {
+            return await this.engagementService.callFunction(userId, params.accountId, {
+                platform: params.platform,
+                name: params.name,
+                data: params.data,
+            });
+        }
+        catch (error) {
+            const relayAccountRef = this.relayAccountRef(error, params.accountId);
+            if (!relayAccountRef) {
+                throw error;
+            }
+            return this.relayClientService.post(`/v2/channels/engagement/function?accountId=${encodeURIComponent(relayAccountRef)}`, {
+                platform: params.platform,
+                name: params.name,
+                data: params.data,
+            });
+        }
     }
 };
 exports.ChannelsMcpService = ChannelsMcpService;
