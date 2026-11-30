@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>AiToEarn · TikTok 账号与作品分析</title>
+  <style>
+    :root {
+      --bg: oklch(0.965 0.016 84);
+      --surface: oklch(0.995 0.006 84);
+      --surface-2: oklch(0.936 0.02 82);
+      --ink: oklch(0.2 0.025 160);
+      --muted: oklch(0.47 0.018 155);
+      --line: oklch(0.84 0.017 80);
+      --brand: oklch(0.64 0.185 37);
+      --brand-soft: oklch(0.92 0.045 45);
+      --green: oklch(0.55 0.105 157);
+      --green-soft: oklch(0.93 0.035 157);
+      --gold: oklch(0.72 0.145 80);
+      --gold-soft: oklch(0.94 0.045 85);
+      --blue: oklch(0.59 0.095 246);
+      --blue-soft: oklch(0.93 0.028 245);
+      --danger: oklch(0.57 0.16 28);
+      --danger-soft: oklch(0.94 0.035 25);
+      --shadow: 0 18px 50px color-mix(in oklch, var(--ink) 9%, transparent);
+      --radius-xl: 30px;
+      --radius-lg: 22px;
+      --radius-md: 15px;
+      --font-sans: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-display: "Iowan Old Style", "Songti SC", Georgia, serif;
+      --font-mono: "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg: oklch(0.18 0.018 160);
+      --surface: oklch(0.225 0.018 160);
+      --surface-2: oklch(0.27 0.02 158);
+      --ink: oklch(0.95 0.01 80);
+      --muted: oklch(0.72 0.015 85);
+      --line: oklch(0.36 0.018 158);
+      --brand-soft: oklch(0.31 0.065 35);
+      --green-soft: oklch(0.3 0.04 157);
+      --gold-soft: oklch(0.32 0.045 80);
+      --blue-soft: oklch(0.31 0.04 246);
+      --danger-soft: oklch(0.32 0.045 28);
+      --shadow: 0 20px 60px oklch(0.04 0.01 160 / 0.42);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 82% 4%, color-mix(in oklch, var(--brand) 16%, transparent), transparent 26rem),
+        radial-gradient(circle at 12% 36%, color-mix(in oklch, var(--green) 9%, transparent), transparent 28rem),
+        var(--bg);
+      font-family: var(--font-sans);
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+
+    button, a { -webkit-tap-highlight-color: transparent; }
+    a { color: inherit; }
+    button { font: inherit; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 14px max(24px, calc((100vw - 1240px) / 2));
+      border-bottom: 1px solid color-mix(in oklch, var(--line) 72%, transparent);
+      background: color-mix(in oklch, var(--bg) 84%, transparent);
+      backdrop-filter: blur(18px);
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      background: var(--brand);
+      color: white;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .08em;
+    }
+    .brand strong { display: block; font-size: 13px; letter-spacing: .02em; }
+    .brand small { display: block; color: var(--muted); font-size: 10px; }
+
+    .nav { display: flex; align-items: center; gap: 20px; }
+    .nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 650;
+      transition: color .18s ease;
+    }
+    .nav a:hover { color: var(--ink); }
+
+    .theme-toggle, .print-button {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0 14px;
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      transition: transform .18s ease, border-color .18s ease, background .18s ease;
+    }
+    .theme-toggle:hover, .print-button:hover { transform: translateY(-1px); border-color: color-mix(in oklch, var(--brand) 45%, var(--line)); }
+
+    .shell { width: min(1240px, calc(100% - 40px)); margin: 0 auto; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(280px, .55fr);
+      gap: 48px;
+      align-items: end;
+      padding: 76px 0 36px;
+    }
+    .hero > *, .kpi, .work-card, .action, .diagnostic, .chart-panel { min-width: 0; }
+    .eyebrow {
+      margin: 0 0 15px;
+      color: var(--brand);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: .18em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 0;
+      max-width: 850px;
+      font-family: var(--font-display);
+      font-size: clamp(48px, 7vw, 86px);
+      font-weight: 500;
+      line-height: .98;
+      letter-spacing: -.055em;
+    }
+    h1 em { color: var(--brand); font-style: normal; }
+    .hero-copy {
+      margin: 24px 0 0;
+      max-width: 720px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.75;
+    }
+
+    .account-panel {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      background: color-mix(in oklch, var(--surface) 94%, transparent);
+      box-shadow: var(--shadow);
+    }
+    .account-label { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .12em; }
+    .account-name { margin-top: 12px; font-size: 24px; font-weight: 780; }
+    .account-handle { margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
+    .status-row { display: flex; align-items: center; gap: 8px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+    .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 5px var(--gold-soft); }
+    .status-copy strong { display: block; font-size: 13px; }
+    .status-copy span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      margin-bottom: 32px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .meta-strip span { display: inline-flex; align-items: center; gap: 7px; }
+    .meta-strip span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--brand); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+    .kpi {
+      min-height: 150px;
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      box-shadow: 0 8px 24px color-mix(in oklch, var(--ink) 4%, transparent);
+    }
+    .kpi-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+    .kpi-value { margin-top: 22px; font-family: var(--font-display); font-size: 44px; line-height: 1; letter-spacing: -.04em; }
+    .kpi-note { margin-top: 11px; color: var(--muted); font-size: 11px; }
+    .kpi.accent { background: var(--ink); color: white; }
+    html[data-theme="dark"] .kpi.accent { background: var(--brand); }
+    .kpi.accent .kpi-label, .kpi.accent .kpi-note { color: color-mix(in oklch, white 69%, transparent); }
+
+    .section { padding: 74px 0 0; }
+    .section-head { display: flex; justify-content: space-between; gap: 24px; align-items: end; margin-bottom: 24px; }
+    .section-kicker { margin: 0 0 8px; color: var(--brand); font-size: 10px; font-weight: 800; letter-spacing: .17em; }
+    h2 { margin: 0; font-family: var(--font-display); font-size: clamp(34px, 4.5vw, 54px); font-weight: 500; letter-spacing: -.035em; }
+    .section-desc { max-width: 540px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
+    .chart-panel {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-xl);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 20px 24px; border-bottom: 1px solid var(--line); }
+    .segmented { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--surface-2); }
+    .segmented button { min-height: 34px; border: 0; border-radius: 999px; padding: 0 14px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 700; cursor: pointer; }
+    .segmented button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 3px 12px color-mix(in oklch, var(--ink) 8%, transparent); }
+    .chart-unit { color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+
+    .bars { display: grid; gap: 0; padding: 8px 24px 16px; }
+    .bar-row {
+      display: grid;
+      grid-template-columns: minmax(220px, 1.2fr) minmax(260px, 2.6fr) 88px;
+      gap: 20px;
+      align-items: center;
+      min-height: 84px;
+      border-bottom: 1px solid var(--line);
+    }
+    .bar-row:last-child { border-bottom: 0; }
+    .bar-title { min-width: 0; }
+    .bar-title a { display: block; overflow: hidden; font-size: 13px; font-weight: 760; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+    .bar-title a:hover { color: var(--brand); }
+    .bar-title small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; }
+    .bar-track { position: relative; height: 12px; overflow: hidden; border-radius: 999px; background: var(--surface-2); }
+    .bar-fill { width: var(--bar-width); height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--brand), color-mix(in oklch, var(--brand) 50%, var(--gold))); transition: width .38s cubic-bezier(.2,.7,.2,1); }
+    .bar-fill.zero { background: var(--line); }
+    .bar-value { text-align: right; font-family: var(--font-mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    .work-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .work-card {
+      position: relative;
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      gap: 18px;
+      min-height: 214px;
+      padding: 22px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      transition: transform .22s ease, box-shadow .22s ease;
+    }
+    .work-card:hover { transform: translateY(-3px); box-shadow: var(--shadow); }
+    .work-card.latest { border-style: dashed; }
+    .work-visual {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 96px;
+      height: 158px;
+      overflow: hidden;
+      border-radius: 17px;
+      background: var(--visual, var(--surface-2));
+    }
+    .work-visual::before, .work-visual::after { content: ""; position: absolute; border-radius: 50%; border: 1px solid color-mix(in oklch, white 53%, transparent); }
+    .work-visual::before { width: 88px; height: 88px; transform: translate(29px, -44px); }
+    .work-visual::after { width: 48px; height: 48px; transform: translate(-30px, 55px); }
+    .camera-glyph { position: relative; width: 42px; height: 30px; border: 2px solid color-mix(in oklch, white 88%, transparent); border-radius: 6px; }
+    .camera-glyph::before { content: ""; position: absolute; width: 14px; height: 14px; left: 12px; top: 6px; border: 2px solid color-mix(in oklch, white 88%, transparent); border-radius: 50%; }
+    .camera-glyph::after { content: ""; position: absolute; width: 8px; height: 4px; left: 5px; top: -6px; border-radius: 2px 2px 0 0; background: color-mix(in oklch, white 88%, transparent); }
+    .work-index { position: absolute; top: 14px; color: white; font-family: var(--font-mono); font-size: 10px; font-weight: 700; opacity: .75; }
+    .work-content { display: flex; flex-direction: column; min-width: 0; }
+    .work-overline { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 10px; }
+    .work-overline time { white-space: nowrap; }
+    .work-card h3 { margin: 12px 0 0; font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
+    .work-card p { display: -webkit-box; overflow: hidden; margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+    .work-metrics { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; padding-top: 18px; }
+    .metric-pill { padding: 5px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-family: var(--font-mono); font-size: 10px; }
+    .metric-pill strong { color: var(--ink); }
+    .metric-pill.hot { background: var(--green-soft); color: var(--green); }
+
+    .insight-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 16px; }
+    .insight-main { padding: 30px; border-radius: var(--radius-xl); background: var(--ink); color: white; }
+    html[data-theme="dark"] .insight-main { background: color-mix(in oklch, var(--surface-2) 82%, black); }
+    .insight-main .section-kicker { color: color-mix(in oklch, white 65%, var(--brand)); }
+    .insight-main h2 { max-width: 620px; }
+    .insight-main p { max-width: 690px; color: color-mix(in oklch, white 66%, transparent); font-size: 14px; line-height: 1.75; }
+    .insight-callout { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; margin-top: 32px; padding-top: 26px; border-top: 1px solid color-mix(in oklch, white 16%, transparent); }
+    .insight-rank { font-family: var(--font-display); font-size: 62px; line-height: 1; color: var(--brand); }
+    .insight-callout strong { display: block; font-size: 15px; }
+    .insight-callout span { display: block; color: color-mix(in oklch, white 62%, transparent); font-size: 12px; }
+    .diagnostics { display: grid; gap: 12px; }
+    .diagnostic { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+    .diagnostic-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .diagnostic strong { font-size: 14px; }
+    .diagnostic b { font-family: var(--font-display); font-size: 28px; font-weight: 500; }
+    .diagnostic p { margin: 9px 0 0; color: var(--muted); font-size: 11px; line-height: 1.65; }
+    .tag { padding: 4px 8px; border-radius: 999px; background: var(--green-soft); color: var(--green); font-size: 9px; font-weight: 750; }
+    .tag.warn { background: var(--gold-soft); color: var(--gold); }
+    .tag.bad { background: var(--danger-soft); color: var(--danger); }
+
+    .action-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .action {
+      position: relative;
+      min-height: 220px;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+    }
+    .action-number { color: var(--brand); font-family: var(--font-mono); font-size: 11px; font-weight: 800; }
+    .action h3 { margin: 34px 0 0; font-size: 19px; letter-spacing: -.02em; }
+    .action p { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.65; }
+    .action::after { content: ""; position: absolute; right: 24px; top: 24px; width: 30px; height: 1px; background: var(--line); }
+
+    .notes {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-top: 18px;
+    }
+    .note-card { padding: 18px; border-radius: var(--radius-md); background: color-mix(in oklch, var(--surface-2) 62%, transparent); }
+    .note-card strong { display: block; font-size: 12px; }
+    .note-card p { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 24px;
+      margin-top: 74px;
+      padding: 26px 0 42px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 10px;
+    }
+    footer code { font-family: var(--font-mono); }
+
+    .fade-in { animation: rise .42s ease-out both; }
+    @keyframes rise { from { transform: translateY(10px); } }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; animation: none !important; transition: none !important; } }
+
+    @media (max-width: 980px) {
+      .hero { grid-template-columns: 1fr; gap: 28px; }
+      .account-panel { max-width: 520px; }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .insight-grid { grid-template-columns: 1fr; }
+      .action-grid, .notes { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 1fr; gap: 10px; padding: 18px 0; }
+      .bar-value { text-align: left; }
+    }
+
+    @media (max-width: 720px) {
+      .topbar { gap: 10px; padding: 12px 16px; }
+      .nav { display: none; }
+      .print-button { display: none; }
+      .theme-toggle { width: 44px; padding: 0; }
+      .theme-label { display: none; }
+      .shell { width: calc(100% - 24px); }
+      .hero { padding-top: 48px; }
+      h1 { font-size: clamp(44px, 15vw, 68px); }
+      .kpi-grid, .work-grid { grid-template-columns: 1fr; }
+      .kpi { min-height: 132px; }
+      .chart-toolbar { align-items: flex-start; flex-direction: column; }
+      .bars { padding: 4px 18px 12px; }
+      .work-card { grid-template-columns: 78px minmax(0, 1fr); padding: 18px; }
+      .work-visual { width: 78px; height: 132px; }
+      .section-head { align-items: flex-start; flex-direction: column; }
+      .insight-main { padding: 24px; }
+      footer { flex-direction: column; }
+    }
+
+    @media print {
+      .topbar, .chart-toolbar, .print-button, .theme-toggle { display: none !important; }
+      body { background: white; color: #111; }
+      .shell { width: 100%; }
+      .section { break-inside: avoid; }
+      .chart-panel, .work-card, .action, .diagnostic { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="返回顶部">
+      <span class="brand-mark">AO</span>
+      <span><strong>AiToEarn Ops</strong><small>TikTok Analytics Report</small></span>
+    </a>
+    <nav class="nav" aria-label="报告导航">
+      <a href="#overview">账号概览</a>
+      <a href="#works">作品表现</a>
+      <a href="#insights">核心洞察</a>
+      <a href="#actions">下一步</a>
+    </nav>
+    <div style="display:flex;gap:8px">
+      <button class="print-button" type="button" onclick="window.print()">打印 / PDF</button>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换深浅色主题"><span aria-hidden="true">◐</span><span class="theme-label">主题</span></button>
+    </div>
+  </header>
+
+  <main class="shell" id="top">
+    <section class="hero fade-in">
+      <div>
+        <p class="eyebrow">TikTok account intelligence · 2026.11.30</p>
+        <h1>账号与作品<br><em>表现分析</em></h1>
+        <p class="hero-copy">基于当前 TikTok 账号与最近 4 条视频的实时数据快照，拆解曝光、互动质量、内容方向与冷启动阶段最值得调整的动作。</p>
+      </div>
+      <aside class="account-panel" aria-label="分析对象">
+        <div class="account-label">ANALYZED ACCOUNT</div>
+        <div class="account-name">王小样</div>
+        <div class="account-handle">@user2797522066056</div>
+        <div class="status-row">
+          <span class="status-dot" aria-hidden="true"></span>
+          <div class="status-copy"><strong>早期冷启动</strong><span>已有基础曝光，尚待形成关注理由</span></div>
+        </div>
+      </aside>
+    </section>
+
+    <div class="meta-strip" aria-label="数据说明">
+      <span>数据获取：2026-11-30 19:10 CST</span>
+      <span>来源：自建 AiToEarn MCP</span>
+      <span>样本：最近 4 条作品</span>
+      <span>短视频数据可能延迟</span>
+    </div>
+
+    <section class="kpi-grid" id="overview" aria-label="账号关键指标">
+      <article class="kpi"><div class="kpi-label">粉丝</div><div class="kpi-value">0</div><div class="kpi-note">账号关注转化尚未形成</div></article>
+      <article class="kpi"><div class="kpi-label">作品</div><div class="kpi-value">4</div><div class="kpi-note">最近发布：约 1 小时前</div></article>
+      <article class="kpi accent"><div class="kpi-label">累计播放</div><div class="kpi-value">1,259</div><div class="kpi-note">4 条作品合计</div></article>
+      <article class="kpi"><div class="kpi-label">点赞率</div><div class="kpi-value">2.78%</div><div class="kpi-note">35 赞 / 1,259 播放</div></article>
+    </section>
+
+    <section class="section" id="works">
+      <div class="section-head">
+        <div><p class="section-kicker">WORK COMPARISON</p><h2>作品表现</h2></div>
+        <p class="section-desc">切换指标查看 4 条作品的相对表现。最新视频仍处于数据回填窗口，短时间内的零值不应视为最终结果。</p>
+      </div>
+
+      <div class="chart-panel">
+        <div class="chart-toolbar">
+          <div class="segmented" role="tablist" aria-label="选择对比指标">
+            <button role="tab" aria-selected="true" data-metric="views">播放</button>
+            <button role="tab" aria-selected="false" data-metric="likes">点赞</button>
+            <button role="tab" aria-selected="false" data-metric="rate">点赞率</button>
+            <button role="tab" aria-selected="false" data-metric="shares">分享</button>
+          </div>
+          <span class="chart-unit" id="chart-unit">VIEW COUNT</span>
+        </div>
+        <div class="bars" id="metric-chart">
+          <article class="bar-row" data-views="0" data-likes="0" data-rate="0" data-shares="0">
+            <div class="bar-title"><a href="https://www.tiktok.com/@user2797522066056/video/7713899303055543573" target="_blank" rel="noreferrer">Cable nuevo, misma cámara</a><small>2026-11-30 · 最新视频</small></div>
+            <div class="bar-track" role="img" aria-label="播放 0"><div class="bar-fill zero" style="--bar-width:2%"></div></div>
+            <div class="bar-value">0</div>
+          </article>
+          <article class="bar-row" data-views="414" data-likes="20" data-rate="4.83" data-shares="1">
+            <div class="bar-title"><a href="https://www.tiktok.com/@user2797522066056/video/7713606426664455445" target="_blank" rel="noreferrer">Afro, bigote y calculadora</a><small>2026-11-29 · 角色反差</small></div>
+            <div class="bar-track" role="img" aria-label="播放 414"><div class="bar-fill" style="--bar-width:92.6%"></div></div>
+            <div class="bar-value">414</div>
+          </article>
+          <article class="bar-row" data-views="398" data-likes="3" data-rate="0.75" data-shares="0">
+            <div class="bar-title"><a href="https://www.tiktok.com/@user2797522066056/video/7713545186290289926" target="_blank" rel="noreferrer">La magia no se ve en una pantalla</a><small>2026-11-29 · 节日氛围</small></div>
+            <div class="bar-track" role="img" aria-label="播放 398"><div class="bar-fill" style="--bar-width:89%"></div></div>
+            <div class="bar-value">398</div>
+          </article>
+          <article class="bar-row" data-views="447" data-likes="12" data-rate="2.68" data-shares="0">
+            <div class="bar-title"><a href="https://www.tiktok.com/@user2797522066056/video/7712748536550509845" target="_blank" rel="noreferrer">El panda y la Godox C100</a><small>2026-11-27 · 产品叙事</small></div>
+            <div class="bar-track" role="img" aria-label="播放 447"><div class="bar-fill" style="--bar-width:100%"></div></div>
+            <div class="bar-value">447</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-label="作品明细">
+      <div class="work-grid">
+        <article class="work-card latest" style="--visual:linear-gradient(145deg,#313d36,#707b70)">
+          <div class="work-visual"><span class="work-index">01 / NEW</span><span class="camera-glyph" aria-hidden="true"></span></div>
+          <div class="work-content"><div class="work-overline"><span>日常记录</span><time>11月30日</time></div><h3>Cable nuevo, misma cámara</h3><p>强调 CCD 数码相机换线后的重新使用，内容偏生活化与陪伴感。</p><div class="work-metrics"><span class="metric-pill">播放 <strong>0</strong></span><span class="metric-pill">点赞 <strong>0</strong></span><span class="metric-pill">数据回填中</span></div></div>
+        </article>
+        <article class="work-card" style="--visual:linear-gradient(145deg,#8b4a33,#e17a4d)">
+          <div class="work-visual"><span class="work-index">02 / TOP</span><span class="camera-glyph" aria-hidden="true"></span></div>
+          <div class="work-content"><div class="work-overline"><span>角色反差</span><time>11月29日</time></div><h3>Afro, bigote y calculadora</h3><p>夸张人物、复古道具与互动动作组合，形成当前最强的记忆点和分享意愿。</p><div class="work-metrics"><span class="metric-pill hot">点赞率 <strong>4.83%</strong></span><span class="metric-pill">播放 <strong>414</strong></span><span class="metric-pill">分享 <strong>1</strong></span></div></div>
+        </article>
+        <article class="work-card" style="--visual:linear-gradient(145deg,#234b57,#5c8f8e)">
+          <div class="work-visual"><span class="work-index">03</span><span class="camera-glyph" aria-hidden="true"></span></div>
+          <div class="work-content"><div class="work-overline"><span>节日氛围</span><time>11月29日</time></div><h3>La magia no se ve en una pantalla</h3><p>闪光、颗粒与回忆的叙事较完整，但缺少具体动作和强开场钩子。</p><div class="work-metrics"><span class="metric-pill">点赞率 <strong>0.75%</strong></span><span class="metric-pill">播放 <strong>398</strong></span><span class="metric-pill">评论 <strong>0</strong></span></div></div>
+        </article>
+        <article class="work-card" style="--visual:linear-gradient(145deg,#695124,#b88637)">
+          <div class="work-visual"><span class="work-index">04 / REACH</span><span class="camera-glyph" aria-hidden="true"></span></div>
+          <div class="work-content"><div class="work-overline"><span>产品叙事</span><time>11月27日</time></div><h3>El panda y la Godox C100</h3><p>红熊猫店员与相机展示结合，达到最高播放，适合继续发展为可识别的角色系列。</p><div class="work-metrics"><span class="metric-pill">播放 <strong>447</strong></span><span class="metric-pill">点赞 <strong>12</strong></span><span class="metric-pill">点赞率 <strong>2.68%</strong></span></div></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section insight-grid" id="insights">
+      <article class="insight-main">
+        <p class="section-kicker">SIGNAL OF THE WEEK</p>
+        <h2>角色反差，正在成为账号的有效内容语言。</h2>
+        <p>Afro 作品的点赞率达到 4.83%，并产生唯一一次分享；红熊猫作品取得最高播放 447。两条表现较好的内容都包含明确人物、异常身份和可识别的视觉动作，而不是单纯的相机参数展示。</p>
+        <div class="insight-callout"><span class="insight-rank">4.83%</span><div><strong>Afro 作品点赞率</strong><span>约为圣诞氛围内容的 6.4 倍</span></div></div>
+      </article>
+      <div class="diagnostics">
+        <article class="diagnostic"><div class="diagnostic-top"><strong>触达基线</strong><span class="tag">稳定</span></div><b>≈ 420</b><p>3 条已完成数据回填的作品播放稳定在 398–447，当前账号具有基础分发能力。</p></article>
+        <article class="diagnostic"><div class="diagnostic-top"><strong>互动质量</strong><span class="tag warn">分化明显</span></div><b>0.75–4.83%</b><p>点赞率跨度较大，内容创意对互动的驱动力远高于发布时间。</p></article>
+        <article class="diagnostic"><div class="diagnostic-top"><strong>关注与评论</strong><span class="tag bad">待突破</span></div><b>0</b><p>账号尚无粉丝和评论。播放未形成关注与对话，需要增加“持续看下去”的理由。</p></article>
+      </div>
+    </section>
+
+    <section class="section" id="actions">
+      <div class="section-head"><div><p class="section-kicker">NEXT MOVES</p><h2>下一步建议</h2></div><p class="section-desc">优先复用已经验证的内容结构，而不是扩大泛化选题。</p></div>
+      <div class="action-grid">
+        <article class="action"><span class="action-number">01 / REPEAT</span><h3>把 Afro 做成系列</h3><p>保留夸张配件与荒诞互动，每期更换人物身份、场景冲突或拍摄任务，让账号形成连续识别。</p></article>
+        <article class="action"><span class="action-number">02 / REFRAME</span><h3>先展示结果，再讲产品</h3><p>红熊猫与相机内容可把成片或异常画面放在前两秒，再切回开箱和拍摄过程，强化观看动机。</p></article>
+        <article class="action"><span class="action-number">03 / CONVERT</span><h3>增加关注与评论理由</h3><p>把开放问题改为二选一，例如闪光灯或自然光，并通过系列编号、固定角色和栏目感建立关注预期。</p></article>
+      </div>
+      <div class="notes">
+        <div class="note-card"><strong>数据口径</strong><p>账号数据来自 TikTok 账号分析接口；作品数据来自最近 4 条作品。未包含第三方估算。</p></div>
+        <div class="note-card"><strong>当前限制</strong><p>平台未返回停留时长、完播率、CTR、CVR 或 GMV，因此本报告不推断这些指标。</p></div>
+        <div class="note-card"><strong>最新视频</strong><p>发布约 1 小时，仍处于数据回填窗口。建议等待 24 小时后再做正式结论。</p></div>
+      </div>
+    </section>
+
+    <footer>
+      <span>AiToEarn Ops · TikTok Analytics Report · 2026-11-30</span>
+      <span>数据刷新 <code>11:10:27Z</code> · 账号 <code>@user2797522066056</code></span>
+    </footer>
+  </main>
+
+  <script>
+    const root = document.documentElement;
+    const toggle = document.getElementById('theme-toggle');
+    const savedTheme = localStorage.getItem('aitoearn-report-theme');
+    if (savedTheme) root.dataset.theme = savedTheme;
+    else if (window.matchMedia('(prefers-color-scheme: dark)').matches) root.dataset.theme = 'dark';
+    toggle.addEventListener('click', () => {
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('aitoearn-report-theme', root.dataset.theme);
+    });
+
+    const metricConfig = {
+      views: { label: 'VIEW COUNT', max: 447, unit: '' },
+      likes: { label: 'LIKE COUNT', max: 20, unit: '' },
+      rate: { label: 'LIKE RATE', max: 4.83, unit: '%' },
+      shares: { label: 'SHARE COUNT', max: 1, unit: '' }
+    };
+    const chart = document.getElementById('metric-chart');
+    const chartUnit = document.getElementById('chart-unit');
+    document.querySelectorAll('[data-metric]').forEach(button => {
+      button.addEventListener('click', () => {
+        const metric = button.dataset.metric;
+        const config = metricConfig[metric];
+        document.querySelectorAll('[data-metric]').forEach(item => item.setAttribute('aria-selected', String(item === button)));
+        chartUnit.textContent = config.label;
+        chart.querySelectorAll('.bar-row').forEach(row => {
+          const raw = Number(row.dataset[metric] || 0);
+          const width = raw === 0 ? 2 : Math.max(5, raw / config.max * 100);
+          const fill = row.querySelector('.bar-fill');
+          fill.style.setProperty('--bar-width', `${width}%`);
+          fill.classList.toggle('zero', raw === 0);
+          row.querySelector('.bar-track').setAttribute('aria-label', `${row.querySelector('.bar-title a').textContent}: ${raw}${config.unit}`);
+          row.querySelector('.bar-value').textContent = `${raw}${config.unit}`;
+        });
+      });
+    });
+  </script>
+</body>
+</html>
