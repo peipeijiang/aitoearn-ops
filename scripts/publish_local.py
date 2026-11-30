@@ -127,6 +127,20 @@ def response_json(response: httpx.Response) -> dict[str, Any]:
     return data
 
 
+def ai_result_patch(result: dict[str, Any]) -> dict[str, Any]:
+    patch: dict[str, Any] = {}
+    title = str(result.get("title") or "").strip()
+    body = str(result.get("body") or "").strip()
+    tags = result.get("tags")
+    if title:
+        patch["title"] = title
+    if body:
+        patch["body"] = body
+    if isinstance(tags, list) and tags:
+        patch["tags"] = [str(tag).strip() for tag in tags if str(tag).strip()]
+    return patch
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     video = args.video.expanduser().resolve()
     if not video.is_file():
@@ -164,7 +178,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             )
 
         if args.ai:
-            draft = response_json(
+            ai_result = response_json(
                 client.post(
                     f"{base_url}/api/drafts/{draft_id}/ai",
                     json={
@@ -178,10 +192,16 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                     },
                 )
             )
-            draft = response_json(client.get(f"{base_url}/api/drafts/{draft_id}"))
+            generated_patch = ai_result_patch(ai_result)
+            if generated_patch:
+                draft = response_json(
+                    client.patch(f"{base_url}/api/drafts/{draft_id}", json=generated_patch)
+                )
+            else:
+                draft = response_json(client.get(f"{base_url}/api/drafts/{draft_id}"))
 
         if args.upload_only:
-            return {"draft": draft, "published": False}
+            return {"draft": draft, "published": False, "ai": ai_result}
 
         accounts = response_json(client.get(f"{base_url}/api/accounts"))
         account_ids = choose_accounts(
