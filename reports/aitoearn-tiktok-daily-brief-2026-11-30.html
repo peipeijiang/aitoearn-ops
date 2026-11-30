@@ -1,0 +1,1349 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TikTok 账号工作日报 · 2026-11-30</title>
+  <style>
+    :root {
+      --paper: #f6f7f3;
+      --ink: #162127;
+      --accent: #b63f2a;
+      --muted: #5f7078;
+      --rule: rgba(22, 33, 39, 0.22);
+      --rule-strong: rgba(22, 33, 39, 0.62);
+      --display: "Iowan Old Style", "Songti SC", "STSong", serif;
+      --sans: "Avenir Next", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      --mono: "SFMono-Regular", "SF Mono", "IBM Plex Mono", Menlo, monospace;
+      --page-gutter: clamp(22px, 3.9vw, 56px);
+      --grid-gap: clamp(14px, 1.55vw, 24px);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.55;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-width: 0;
+      margin: 0;
+      background: var(--paper);
+    }
+
+    a {
+      color: inherit;
+      text-decoration-color: var(--accent);
+      text-underline-offset: 0.2em;
+    }
+
+    .page {
+      width: min(100%, 1440px);
+      margin: 0 auto;
+      padding: 32px var(--page-gutter) 48px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      column-gap: var(--grid-gap);
+    }
+
+    .masthead {
+      align-items: end;
+      min-height: 104px;
+      padding-bottom: 18px;
+      border-bottom: 2px solid var(--ink);
+    }
+
+    .memo-id {
+      grid-column: 1 / span 7;
+      align-self: start;
+    }
+
+    .section-label,
+    .meta-label,
+    .data-label,
+    .table-heading,
+    .rail-index,
+    .action-index,
+    .footnote-label {
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.35;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    h1 {
+      max-width: 790px;
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(42px, 4.6vw, 68px);
+      font-weight: 600;
+      letter-spacing: -0.045em;
+      line-height: 0.98;
+    }
+
+    .memo-meta {
+      grid-column: 9 / -1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px var(--grid-gap);
+      margin: 0;
+      padding: 0;
+    }
+
+    .memo-meta div {
+      min-width: 0;
+      padding-top: 8px;
+      border-top: 1px solid var(--rule-strong);
+    }
+
+    .memo-meta dt,
+    .memo-meta dd {
+      margin: 0;
+    }
+
+    .meta-label {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--muted);
+    }
+
+    .memo-meta dd {
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+
+    .lede {
+      align-items: start;
+      padding: 24px 0 30px;
+      border-bottom: 1px solid var(--rule-strong);
+    }
+
+    .decision-line {
+      grid-column: 1 / span 8;
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(24px, 2.2vw, 34px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      line-height: 1.22;
+    }
+
+    .decision-line em {
+      color: var(--accent);
+      font-style: normal;
+    }
+
+    .lede-note {
+      grid-column: 10 / -1;
+      margin: 3px 0 0;
+      padding-top: 9px;
+      border-top: 1px solid var(--ink);
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    .content-grid {
+      align-items: start;
+      padding-top: 0;
+    }
+
+    .summary-rail {
+      grid-column: 1 / span 4;
+      padding: 28px clamp(20px, 2vw, 30px) 0 0;
+    }
+
+    .analysis {
+      grid-column: 5 / -1;
+      min-width: 0;
+      padding-top: 28px;
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 18px;
+      margin: 0;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--ink);
+    }
+
+    .section-heading h2 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: clamp(21px, 1.8vw, 27px);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .section-label {
+      flex: 0 0 auto;
+      color: var(--muted);
+    }
+
+    .conclusion-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .conclusion-list li {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr);
+      gap: 12px;
+      padding: 20px 0 22px;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .conclusion-list li:last-child {
+      border-bottom: 0;
+    }
+
+    .rail-index {
+      padding-top: 4px;
+      color: var(--accent);
+    }
+
+    .conclusion-list h3 {
+      margin: 0 0 6px;
+      font-family: var(--display);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.25;
+    }
+
+    .conclusion-list p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .rail-standard {
+      margin: 22px 0 0;
+      padding: 14px 0 0;
+      border-top: 2px solid var(--ink);
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .rail-standard strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .metrics-block {
+      padding-bottom: 26px;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0 24px;
+      margin: 0;
+      padding: 0;
+    }
+
+    .metrics > div {
+      min-width: 0;
+      padding: 18px 18px 20px 0;
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .metrics > div:nth-child(n + 4) {
+      border-bottom: 0;
+    }
+
+    .metrics dt,
+    .metrics dd {
+      margin: 0;
+    }
+
+    .metrics dt {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .metrics dd {
+      margin-top: 7px;
+      font-family: var(--mono);
+      font-size: clamp(27px, 2.4vw, 38px);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.055em;
+      line-height: 1;
+    }
+
+    .metrics .accent-metric {
+      color: var(--accent);
+    }
+
+    .works-block {
+      padding: 0 0 28px;
+    }
+
+    .works-caption {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0;
+      padding: 12px 0 9px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .works-caption span:last-child {
+      flex: 0 0 auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .work-chart {
+      margin: 0 0 18px;
+      padding: 0;
+    }
+
+    .work-chart-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 0 0 8px;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      line-height: 1.4;
+      text-transform: uppercase;
+    }
+
+    .work-chart-heading span:last-child {
+      flex: 0 0 auto;
+    }
+
+    .work-chart-frame {
+      overflow-x: auto;
+      border-top: 1px solid var(--rule-strong);
+      border-bottom: 1px solid var(--rule-strong);
+      padding: 12px 14px;
+      background: rgba(255, 255, 255, 0.2);
+      scrollbar-color: var(--muted) transparent;
+    }
+
+    .work-chart-frame:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+
+    .work-chart-hint {
+      display: none;
+      margin: 0 0 6px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .work-chart-svg {
+      display: block;
+      width: 100%;
+      min-width: 800px;
+      height: auto;
+    }
+
+    .work-chart-axis,
+    .work-chart-guide,
+    .work-chart-legend-rule {
+      fill: none;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .work-chart-axis {
+      stroke: var(--ink);
+      stroke-width: 1;
+    }
+
+    .work-chart-guide,
+    .work-chart-legend-rule {
+      stroke: var(--rule-strong);
+      stroke-width: 1;
+    }
+
+    .work-chart-guide {
+      stroke-dasharray: 4 6;
+    }
+
+    .work-chart-bar {
+      fill: rgba(95, 112, 120, 0.16);
+      stroke: var(--muted);
+      stroke-width: 1;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .work-chart-bar.is-focal {
+      fill: var(--accent);
+      stroke: var(--accent);
+    }
+
+    .work-chart-zero {
+      fill: var(--paper);
+      stroke: var(--muted);
+      stroke-width: 1.5;
+      vector-effect: non-scaling-stroke;
+    }
+
+    .work-chart-label,
+    .work-chart-value,
+    .work-chart-note,
+    .work-chart-legend-text,
+    .work-chart-source {
+      font-family: var(--sans);
+    }
+
+    .work-chart-label {
+      fill: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .work-chart-note {
+      fill: var(--muted);
+      font-size: 11px;
+    }
+
+    .work-chart-value {
+      fill: var(--ink);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .work-chart-value.is-focal {
+      fill: var(--paper);
+      font-weight: 600;
+    }
+
+    .work-chart-legend-key {
+      fill: rgba(95, 112, 120, 0.16);
+      stroke: var(--muted);
+      stroke-width: 1;
+    }
+
+    .work-chart-legend-key.is-focal {
+      fill: var(--accent);
+      stroke: var(--accent);
+    }
+
+    .work-chart-legend-text,
+    .work-chart-source {
+      fill: var(--muted);
+      font-size: 11px;
+    }
+
+    .work-chart-source {
+      font-family: var(--mono);
+      letter-spacing: 0.04em;
+    }
+
+    .work-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .work-table th {
+      padding: 7px 8px 8px;
+      border-bottom: 1px solid var(--ink);
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 400;
+      letter-spacing: 0.06em;
+      line-height: 1.35;
+      text-align: left;
+      text-transform: uppercase;
+    }
+
+    .work-table td {
+      padding: 14px 8px;
+      border-bottom: 1px solid var(--rule);
+      font-size: 14px;
+      line-height: 1.4;
+      vertical-align: middle;
+    }
+
+    .work-table th:first-child,
+    .work-table td:first-child {
+      padding-left: 0;
+    }
+
+    .work-table th:last-child,
+    .work-table td:last-child {
+      padding-right: 0;
+    }
+
+    .work-table .title-column {
+      width: 45%;
+    }
+
+    .work-table .number-column {
+      width: 15%;
+      text-align: right;
+    }
+
+    .work-table .rate-column {
+      width: 25%;
+      text-align: right;
+    }
+
+    .work-title {
+      display: block;
+      font-family: var(--display);
+      font-size: 17px;
+      font-weight: 600;
+      line-height: 1.28;
+    }
+
+    .work-note {
+      display: block;
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .work-table .numeric {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .work-table .strong-number {
+      color: var(--accent);
+    }
+
+    .actions-block {
+      padding: 0 0 8px;
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .actions li {
+      min-width: 0;
+      padding: 18px 0 22px;
+    }
+
+    .actions li:not(:last-child) {
+      border-bottom: 0;
+    }
+
+    .action-index {
+      display: block;
+      margin-bottom: 18px;
+      color: var(--accent);
+    }
+
+    .actions h3 {
+      margin: 0 0 8px;
+      font-family: var(--display);
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 1.22;
+    }
+
+    .actions p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .data-boundary {
+      align-items: start;
+      margin-top: 6px;
+      padding: 20px 0 0;
+      border-top: 2px solid var(--ink);
+    }
+
+    .boundary-title {
+      grid-column: 1 / span 3;
+      margin: 0;
+      font-family: var(--display);
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+
+    .boundary-copy {
+      grid-column: 4 / span 6;
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+    }
+
+    .footnote {
+      grid-column: 11 / -1;
+      margin: 0;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      text-align: right;
+    }
+
+    @media (max-width: 900px) {
+      .memo-id {
+        grid-column: 1 / span 7;
+      }
+
+      .memo-meta {
+        grid-column: 8 / -1;
+        grid-template-columns: 1fr;
+      }
+
+      .memo-meta div:nth-child(3),
+      .memo-meta div:nth-child(4) {
+        display: none;
+      }
+
+      .decision-line {
+        grid-column: 1 / span 8;
+      }
+
+      .lede-note {
+        grid-column: 9 / -1;
+      }
+
+      .summary-rail {
+        grid-column: 1 / span 4;
+      }
+
+      .analysis {
+        grid-column: 5 / -1;
+      }
+
+      .work-table .title-column {
+        width: 42%;
+      }
+
+      .actions {
+        grid-template-columns: 1fr;
+      }
+
+      .actions li,
+      .actions li:not(:last-child) {
+        margin-right: 0;
+        padding-right: 0;
+        border-right: 0;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .actions li:last-child {
+        border-bottom: 0;
+      }
+
+      .action-index {
+        margin-bottom: 9px;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .page {
+        padding-top: 22px;
+      }
+
+      .masthead,
+      .lede,
+      .content-grid {
+        display: block;
+      }
+
+      .masthead {
+        min-height: 0;
+      }
+
+      h1 {
+        max-width: 560px;
+        font-size: clamp(34px, 8.6vw, 43px);
+      }
+
+      .work-chart-hint { display: block; }
+
+      .memo-meta {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin-top: 24px;
+      }
+
+      .memo-meta div:nth-child(3),
+      .memo-meta div:nth-child(4) {
+        display: block;
+      }
+
+      .lede {
+        padding: 20px 0 24px;
+      }
+
+      .decision-line {
+        font-size: 25px;
+      }
+
+      .lede-note {
+        margin-top: 18px;
+      }
+
+      .summary-rail {
+        padding: 26px 0 4px;
+        border-right: 0;
+        border-bottom: 2px solid var(--ink);
+      }
+
+      .analysis {
+        padding-top: 26px;
+      }
+
+      .section-heading {
+        align-items: flex-start;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .metrics > div:nth-child(3n) {
+        margin-right: 0;
+        border-right: 0;
+      }
+
+      .metrics > div:nth-child(odd) {
+        margin-right: 18px;
+        border-right: 1px solid var(--rule);
+      }
+
+      .metrics > div:nth-child(n + 4) {
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .metrics > div:nth-last-child(-n + 2) {
+        border-bottom: 0;
+      }
+
+      .works-caption {
+        display: block;
+      }
+
+      .works-caption span:last-child {
+        display: block;
+        margin-top: 4px;
+      }
+
+      .work-table,
+      .work-table tbody,
+      .work-table tr,
+      .work-table td {
+        display: block;
+        width: 100%;
+      }
+
+      .work-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+
+      .work-table tr {
+        padding: 16px 0 17px;
+        border-top: 1px solid var(--ink);
+      }
+
+      .work-table tr:last-child {
+        border-bottom: 1px solid var(--ink);
+      }
+
+      .work-table td,
+      .work-table th:first-child,
+      .work-table td:first-child,
+      .work-table th:last-child,
+      .work-table td:last-child {
+        display: grid;
+        grid-template-columns: 82px minmax(0, 1fr);
+        gap: 12px;
+        padding: 5px 0;
+        border: 0;
+        text-align: left;
+      }
+
+      .work-table td::before {
+        color: var(--muted);
+        content: attr(data-label);
+        font-family: var(--mono);
+        font-size: 12px;
+        letter-spacing: 0.05em;
+      }
+
+      .work-table td:first-child {
+        display: block;
+        margin-bottom: 8px;
+      }
+
+      .work-table td:first-child::before {
+        display: none;
+      }
+
+      .data-boundary {
+        display: block;
+      }
+
+      .boundary-copy {
+        margin-top: 10px;
+      }
+
+      .footnote {
+        margin-top: 14px;
+        text-align: left;
+      }
+
+    }
+
+    @media print {
+      @page {
+        size: A4 landscape;
+        margin: 8mm;
+      }
+
+      html,
+      body {
+        background: #f6f7f3;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+      }
+
+      .page {
+        width: 100%;
+        max-width: none;
+        padding: 0;
+      }
+
+      .masthead {
+        min-height: 0;
+        padding-bottom: 7px;
+      }
+
+      h1 {
+        font-size: 34px;
+        line-height: 0.95;
+      }
+
+      .memo-meta {
+        gap: 6px var(--grid-gap);
+      }
+
+      .memo-meta div {
+        padding-top: 5px;
+      }
+
+      .meta-label {
+        margin-bottom: 2px;
+      }
+
+      .memo-meta dd {
+        font-size: 12px;
+      }
+
+      .lede {
+        padding: 11px 0 12px;
+      }
+
+      .decision-line {
+        font-size: 21px;
+        line-height: 1.12;
+      }
+
+      .lede-note {
+        margin-top: 0;
+        padding-top: 5px;
+        font-size: 12px;
+        line-height: 1.35;
+      }
+
+      .data-boundary,
+      .actions {
+        break-inside: avoid;
+      }
+
+      .summary-rail {
+        grid-column: 1 / span 3;
+        padding: 10px 12px 0 0;
+      }
+
+      .analysis {
+        grid-column: 4 / -1;
+        padding-top: 10px;
+      }
+
+      .section-heading {
+        padding-bottom: 4px;
+      }
+
+      .section-heading h2 {
+        font-size: 18px;
+      }
+
+      .conclusion-list li {
+        grid-template-columns: 27px minmax(0, 1fr);
+        gap: 7px;
+        padding: 7px 0 8px;
+      }
+
+      .rail-index {
+        padding-top: 2px;
+        font-size: 11px;
+      }
+
+      .conclusion-list h3 {
+        margin-bottom: 2px;
+        font-size: 15px;
+      }
+
+      .conclusion-list p {
+        font-size: 12px;
+        line-height: 1.35;
+      }
+
+      .rail-standard {
+        margin-top: 8px;
+        padding-top: 6px;
+        font-size: 12px;
+        line-height: 1.35;
+      }
+
+      .metrics-block {
+        padding-bottom: 8px;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+      }
+
+      .metrics > div,
+      .metrics > div:not(:nth-child(3n)),
+      .metrics > div:nth-child(odd) {
+        margin-right: 0;
+        padding: 7px 8px 8px 0;
+        border-right: 0;
+        border-bottom: 0;
+      }
+
+      .metrics > div + div {
+        padding-left: 8px;
+        border-left: 1px solid var(--rule);
+      }
+
+      .metrics dt {
+        font-size: 11px;
+      }
+
+      .metrics dd {
+        margin-top: 3px;
+        font-size: 23px;
+      }
+
+      .works-block {
+        padding-bottom: 7px;
+      }
+
+      .works-caption {
+        padding: 5px 0 4px;
+        font-size: 11px;
+      }
+
+      .work-chart {
+        margin-bottom: 9px;
+        break-inside: avoid;
+      }
+
+      .work-chart-frame {
+        overflow: visible;
+      }
+
+      .work-chart-svg {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .work-table th {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        font-size: 11px;
+      }
+
+      .work-table td {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        font-size: 12px;
+      }
+
+      .work-title {
+        font-size: 14px;
+      }
+
+      .work-note,
+      .work-table .numeric {
+        font-size: 11px;
+      }
+
+      .actions li {
+        padding-top: 7px;
+        padding-bottom: 8px;
+      }
+
+      .actions {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .actions li,
+      .actions li:not(:last-child) {
+        margin-right: 0;
+        padding-right: 0;
+        border-right: 0;
+        border-bottom: 0;
+      }
+
+      .actions li:last-child {
+        margin-right: 0;
+        padding-right: 0;
+        border-right: 0;
+      }
+
+      .action-index {
+        margin-bottom: 5px;
+        font-size: 11px;
+      }
+
+      .actions h3 {
+        margin-bottom: 3px;
+        font-size: 16px;
+      }
+
+      .actions p {
+        font-size: 12px;
+        line-height: 1.35;
+      }
+
+      .data-boundary {
+        margin-top: 0;
+        padding-top: 7px;
+      }
+
+      .boundary-title {
+        font-size: 15px;
+      }
+
+      .boundary-copy,
+      .footnote {
+        font-size: 11px;
+        line-height: 1.35;
+      }
+
+      .work-table tr,
+      .conclusion-list li,
+      .actions li {
+        break-inside: avoid;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="grid masthead" aria-labelledby="report-title">
+      <div class="memo-id">
+        <h1 id="report-title">TikTok 账号工作日报</h1>
+      </div>
+
+      <dl class="memo-meta">
+        <div>
+          <dt class="meta-label">数据快照</dt>
+          <dd><time datetime="2026-11-30T19:10:00+08:00">2026-11-30 19:10 CST</time></dd>
+        </div>
+        <div>
+          <dt class="meta-label">账号</dt>
+          <dd>@user2797522066056</dd>
+        </div>
+        <div>
+          <dt class="meta-label">样本</dt>
+          <dd>4 条作品</dd>
+        </div>
+        <div>
+          <dt class="meta-label">口径</dt>
+          <dd>日报快照口径</dd>
+        </div>
+      </dl>
+    </header>
+
+    <section class="grid lede" aria-labelledby="decision-title">
+      <h2 class="decision-line" id="decision-title">
+        先用 <em>Afro</em> 的互动效率做内容决策，再观察红熊猫带来的最高播放是否可复制。
+      </h2>
+      <p class="lede-note">
+        4 条作品已形成两个不同信号：播放覆盖与点赞转化。当前样本仍小，结论用于下一轮内容判断，不作为稳定趋势。
+      </p>
+    </section>
+
+    <div class="grid content-grid">
+      <aside class="summary-rail" aria-labelledby="summary-title">
+        <div class="section-heading">
+          <h2 id="summary-title">决策摘要</h2>
+          <span class="section-label">判断</span>
+        </div>
+
+        <ol class="conclusion-list">
+          <li>
+            <span class="rail-index">01</span>
+            <div>
+              <h3>Afro 是互动效率最高</h3>
+              <p>414 次播放带来 20 个赞，点赞率 4.83%，为四条作品中最高。</p>
+            </div>
+          </li>
+          <li>
+            <span class="rail-index">02</span>
+            <div>
+              <h3>红熊猫获得最高播放</h3>
+              <p>El panda y la Godox C100 获得 447 次播放，但点赞率为 2.68%。</p>
+            </div>
+          </li>
+          <li>
+            <span class="rail-index">03</span>
+            <div>
+              <h3>圣诞内容点赞转化最弱</h3>
+              <p>La magia no se ve en una pantalla 获得 398 次播放、3 个赞，点赞率 0.75%。</p>
+            </div>
+          </li>
+        </ol>
+
+        <p class="rail-standard">
+          <strong>阅读原则</strong><br>
+          先判断互动效率，再看播放规模；0 播放应等待数据回填，不据此评价内容质量。
+        </p>
+      </aside>
+
+      <section class="analysis" aria-labelledby="analysis-title">
+        <div class="metrics-block" aria-labelledby="analysis-title">
+          <div class="section-heading">
+            <h2 id="analysis-title">账号指标</h2>
+            <span class="section-label">账号快照</span>
+          </div>
+          <dl class="metrics">
+            <div>
+              <dt>粉丝</dt>
+              <dd>0</dd>
+            </div>
+            <div>
+              <dt>关注</dt>
+              <dd>34</dd>
+            </div>
+            <div>
+              <dt>作品</dt>
+              <dd>4</dd>
+            </div>
+            <div>
+              <dt>获赞</dt>
+              <dd>35</dd>
+            </div>
+            <div>
+              <dt>累计播放</dt>
+              <dd>1,259</dd>
+            </div>
+            <div>
+              <dt>整体点赞率</dt>
+              <dd class="accent-metric">2.78%</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="works-block" aria-labelledby="works-title">
+          <div class="section-heading">
+            <h2 id="works-title">作品表现</h2>
+            <span class="section-label">作品明细</span>
+          </div>
+          <p class="works-caption">
+            <span>播放条形与最高值 447 同尺度；点赞率按作品原始数据标注。</span>
+            <span>BASE = 447 plays</span>
+          </p>
+
+          <figure class="work-chart" aria-labelledby="work-chart-caption">
+            <figcaption class="work-chart-heading" id="work-chart-caption">
+              <span>播放量 / 同一尺度</span>
+              <span>0 → 447 plays</span>
+            </figcaption>
+            <p class="work-chart-hint">图表可左右滑动查看完整作品数据。</p>
+            <div class="work-chart-frame" role="region" tabindex="0" aria-label="作品播放量图表，较窄屏幕可横向滚动">
+              <svg class="work-chart-svg" viewBox="0 0 800 384" role="img" aria-labelledby="dir-3-work-chart-title dir-3-work-chart-desc">
+                <title id="dir-3-work-chart-title">四条 TikTok 作品播放量对比</title>
+                <desc id="dir-3-work-chart-desc">四条作品在 0 到 447 次的同尺度下对比：Cable nuevo, misma cámara 为 0 次且等待数据回填，Afro, bigote y calculadora 为 414 次，La magia no se ve en una pantalla 为 398 次，El panda y la Godox C100 为 447 次；珊瑚色仅强调互动效率最高的 Afro。</desc>
+
+                <line class="work-chart-axis" x1="240" y1="40" x2="240" y2="288"/>
+                <line class="work-chart-axis" x1="240" y1="288" x2="752" y2="288"/>
+                <line class="work-chart-guide" x1="752" y1="40" x2="752" y2="288"/>
+
+                <text class="work-chart-label" x="224" y="72" text-anchor="end">Cable nuevo, misma cámara</text>
+                <text class="work-chart-note" x="224" y="88" text-anchor="end">数据回填中</text>
+                <circle class="work-chart-zero" cx="240" cy="76" r="4"/>
+                <text class="work-chart-value" x="252" y="80">0 · 等待回填</text>
+
+                <text class="work-chart-label" x="224" y="136" text-anchor="end">Afro, bigote y calculadora</text>
+                <text class="work-chart-note" x="224" y="152" text-anchor="end">互动效率最高</text>
+                <rect class="work-chart-bar is-focal" x="240" y="128" width="476" height="24" rx="4"/>
+                <text class="work-chart-value is-focal" x="680" y="144">414</text>
+
+                <text class="work-chart-label" x="224" y="196" text-anchor="end">La magia no se ve</text>
+                <text class="work-chart-label" x="224" y="212" text-anchor="end">en una pantalla</text>
+                <text class="work-chart-note" x="224" y="228" text-anchor="end">圣诞内容</text>
+                <rect class="work-chart-bar" x="240" y="192" width="456" height="24" rx="4"/>
+                <text class="work-chart-value" x="660" y="208">398</text>
+
+                <text class="work-chart-label" x="224" y="264" text-anchor="end">El panda y la Godox C100</text>
+                <text class="work-chart-note" x="224" y="280" text-anchor="end">最高播放</text>
+                <rect class="work-chart-bar" x="240" y="256" width="512" height="24" rx="4"/>
+                <text class="work-chart-value" x="708" y="272">447</text>
+
+                <line class="work-chart-legend-rule" x1="240" y1="316" x2="752" y2="316"/>
+                <rect class="work-chart-legend-key" x="240" y="340" width="16" height="16" rx="4"/>
+                <text class="work-chart-legend-text" x="264" y="352">作品播放</text>
+                <rect class="work-chart-legend-key is-focal" x="400" y="340" width="16" height="16" rx="4"/>
+                <text class="work-chart-legend-text" x="424" y="352">互动效率焦点</text>
+                <circle class="work-chart-zero" cx="584" cy="348" r="4"/>
+                <text class="work-chart-legend-text" x="600" y="352">0 = 等待数据回填</text>
+                <text class="work-chart-source" x="752" y="352" text-anchor="end">N=4 · BASE 447</text>
+              </svg>
+            </div>
+          </figure>
+
+          <table class="work-table">
+            <thead>
+              <tr>
+                <th scope="col" class="title-column">作品</th>
+                <th scope="col" class="number-column">播放</th>
+                <th scope="col" class="number-column">赞 / 分享</th>
+                <th scope="col" class="rate-column">点赞率</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="作品">
+                  <span class="work-title">Cable nuevo, misma cámara</span>
+                  <span class="work-note">数据回填中</span>
+                </td>
+                <td data-label="播放" class="numeric">0</td>
+                <td data-label="赞 / 分享" class="numeric">0 / —</td>
+                <td data-label="点赞率" class="numeric">—</td>
+              </tr>
+              <tr>
+                <td data-label="作品">
+                  <span class="work-title">Afro, bigote y calculadora</span>
+                  <span class="work-note">互动效率最高</span>
+                </td>
+                <td data-label="播放" class="numeric">414</td>
+                <td data-label="赞 / 分享" class="numeric">20 / 1</td>
+                <td data-label="点赞率" class="numeric strong-number">4.83%</td>
+              </tr>
+              <tr>
+                <td data-label="作品">
+                  <span class="work-title">La magia no se ve en una pantalla</span>
+                  <span class="work-note">圣诞内容</span>
+                </td>
+                <td data-label="播放" class="numeric">398</td>
+                <td data-label="赞 / 分享" class="numeric">3 / —</td>
+                <td data-label="点赞率" class="numeric">0.75%</td>
+              </tr>
+              <tr>
+                <td data-label="作品">
+                  <span class="work-title">El panda y la Godox C100</span>
+                  <span class="work-note">最高播放</span>
+                </td>
+                <td data-label="播放" class="numeric">447</td>
+                <td data-label="赞 / 分享" class="numeric">12 / —</td>
+                <td data-label="点赞率" class="numeric">2.68%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="actions-block" aria-labelledby="actions-title">
+          <div class="section-heading">
+            <h2 id="actions-title">下一步动作</h2>
+            <span class="section-label">行动</span>
+          </div>
+          <ol class="actions">
+            <li>
+              <span class="action-index">Action 01</span>
+              <h3>系列化 Afro</h3>
+              <p>沿用已验证的题材与人物关系，围绕同一钩子继续做系列内容。</p>
+            </li>
+            <li>
+              <span class="action-index">Action 02</span>
+              <h3>产品内容先展示结果</h3>
+              <p>把使用结果前置，再补充产品与拍摄条件，降低观看门槛。</p>
+            </li>
+            <li>
+              <span class="action-index">Action 03</span>
+              <h3>用二选一问题建立评论和关注动因</h3>
+              <p>以明确的二选一问题引导评论，并为关注提供直接理由。</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+    </div>
+
+    <footer class="grid data-boundary" aria-labelledby="boundary-title">
+      <h2 class="boundary-title" id="boundary-title">数据边界</h2>
+      <p class="boundary-copy">
+        当前无完播率、停留、CTR、CVR、GMV 数据。最新视频需等待 24 小时；0 播放按数据回填延迟处理。样本仅 4 条，不将小样本表现包装为稳定趋势。
+      </p>
+      <p class="footnote">
+        Snapshot<br>
+        2026-11-30 19:10 CST<br>
+        @user2797522066056
+      </p>
+    </footer>
+
+  </main>
+</body>
+</html>
