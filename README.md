@@ -15,6 +15,36 @@
 - 在素材卡内查看 AiToEarn 发布 Flow 的最新任务状态与作品链接。
 - Docker Compose 独立部署，Nginx 补丁幂等，可重复应用。
 
+## 直接用本地视频发布
+
+服务器启动后，无需 SSH，也无需预先准备视频 URL。在仓库根目录执行：
+
+```bash
+python scripts/publish_local.py /绝对路径/video.mp4 --ai
+```
+
+脚本会通过公开的 Ops HTTP API 上传本地文件、按需识别画面生成文案、自动选择唯一的
+TikTok 账号并发布。默认可见范围是 `SELF_ONLY`，避免误公开。
+
+常用参数：
+
+```bash
+# 仅上传到素材库，不发布
+python scripts/publish_local.py video.mp4 --upload-only
+
+# 发布给指定账号，公开可见
+python scripts/publish_local.py video.mp4 \
+  --account-id tiktok_xxx \
+  --privacy PUBLIC_TO_EVERYONE
+
+# 文案和定时时间都由命令提供
+python scripts/publish_local.py video.mp4 \
+  --title "Título" \
+  --body "Texto del video" \
+  --tags "#retro #digicam" \
+  --publish-at 2026-12-01T12:00:00+08:00
+```
+
 当前版本不展示曝光、CTR、CVR 或 GMV。当前 Relay TikTok 账号没有这些字段的真实回传，界面不会用估算值代替。
 
 ## 架构
