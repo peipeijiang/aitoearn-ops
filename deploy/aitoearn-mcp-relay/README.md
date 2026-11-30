@@ -62,6 +62,8 @@ listing, comment creation, and engagement functions remain unsupported by the
 platform itself. Paid AI image/video generation tools were not invoked merely to
 test the patch.
 
+Capability overview graphic: `capability-map.svg`.
+
 ## Rollback
 
 Remove or restore the backed-up `docker-compose.override.yml`, remove the

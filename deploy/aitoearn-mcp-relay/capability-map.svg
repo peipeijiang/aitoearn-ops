@@ -1,0 +1,242 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="960" viewBox="0 0 1800 960" role="img" aria-labelledby="title desc">
+  <title id="title">AiToEarn MCP capability map</title>
+  <desc id="desc">A visual summary of 35 AiToEarn MCP tools covering publishing, drafts, media, AI drafts, platforms, works, analytics, engagement, and Relay boundaries.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#faf6ee"/>
+      <stop offset="0.58" stop-color="#f4eee2"/>
+      <stop offset="1" stop-color="#eee7da"/>
+    </linearGradient>
+    <linearGradient id="hero" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d2a24"/>
+      <stop offset="1" stop-color="#31453a"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7a51"/>
+      <stop offset="1" stop-color="#ee4e34"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.25" fill="#aaa08f" opacity="0.2"/>
+    </pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#443b2e" flood-opacity="0.10"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="5" stdDeviation="9" flood-color="#2d281f" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#b7aa98"/>
+    </marker>
+    <style>
+      text { font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Arial, sans-serif; }
+      .kicker { font-size: 14px; font-weight: 700; letter-spacing: 3px; }
+      .title { font-size: 68px; font-weight: 760; letter-spacing: -2.6px; }
+      .subtitle { font-size: 20px; font-weight: 450; letter-spacing: .15px; }
+      .stat-num { font-size: 28px; font-weight: 780; }
+      .stat-label { font-size: 13px; font-weight: 600; }
+      .card-title { font-size: 22px; font-weight: 730; letter-spacing: -.35px; }
+      .card-count { font-size: 12px; font-weight: 750; letter-spacing: 1.4px; }
+      .item { font-size: 15px; font-weight: 520; }
+      .note { font-size: 13px; font-weight: 560; }
+      .flow-title { font-size: 13px; font-weight: 760; letter-spacing: 2.2px; }
+      .flow-node { font-size: 15px; font-weight: 680; }
+      .flow-detail { font-size: 12px; font-weight: 480; }
+      .footer { font-size: 13px; font-weight: 520; }
+      .card { fill: #fffdf9; stroke: #ded4c5; stroke-width: 1.2; filter: url(#soft); }
+    </style>
+  </defs>
+
+  <rect width="1800" height="960" fill="url(#bg)"/>
+  <rect width="1800" height="960" fill="url(#dots)"/>
+  <circle cx="1690" cy="88" r="128" fill="none" stroke="#ee5b3f" stroke-width="2" opacity=".12"/>
+  <circle cx="1690" cy="88" r="93" fill="none" stroke="#ee5b3f" stroke-width="1.5" opacity=".15"/>
+  <path d="M1630 68 C1660 30 1716 20 1750 46" fill="none" stroke="#ee5b3f" stroke-width="8" stroke-linecap="round" opacity=".18"/>
+
+  <g transform="translate(70 56)">
+    <text x="0" y="0" class="kicker" fill="#e65338">SELF-HOSTED CREATIVE OPS</text>
+    <text x="0" y="76" class="title" fill="#1c2822">AiToEarn MCP</text>
+    <text x="1" y="115" class="subtitle" fill="#67706a">从素材、发布与任务管理，到作品读取和数据回传的一体化能力地图</text>
+  </g>
+
+  <g transform="translate(1333 54)">
+    <rect width="397" height="126" rx="22" fill="url(#hero)" filter="url(#shadow)"/>
+    <text x="28" y="42" class="kicker" fill="#b7c7be">CAPABILITY SNAPSHOT</text>
+    <text x="28" y="100" class="title" font-size="60" fill="#ffffff">35</text>
+    <text x="126" y="78" class="stat-label" fill="#ffffff">MCP TOOLS</text>
+    <text x="126" y="102" class="flow-detail" fill="#aebbb4">7 functional groups</text>
+  </g>
+
+  <g transform="translate(70 210)">
+    <rect width="1660" height="78" rx="18" fill="#fffaf2" stroke="#ddd2c2"/>
+    <g transform="translate(24 20)">
+      <rect width="12" height="38" rx="6" fill="#3f966d"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">25</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">完整验证</text>
+    </g>
+    <g transform="translate(238 20)">
+      <rect width="12" height="38" rx="6" fill="#5287ba"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">2</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">安全验证</text>
+    </g>
+    <g transform="translate(430 20)">
+      <rect width="12" height="38" rx="6" fill="#d89532"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">2</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">参数校验通过</text>
+    </g>
+    <g transform="translate(662 20)">
+      <rect width="12" height="38" rx="6" fill="#c7514b"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">3</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">平台不支持</text>
+    </g>
+    <g transform="translate(872 20)">
+      <rect width="12" height="38" rx="6" fill="#7d8c84"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">1</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">待有效任务</text>
+    </g>
+    <g transform="translate(1080 20)">
+      <rect width="12" height="38" rx="6" fill="#7d8c84"/>
+      <text x="23" y="26" class="stat-num" fill="#223029">2</text>
+      <text x="23" y="47" class="stat-label" fill="#68726c">未绑定平台</text>
+    </g>
+    <g transform="translate(1300 17)">
+      <rect width="332" height="44" rx="22" fill="#e7f2ea"/>
+      <circle cx="23" cy="22" r="6" fill="#3f966d"/>
+      <text x="40" y="27" class="stat-label" fill="#356d54">Relay 发布链路已打通</text>
+    </g>
+  </g>
+
+  <!-- row 1 -->
+  <g transform="translate(70 330)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#3f966d"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#e8f3ec"/>
+      <path d="M12 22 H30 M23 14 L31 22 L23 30" fill="none" stroke="#3f966d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">发布管理</text>
+      <text x="58" y="39" class="card-count" fill="#738078">9 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">创建 Flow · 立即发布 · 定时修改</text>
+    <text x="24" y="130" class="item" fill="#3f4851">取消任务 · 发布后更新 · 状态查询</text>
+    <rect x="24" y="164" width="166" height="34" rx="17" fill="#e7f2ea"/>
+    <text x="40" y="186" class="note" fill="#347454">Relay 实测通过</text>
+  </g>
+
+  <g transform="translate(491 330)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#3f966d"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#e8f3ec"/>
+      <rect x="11" y="10" width="19" height="23" rx="3" fill="none" stroke="#3f966d" stroke-width="2.2"/>
+      <path d="M16 8 H28 M16 34 H28" fill="none" stroke="#3f966d" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">草稿与素材</text>
+      <text x="58" y="39" class="card-count" fill="#738078">10 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">草稿创建 · 详情 · 列表 · 删除</text>
+    <text x="24" y="130" class="item" fill="#3f4851">媒体创建与查询 · 分组管理</text>
+    <rect x="24" y="164" width="151" height="34" rx="17" fill="#e7f2ea"/>
+    <text x="40" y="186" class="note" fill="#347454">增删查实测通过</text>
+  </g>
+
+  <g transform="translate(912 330)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#d89532"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#fbf0dc"/>
+      <path d="M22 10 L24.5 18 L32 21 L24.5 24 L22 32 L19.5 24 L12 21 L19.5 18 Z" fill="#d89532"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">AI 草稿生成</text>
+      <text x="58" y="39" class="card-count" fill="#738078">3 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">视频草稿 · 图文草稿</text>
+    <text x="24" y="130" class="item" fill="#3f4851">生成任务进度与结果查询</text>
+    <rect x="24" y="164" width="210" height="34" rx="17" fill="#fbf0dc"/>
+    <text x="40" y="186" class="note" fill="#9a6d25">参数已验证 · 生成暂未执行</text>
+  </g>
+
+  <g transform="translate(1333 330)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#5287ba"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#e8f0f7"/>
+      <circle cx="17" cy="19" r="5" fill="none" stroke="#5287ba" stroke-width="2.2"/>
+      <circle cx="27" cy="25" r="5" fill="none" stroke="#5287ba" stroke-width="2.2"/>
+      <circle cx="16" cy="31" r="5" fill="none" stroke="#5287ba" stroke-width="2.2"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">平台能力</text>
+      <text x="58" y="39" class="card-count" fill="#738078">4 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">平台清单 · 发布限制 · 参数 Schema</text>
+    <text x="24" y="130" class="item" fill="#3f4851">TikTok · B站 · YouTube 分类</text>
+    <rect x="24" y="164" width="177" height="34" rx="17" fill="#e8f0f7"/>
+    <text x="40" y="186" class="note" fill="#416f99">能力声明可实时读取</text>
+  </g>
+
+  <!-- row 2 -->
+  <g transform="translate(70 595)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#3f966d"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#e8f3ec"/>
+      <rect x="10" y="10" width="22" height="16" rx="3" fill="none" stroke="#3f966d" stroke-width="2.2"/>
+      <path d="M14 30 H28" stroke="#3f966d" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">作品管理</text>
+      <text x="58" y="39" class="card-count" fill="#738078">4 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">作品列表 · 详情 · 链接解析</text>
+    <text x="24" y="130" class="item" fill="#3f4851">游标分页 · 作品归属验证</text>
+    <rect x="24" y="164" width="142" height="34" rx="17" fill="#e7f2ea"/>
+    <text x="40" y="186" class="note" fill="#347454">TikTok 实测通过</text>
+  </g>
+
+  <g transform="translate(491 595)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#3f966d"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#e8f3ec"/>
+      <path d="M12 30 V23 M20 30 V17 M28 30 V11" stroke="#3f966d" stroke-width="3" stroke-linecap="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">数据分析</text>
+      <text x="58" y="39" class="card-count" fill="#738078">2 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">账号：粉丝 · 关注 · 作品 · 获赞</text>
+    <text x="24" y="130" class="item" fill="#3f4851">作品：播放 · 点赞 · 评论 · 分享</text>
+    <rect x="24" y="164" width="176" height="34" rx="17" fill="#e7f2ea"/>
+    <text x="40" y="186" class="note" fill="#347454">真实快照数据已验证</text>
+  </g>
+
+  <g transform="translate(912 595)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#c7514b"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#f9e9e6"/>
+      <path d="M11 14 H31 V27 H20 L14 32 V27 H11 Z" fill="none" stroke="#c7514b" stroke-width="2.2" stroke-linejoin="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">评论与互动</text>
+      <text x="58" y="39" class="card-count" fill="#738078">3 TOOLS</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">评论读取 · 发表评论</text>
+    <text x="24" y="130" class="item" fill="#3f4851">点赞 · 收藏 · 转发 · 关注</text>
+    <rect x="24" y="164" width="184" height="34" rx="17" fill="#f9e9e6"/>
+    <text x="40" y="186" class="note" fill="#a54540">TikTok 当前不支持</text>
+  </g>
+
+  <g transform="translate(1333 595)">
+    <rect class="card" width="397" height="232" rx="22"/>
+    <rect x="0" y="0" width="6" height="232" rx="3" fill="#7d8c84"/>
+    <g transform="translate(24 24)">
+      <rect width="42" height="42" rx="12" fill="#edf0ed"/>
+      <circle cx="21" cy="21" r="12" fill="none" stroke="#7d8c84" stroke-width="2.2"/>
+      <path d="M21 14 V22 L26 25" fill="none" stroke="#7d8c84" stroke-width="2.2" stroke-linecap="round"/>
+      <text x="58" y="20" class="card-title" fill="#1e2a24">已知边界</text>
+      <text x="58" y="39" class="card-count" fill="#738078">IMPORTANT</text>
+    </g>
+    <text x="24" y="101" class="item" fill="#3f4851">已发布作品不可更新</text>
+    <text x="24" y="130" class="item" fill="#3f4851">无停留时长 / 完播率 / CTR / GMV</text>
+    <rect x="24" y="164" width="221" height="34" rx="17" fill="#edf0ed"/>
+    <text x="40" y="186" class="note" fill="#66736c">本地文件经 Ops CLI 上传</text>
+  </g>
+
+  <text x="70" y="900" class="footer" fill="#726a5f">AiToEarn MCP · capability map · 2026-11-30</text>
+  <g transform="translate(1290 882)">
+    <circle cx="8" cy="8" r="6" fill="#3f966d"/><text x="22" y="13" class="footer" fill="#6b716d">已验证</text>
+    <circle cx="98" cy="8" r="6" fill="#d89532"/><text x="112" y="13" class="footer" fill="#6b716d">待生成</text>
+    <circle cx="188" cy="8" r="6" fill="#c7514b"/><text x="202" y="13" class="footer" fill="#6b716d">平台限制</text>
+    <circle cx="298" cy="8" r="6" fill="#5287ba"/><text x="312" y="13" class="footer" fill="#6b716d">能力元数据</text>
+  </g>
+</svg>
