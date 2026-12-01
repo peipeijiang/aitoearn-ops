@@ -16,9 +16,9 @@ class NginxLogPatchTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.source = self.root / 'nginx.conf'
-        self.original = (b'http {\n' + patch.OLD + b'\n    access_log /logs/access.log main;\n'
+        self.original = (patch.OLD_ERROR + b'\nhttp {\n' + patch.OLD + b'\n    access_log /logs/access.log main;\n'
                          b'    server { location = /_nhealth { access_log off; }\n'
-                         b'    location /api/ { proxy_pass http://backend; } }\n}\n')
+                         + patch.API_LOCATION + b'\n    }\n}\n')
         self.source.write_bytes(self.original)
         self.digest = hashlib.sha256(self.original).hexdigest()
 
@@ -26,7 +26,7 @@ class NginxLogPatchTests(unittest.TestCase):
         out = self.root / 'stage'
         patch.stage(self.source, out, self.digest)
         self.assertEqual((out / 'nginx.conf.original').read_bytes(), self.original)
-        self.assertEqual((out / 'nginx.conf.patched').read_bytes(), self.original.replace(patch.OLD, patch.NEW, 1))
+        self.assertEqual((out / 'nginx.conf.patched').read_bytes(), self.original.replace(patch.OLD, patch.NEW, 1).replace(patch.API_LOCATION, patch.CALLBACK_LOCATIONS + patch.API_LOCATION, 1))
         self.assertEqual(self.source.read_bytes(), self.original)
         self.assertEqual((out / 'nginx.conf.original').stat().st_mode & 0o777, 0o600)
         with self.assertRaises(FileExistsError):
@@ -41,6 +41,14 @@ class NginxLogPatchTests(unittest.TestCase):
         self.source.write_bytes(self.original + patch.OLD)
         with self.assertRaisesRegex(ValueError, 'ambiguous'):
             patch.stage(self.source, out, hashlib.sha256(self.source.read_bytes()).hexdigest())
+        self.assertFalse(out.exists())
+
+    def test_missing_error_directive_rejected(self):
+        out = self.root / 'stage'
+        changed = self.original.replace(patch.OLD_ERROR, b'error_log /different warn;', 1)
+        self.source.write_bytes(changed)
+        with self.assertRaisesRegex(ValueError, 'error log'):
+            patch.stage(self.source, out, hashlib.sha256(changed).hexdigest())
         self.assertFalse(out.exists())
 
     def test_synthetic_request_fields_cannot_enter_selected_format(self):
