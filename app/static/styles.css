@@ -284,3 +284,6 @@ button:disabled { cursor: wait; opacity: .55; transform: none !important; }
 .authorization-panel label { display: grid; gap: 5px; }
 .authorization-panel input { padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .authorization-panel button { padding: 9px 14px; cursor: pointer; }
+#auth-viewer { max-width: min(1100px, 96vw); max-height: 95vh; }
+#auth-frame { display: block; max-width: 100%; height: auto; background: #ddd; cursor: crosshair; }
+#auth-viewer input, #auth-viewer button { margin: 6px; padding: 8px; }

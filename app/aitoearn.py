@@ -79,6 +79,12 @@ class AiToEarnClient:
             )
         return payload.get("data") if isinstance(payload, dict) and "data" in payload else payload
 
+    async def start_account_auth(self) -> dict[str, Any]:
+        data = await self._request("GET", "/v2/channels/accounts/auth/tiktok")
+        if not isinstance(data, dict) or not isinstance(data.get("url"), str) or not data.get("sessionId"):
+            raise AiToEarnError("授权接口返回格式异常")
+        return data
+
     async def list_accounts(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/v2/channels/accounts")
         accounts = data.get("list", []) if isinstance(data, dict) else []

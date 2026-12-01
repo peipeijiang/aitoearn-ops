@@ -2,13 +2,15 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 
 WORKDIR /app
 COPY requirements.txt .
 ARG PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
 RUN pip install --no-cache-dir --timeout 120 --retries 5 \
-    --index-url "$PIP_INDEX_URL" -r requirements.txt
+    --index-url "$PIP_INDEX_URL" -r requirements.txt \
+    && playwright install --with-deps chromium
 COPY app ./app
 
 RUN useradd --create-home --uid 10001 ops \

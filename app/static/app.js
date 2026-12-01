@@ -574,34 +574,103 @@ Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
 
 
 
+const authStatus = {pending: "待开始", waiting: "等待授权", awaiting_review: "待核对", canceled: "已取消", expired: "已过期", failed: "失败"};
+const authSecrets = new Map();
+let activeAuth = null;
+let authTimer = null;
+let frameUrl = null;
+const authDialog = $("#auth-viewer");
+
+async function authRequest(id, suffix, capability, body = {}) {
+  return api(`api/authorization-tasks/${encodeURIComponent(id)}/${suffix}`, {
+    method: "POST", headers: {"X-Viewer-Capability": capability}, body: JSON.stringify(body), cache: "no-store",
+  });
+}
 async function loadAuthorizationTasks() {
   const list = $("#authorization-tasks");
   try {
     const result = await api("api/authorization-tasks");
-    list.innerHTML = result.items.length ? result.items.map((item) =>
-      `<p><strong>${escapeHTML(item.note || "未命名任务")}</strong> · ${item.expected_username ? "@" + escapeHTML(item.expected_username) : "未指定用户名"} · 待开始</p>`
-    ).join("") : "<p>暂无授权任务。</p>";
-  } catch (error) {
-    list.textContent = `任务读取失败：${error.message}`;
-  }
+    list.replaceChildren();
+    for (const item of result.items) {
+      const row = document.createElement("p");
+      row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · ${authStatus[item.status] || item.status} `;
+      const secret = authSecrets.get(item.id) || sessionStorage.getItem(`auth:${item.id}`);
+      if (secret && ["pending", "waiting"].includes(item.status)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = item.status === "pending" ? "开始授权" : "打开画面";
+        button.onclick = () => openAuth(item.id, secret, item.status);
+        row.append(button);
+      }
+      list.append(row);
+    }
+    if (!result.items.length) list.textContent = "暂无授权任务。";
+  } catch (error) { list.textContent = `任务读取失败：${error.message}`; }
 }
-
+async function openAuth(id, secret, status) {
+  try {
+    if (status === "pending") await authRequest(id, "start", secret);
+    activeAuth = {id, secret};
+    authDialog.showModal();
+    await refreshFrame();
+    await loadAuthorizationTasks();
+  } catch (error) { toast(error.message, "error"); await loadAuthorizationTasks(); }
+}
+async function refreshFrame() {
+  if (!activeAuth) return;
+  try {
+    const {id, secret} = activeAuth;
+    const response = await fetch(`api/authorization-tasks/${encodeURIComponent(id)}/viewer/frame`, {method: "POST", headers: {"X-Viewer-Capability": secret}, cache: "no-store"});
+    if (!response.ok) throw new Error("画面已关闭或不可访问");
+    const blob = await response.blob();
+    if (!activeAuth || activeAuth.id !== id) return;
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+    frameUrl = URL.createObjectURL(blob);
+    $("#auth-frame").src = frameUrl;
+    authTimer = setTimeout(refreshFrame, 1000);
+  } catch (error) { $("#auth-viewer-status").textContent = error.message; }
+}
+async function authInput(action) {
+  if (!activeAuth) return;
+  try { await authRequest(activeAuth.id, "viewer/input", activeAuth.secret, action); }
+  catch (error) { $("#auth-viewer-status").textContent = error.message; }
+}
+$("#auth-frame").addEventListener("click", (event) => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  authInput({type: "click", x: Math.floor((event.clientX - rect.left) * 1024 / rect.width), y: Math.floor((event.clientY - rect.top) * 768 / rect.height)});
+});
+$("#auth-frame").addEventListener("wheel", (event) => { event.preventDefault(); authInput({type: "scroll", delta: Math.max(-1000, Math.min(1000, event.deltaY))}); }, {passive: false});
+$("#auth-send").onclick = () => { const input = $("#auth-text"); const text = input.value; input.value = ""; authInput({type: "text", text}); };
+for (const [id, key] of [["auth-enter", "Enter"], ["auth-tab", "Tab"], ["auth-backspace", "Backspace"]]) $("#" + id).onclick = () => authInput({type: "key", key});
+async function endAuth(action) {
+  if (!activeAuth) return;
+  const {id, secret} = activeAuth;
+  try {
+    await authRequest(id, action, secret);
+    authSecrets.delete(id); sessionStorage.removeItem(`auth:${id}`);
+    activeAuth = null; clearTimeout(authTimer); authDialog.close();
+    if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
+    $("#auth-frame").removeAttribute("src");
+    await loadAuthorizationTasks();
+  } catch (error) { $("#auth-viewer-status").textContent = error.message; }
+}
+$("#auth-finish").onclick = () => endAuth("finish");
+$("#auth-cancel").onclick = () => endAuth("cancel");
+function leaveViewer() {
+  activeAuth = null; clearTimeout(authTimer); authDialog.close();
+  if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
+  $("#auth-frame").removeAttribute("src");
+}
+$("#auth-return").onclick = leaveViewer;
+authDialog.addEventListener("cancel", (event) => { event.preventDefault(); leaveViewer(); });
 $("#authorization-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector("button");
-  button.disabled = true;
+  const form = event.currentTarget; const button = form.querySelector("button"); button.disabled = true;
   try {
-    await api("api/authorization-tasks", { method: "POST", body: JSON.stringify({
-      note: form.elements.note.value,
-      expected_username: form.elements.expected_username.value,
-    }) });
-    form.reset();
-    await loadAuthorizationTasks();
-  } catch (error) {
-    toast(error.message, "error");
-  } finally {
-    button.disabled = false;
-  }
+    const result = await api("api/authorization-tasks", { method: "POST", body: JSON.stringify({note: form.elements.note.value, expected_username: form.elements.expected_username.value}) });
+    authSecrets.set(result.item.id, result.viewer_capability);
+    sessionStorage.setItem(`auth:${result.item.id}`, result.viewer_capability);
+    form.reset(); await loadAuthorizationTasks();
+  } catch (error) { toast(error.message, "error"); } finally { button.disabled = false; }
 });
 loadAuthorizationTasks();

@@ -1,0 +1,56 @@
+"""Ephemeral, in-memory browser environments for manual authorization."""
+from urllib.parse import urlsplit
+
+
+class ViewerBrowser:
+    def __init__(self):
+        self.playwright = self.browser = self.context = None
+
+    async def start(self, url: str):
+        if urlsplit(url).scheme != 'https' or not urlsplit(url).hostname:
+            raise ValueError('invalid authorization destination')
+        from playwright.async_api import async_playwright
+        self.playwright = await async_playwright().start()
+        self.browser = await self.playwright.chromium.launch(headless=True)
+        self.context = await self.browser.new_context(viewport={'width': 1024, 'height': 768})
+        page = await self.context.new_page()
+        await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+
+    def page(self):
+        return self.context.pages[-1]
+
+    async def screenshot(self):
+        return await self.page().screenshot(type='jpeg', quality=65, timeout=10000)
+
+    async def input(self, action):
+        page = self.page()
+        kind = action.get('type')
+        if kind == 'click':
+            x, y = action.get('x'), action.get('y')
+            if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not (0 <= x < 1024 and 0 <= y < 768):
+                raise ValueError('invalid coordinates')
+            await page.mouse.click(x, y)
+        elif kind == 'text' and isinstance(action.get('text'), str) and len(action['text']) <= 2000:
+            await page.keyboard.insert_text(action['text'])
+        elif kind == 'key' and action.get('key') in {'Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete'}:
+            await page.keyboard.press(action['key'])
+        elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1000:
+            await page.mouse.wheel(0, action['delta'])
+        else:
+            raise ValueError('invalid input')
+
+    async def close(self):
+        try:
+            if self.context:
+                await self.context.close()
+        finally:
+            try:
+                if self.browser:
+                    await self.browser.close()
+            finally:
+                if self.playwright:
+                    await self.playwright.stop()
+
+
+def create_viewer_browser():
+    return ViewerBrowser()

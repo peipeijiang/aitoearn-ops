@@ -6,6 +6,9 @@ services:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.cloud.tencent.com/pypi/simple}
     container_name: aitoearn-ops
     restart: unless-stopped
+    init: true
+    tmpfs:
+      - /tmp:mode=1777
     env_file:
       - .env
     volumes:

@@ -31,13 +31,25 @@ def connect(path: Path) -> Iterator[sqlite3.Connection]:
 def init_db(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
+        existing = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='authorization_tasks'").fetchone()
+        if existing and "status = 'pending'" in existing[0]:
+            conn.executescript("""
+                ALTER TABLE authorization_tasks RENAME TO authorization_tasks_legacy;
+                CREATE TABLE authorization_tasks (
+                    id TEXT PRIMARY KEY, note TEXT NOT NULL, expected_username TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'canceled', 'expired', 'failed')),
+                    created_at TEXT NOT NULL
+                );
+                INSERT INTO authorization_tasks SELECT * FROM authorization_tasks_legacy;
+                DROP TABLE authorization_tasks_legacy;
+            """)
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS authorization_tasks (
                 id TEXT PRIMARY KEY,
                 note TEXT NOT NULL,
                 expected_username TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status = 'pending'),
+                status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'canceled', 'expired', 'failed')),
                 created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS drafts (
@@ -263,3 +275,14 @@ def list_authorization_tasks(path: Path) -> list[dict[str, Any]]:
     with connect(path) as conn:
         rows = conn.execute("SELECT * FROM authorization_tasks ORDER BY created_at DESC, rowid DESC LIMIT 200").fetchall()
     return [dict(row) for row in rows]
+
+
+def set_authorization_status(path: Path, task_id: str, status: str) -> dict[str, Any] | None:
+    with connect(path) as conn:
+        conn.execute("UPDATE authorization_tasks SET status = ? WHERE id = ?", (status, task_id))
+    return get_authorization_task(path, task_id)
+
+
+def recover_authorization_tasks(path: Path) -> None:
+    with connect(path) as conn:
+        conn.execute("UPDATE authorization_tasks SET status = 'expired' WHERE status IN ('waiting', 'pending')")
