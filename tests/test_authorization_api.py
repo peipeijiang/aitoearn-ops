@@ -5,15 +5,26 @@ from fastapi.testclient import TestClient
 import app.main as main
 
 
+def establish_session(client):
+    # TestClient talks directly to the stripped backend path, without nginx.
+    response = client.post('/api/authorization-session')
+    assert response.status_code == 200
+    token = response.cookies[main.OPERATOR_COOKIE]
+    client.headers['Cookie'] = f'{main.OPERATOR_COOKIE}={token}'
+    return token
+
+
 def test_authorization_task_is_visible_after_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         created = client.post("/api/authorization-tasks", json={"note": "工作账号", "expected_username": "alice"})
         assert created.status_code == 201
         task = created.json()["item"]
         assert task["status"] == "pending"
         assert task["expected_username"] == "alice"
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         task["status"] = "expired"
         assert client.get("/api/authorization-tasks").json()["items"] == [task]
         assert client.get(f"/api/authorization-tasks/{task['id']}").json()["item"] == task
@@ -23,6 +34,7 @@ def test_authorization_task_is_visible_after_restart(tmp_path, monkeypatch):
 def test_workbench_offers_task_creation_and_explains_unavailable_authorization(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         page = client.get("/")
         assert page.status_code == 200
         assert 'id="authorization-form"' in page.text
@@ -33,6 +45,7 @@ def test_workbench_offers_task_creation_and_explains_unavailable_authorization(t
 def test_viewer_capability_is_private_and_required(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         response = client.post("/api/authorization-tasks", json={})
         assert response.status_code == 201
         task = response.json()["item"]
@@ -62,6 +75,7 @@ def test_operator_can_use_and_close_isolated_viewer(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'create_viewer_browser', lambda: browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         task_id = created['item']['id']
         path = f'/api/authorization-tasks/{task_id}'
@@ -80,6 +94,7 @@ def test_same_origin_and_https_are_required(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=False))
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
         monkeypatch.setattr(main, 'settings', replace(main.settings, viewer_allow_insecure_test=True))
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         monkeypatch.setattr(main, 'settings', replace(main.settings, viewer_allow_insecure_test=False))
         path = f"/api/authorization-tasks/{created['item']['id']}/start"
@@ -101,6 +116,7 @@ def test_expired_session_rejects_frames_and_is_cleaned(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'create_viewer_browser', lambda: browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         task_id = created['item']['id']
         path = f'/api/authorization-tasks/{task_id}'
@@ -121,6 +137,7 @@ def test_upstream_failure_does_not_expose_secrets_and_revokes_access(tmp_path, m
     monkeypatch.setattr(main, 'create_viewer_browser', lambda: browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         path = f"/api/authorization-tasks/{created['item']['id']}"
         headers = {'X-Viewer-Capability': created['viewer_capability']}
@@ -149,6 +166,7 @@ def test_start_expiring_during_browser_launch_closes_it(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'create_viewer_browser', lambda: browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         path = f"/api/authorization-tasks/{created['item']['id']}"
         result = []
@@ -173,6 +191,7 @@ def test_viewer_is_task_bound_and_limits_parallel_sessions(tmp_path, monkeypatch
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         tasks = [client.post('/api/authorization-tasks', json={}).json() for _ in range(3)]
         path = lambda task: f"/api/authorization-tasks/{task['item']['id']}/start"
         headers = lambda task: {'X-Viewer-Capability': task['viewer_capability']}
@@ -196,6 +215,7 @@ def test_failed_task_can_be_retried_with_a_new_private_capability(tmp_path, monk
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         path = f"/api/authorization-tasks/{created['item']['id']}"
         old = created['viewer_capability']
@@ -227,6 +247,7 @@ def test_finish_checks_the_started_session_but_does_not_guess_account_identity(t
     monkeypatch.setattr(main.client, 'start_account_auth', start)
     monkeypatch.setattr(main.client, 'account_auth_session_status', status, raising=False)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={'expected_username': 'alice'}).json()
         path = f"/api/authorization-tasks/{created['item']['id']}"
         headers = {'X-Viewer-Capability': created['viewer_capability']}
@@ -255,6 +276,7 @@ def test_late_session_status_cannot_override_cancellation_and_retry(tmp_path, mo
     monkeypatch.setattr(main.client, 'start_account_auth', start)
     monkeypatch.setattr(main.client, 'account_auth_session_status', status)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
         created = client.post('/api/authorization-tasks', json={}).json()
         path = f"/api/authorization-tasks/{created['item']['id']}"
         headers = {'X-Viewer-Capability': created['viewer_capability']}
@@ -271,3 +293,61 @@ def test_late_session_status_cannot_override_cancellation_and_retry(tmp_path, mo
         assert not thread.is_alive()
         assert responses[0].status_code == 409
         assert client.get(path).json()['item']['status'] == 'pending'
+
+
+def test_browser_cookie_binds_viewer_and_retry_is_session_gated(tmp_path, monkeypatch):
+    class Browser:
+        async def start(self, url): pass
+        async def screenshot(self): return b'frame'
+        async def close(self): pass
+    async def upstream(): return {'url': 'https://auth.example/', 'sessionId': 'x'}
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='https://testserver', viewer_allow_insecure_test=False))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+
+    async def proxy(scope, receive, send):
+        if scope['type'] == 'http' and scope['path'].startswith('/ops/'):
+            scope = dict(scope, path=scope['path'][4:], raw_path=scope['raw_path'][4:])
+        await main.app(scope, receive, send)
+
+    with TestClient(proxy, base_url='https://testserver', headers={'Origin': 'https://testserver'}) as client:
+        assert client.post('/ops/api/authorization-tasks', json={}).status_code == 403
+        first = client.post('/ops/api/authorization-session')
+        cookie = first.headers['set-cookie']
+        assert all(flag in cookie.lower() for flag in ['secure', 'httponly', 'samesite=strict', 'path=/ops'])
+        token = first.cookies[main.OPERATOR_COOKIE]
+        assert len(token) >= 40 and token not in first.text
+        assert 'set-cookie' not in client.post('/ops/api/authorization-session').headers
+        created = client.post('/ops/api/authorization-tasks', json={}).json()
+        path = '/ops/api/authorization-tasks/' + created['item']['id']
+        cap = {'X-Viewer-Capability': created['viewer_capability']}
+        assert token not in client.get('/ops/api/authorization-tasks').text
+        assert client.post(path + '/start', headers=cap).status_code == 200
+        client.cookies.clear()
+        assert client.post(path + '/viewer/frame', headers=cap).status_code == 403
+        assert client.post(path + '/cancel', headers=cap).status_code == 403
+        client.post('/ops/api/authorization-session')
+        assert client.post(path + '/viewer/frame', headers=cap).status_code == 403
+        client.cookies.clear()
+        client.cookies.set(main.OPERATOR_COOKIE, token, domain='testserver.local', path='/ops')
+        assert client.post(path + '/viewer/frame', headers=cap).status_code == 200
+        assert client.post(path + '/cancel', headers=cap).status_code == 200
+        client.cookies.clear()
+        assert client.post(path + '/retry').status_code == 403
+        assert client.post('/ops/api/authorization-session', headers={'Origin': 'https://evil.example'}).status_code == 403
+        client.post('/ops/api/authorization-session')
+        assert client.post(path + '/retry').status_code == 200
+
+
+def test_old_operator_cookie_is_rejected_after_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        token = establish_session(client)
+        created = client.post('/api/authorization-tasks', json={}).json()
+    with TestClient(main.app, headers={'Origin': 'http://testserver', 'Cookie': f'{main.OPERATOR_COOKIE}={token}'}) as client:
+        assert client.post('/api/authorization-tasks', json={}).status_code == 403
+        path = '/api/authorization-tasks/' + created['item']['id']
+        assert client.post(path + '/retry').status_code == 403
+        fresh = establish_session(client)
+        assert fresh != token
+        assert client.post(path + '/retry').status_code == 200
