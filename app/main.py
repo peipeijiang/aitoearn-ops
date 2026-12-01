@@ -25,6 +25,7 @@ from .db import (
     list_authorization_tasks,
     set_authorization_status,
     recover_authorization_tasks,
+    retry_authorization_task,
     delete_draft,
     get_draft,
     get_draft_by_hash,
@@ -65,6 +66,8 @@ async def expire_viewers():
         await asyncio.sleep(5)
         now = time.monotonic()
         for task_id, issued in list(viewer_issued.items()):
+            if viewer_issued.get(task_id) != issued:
+                continue
             session = viewer_sessions.get(task_id)
             last = session["activity"] if session else issued
             if now - last >= VIEWER_IDLE_SECONDS:
@@ -249,6 +252,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     try:
         async with session["startup_lock"]:
             result = await client.start_account_auth()
+            session["upstream_session_id"] = result["sessionId"]
             if viewer_sessions.get(task_id) is not session:
                 raise RuntimeError("session closed")
             await browser.start(result["url"])
@@ -266,6 +270,20 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
             await close_viewer(task_id, status)
         raise HTTPException(status_code=502, detail="无法启动授权环境，请创建新任务重试") from None
     return {"item": item}
+
+
+@app.post("/api/authorization-tasks/{task_id}/retry")
+async def retry_authorization(task_id: str, request: Request, response: Response):
+    require_viewer_origin(request)
+    item = retry_authorization_task(settings.db_path, task_id)
+    if item is None:
+        raise HTTPException(status_code=409, detail="任务不可重试")
+    capability = secrets.token_urlsafe(32)
+    viewer_capabilities[task_id] = capability
+    viewer_issued[task_id] = time.monotonic()
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return {"item": item, "viewer_capability": capability}
 
 
 def require_viewer(task_id: str, capability: str):
@@ -312,6 +330,14 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
 @app.post("/api/authorization-tasks/{task_id}/finish")
 async def finish_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
+    session = require_viewer(task_id, x_viewer_capability)
+    try:
+        await client.account_auth_session_status(session["upstream_session_id"])
+    except Exception:
+        # A failed status lookup cannot establish an account identity.
+        pass
+    if viewer_sessions.get(task_id) is not session:
+        raise HTTPException(status_code=409, detail="授权尝试已结束")
     require_viewer(task_id, x_viewer_capability)
     return {"item": await close_viewer(task_id, "awaiting_review")}
 
