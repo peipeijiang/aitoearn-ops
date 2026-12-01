@@ -122,7 +122,7 @@ def test_expired_session_rejects_frames_and_is_cleaned(tmp_path, monkeypatch):
         path = f'/api/authorization-tasks/{task_id}'
         headers = {'Origin': 'http://testserver', 'X-Viewer-Capability': created['viewer_capability']}
         assert client.post(path + '/start', headers=headers).status_code == 200
-        monkeypatch.setattr(main, 'VIEWER_IDLE_SECONDS', 0)
+        monkeypatch.setattr(main, 'settings', replace(main.settings, viewer_idle_seconds=0))
         assert client.post(path + '/viewer/frame', headers=headers).status_code == 403
     assert browser.closed
 
@@ -173,7 +173,7 @@ def test_start_expiring_during_browser_launch_closes_it(tmp_path, monkeypatch):
         worker = threading.Thread(target=lambda: result.append(client.post(path + '/start', headers={'X-Viewer-Capability': created['viewer_capability']})))
         worker.start()
         assert entered.wait(5)
-        monkeypatch.setattr(main, 'VIEWER_IDLE_SECONDS', 0)
+        monkeypatch.setattr(main, 'settings', replace(main.settings, viewer_idle_seconds=0))
         release.set()
         worker.join(5)
         assert not worker.is_alive()
@@ -355,7 +355,7 @@ def test_browser_cookie_binds_viewer_and_retry_is_session_gated(tmp_path, monkey
         async def screenshot(self): return b'frame'
         async def close(self): pass
     async def upstream(): return {'url': 'https://auth.example/', 'sessionId': 'x'}
-    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='https://testserver', viewer_allow_insecure_test=False))
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='https://testserver/ops', viewer_allow_insecure_test=False))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream)
 
@@ -405,3 +405,67 @@ def test_old_operator_cookie_is_rejected_after_restart(tmp_path, monkeypatch):
         fresh = establish_session(client)
         assert fresh != token
         assert client.post(path + '/retry').status_code == 200
+
+
+def test_cookie_paths_follow_public_base_url(tmp_path, monkeypatch):
+    for base, expected in [('https://testserver', '/'), ('https://testserver/custom/nested/', '/custom/nested')]:
+        monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url=base))
+        with TestClient(main.app, base_url='https://testserver', headers={'Origin': 'https://testserver'}) as client:
+            response = client.post('/api/authorization-session')
+            assert f'Path={expected}' in response.headers['set-cookie']
+
+
+def test_late_viewer_failure_does_not_override_terminal_status(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    for operation in ('frame', 'input'):
+        for terminal in ('canceled', 'awaiting_review', 'expired'):
+            entered, release = threading.Event(), threading.Event()
+            class Browser:
+                async def start(self, url): pass
+                async def screenshot(self):
+                    entered.set()
+                    await asyncio.to_thread(release.wait, 5)
+                    raise RuntimeError('late frame error')
+                async def input(self, action):
+                    entered.set()
+                    await asyncio.to_thread(release.wait, 5)
+                    raise RuntimeError('late input error')
+                async def close(self): pass
+            async def upstream(): return {'url': 'https://auth.example/', 'sessionId': 'x'}
+            async def status(_): return {}
+            monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+            monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+            monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+            monkeypatch.setattr(main.client, 'account_auth_session_status', status)
+            with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+                establish_session(client)
+                created = client.post('/api/authorization-tasks', json={}).json()
+                task_id = created['item']['id']
+                path = '/api/authorization-tasks/' + task_id
+                headers = {'X-Viewer-Capability': created['viewer_capability']}
+                assert client.post(path + '/start', headers=headers).status_code == 200
+                worker = threading.Thread(target=lambda: client.post(path + '/viewer/' + operation, headers=headers, json={}))
+                worker.start()
+                assert entered.wait(5)
+                # Directly initiate the lifecycle transition so input may remain in flight.
+                session = main.viewer_sessions[task_id]
+                future = client.portal.start_task_soon(main.close_viewer, task_id, terminal)
+                for _ in range(500):
+                    if session['closing']: break
+                    threading.Event().wait(.01)
+                assert session['closing']
+                release.set()
+                worker.join(5)
+                future.result(timeout=5)
+                assert client.get(path).json()['item']['status'] == terminal
+
+
+def test_viewer_idle_timeout_environment_bounds():
+    import os
+    import subprocess
+    import sys
+    for raw, expected in [('1', '60'), ('999999', '86400'), ('bad', '1800'), ('900', '900')]:
+        env = dict(os.environ, OPS_VIEWER_IDLE_SECONDS=raw)
+        output = subprocess.check_output([sys.executable, '-c', 'from app.config import settings; print(settings.viewer_idle_seconds)'], env=env, text=True)
+        assert output.strip() == expected

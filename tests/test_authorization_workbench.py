@@ -105,3 +105,37 @@ def test_input_queue_preserves_order_and_finish_waits(tmp_path, monkeypatch):
         }''')
         assert events[:8] == ['start:click', 'end:click', 'start:text', 'end:text', 'start:key', 'end:key', 'start:finish', 'end:finish']
         browser.close()
+
+
+def test_input_failure_reports_error_and_queue_recovers(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client, sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, **({} if Path(p.chromium.executable_path).exists() else {'channel': 'chrome'}))
+        page = browser.new_page()
+        def route_request(route):
+            from urllib.parse import urlsplit
+            request = route.request
+            response = client.request(request.method, urlsplit(request.url).path, content=request.post_data_buffer, headers={'Origin': 'http://testserver'})
+            route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
+        page.route('http://testserver/**', route_request)
+        page.goto('http://testserver/')
+        result = page.evaluate("""async () => {
+          const events = [];
+          window.fetch = async (url, options) => {
+            const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/finish') ? 'finish' : 'list';
+            events.push(action);
+            if (action === 'click') throw new Error('input failed');
+            return new Response(JSON.stringify(action === 'list' ? {items: []} : {item: {}}), {status: 200, headers: {'Content-Type': 'application/json'}});
+          };
+          activeAuth = {id: 'test', secret: 'secret'};
+          authDialog.showModal();
+          authInput({type: 'click'});
+          await authInputQueues.get('test');
+          const error = document.querySelector('#auth-viewer-status').textContent;
+          authInput({type: 'text', text: 'next'});
+          await endAuth('finish');
+          return {events, error};
+        }""")
+        assert result['error'] == 'input failed'
+        assert result['events'][:3] == ['click', 'text', 'finish']
+        browser.close()

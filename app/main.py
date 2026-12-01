@@ -50,18 +50,21 @@ viewer_issued: dict[str, float] = {}
 operator_sessions: set[str] = set()
 viewer_owners: dict[str, str] = {}
 OPERATOR_COOKIE = "ops_operator_session"
-VIEWER_IDLE_SECONDS = 1800
 VIEWER_LIMIT = 2
 
 async def close_viewer(task_id: str, status: str):
     session = viewer_sessions.get(task_id)
+    # Claim the terminal transition before any await; late failures cannot overwrite it.
+    if session and session["closing"]:
+        return get_authorization_task(settings.db_path, task_id)
+    if session:
+        session["closing"] = True
+        session["ready"] = False
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
     viewer_owners.pop(task_id, None)
     item = set_authorization_status(settings.db_path, task_id, status)
     if session:
-        session["closing"] = True
-        session["ready"] = False
         async with session["close_lock"]:
             if viewer_sessions.get(task_id) is session:
                 try:
@@ -84,7 +87,7 @@ async def expire_viewers():
                 continue
             session = viewer_sessions.get(task_id)
             last = session["activity"] if session else issued
-            if now - last >= VIEWER_IDLE_SECONDS:
+            if now - last >= settings.viewer_idle_seconds:
                 await close_viewer(task_id, "expired")
 
 def require_viewer_origin(request: Request):
@@ -105,7 +108,7 @@ def require_capability(task_id: str, capability: str, operator: str):
     expected = viewer_capabilities.get(task_id)
     session = viewer_sessions.get(task_id)
     last = session["activity"] if session else viewer_issued.get(task_id, 0)
-    if not expected or viewer_owners.get(task_id) != operator or time.monotonic() - last >= VIEWER_IDLE_SECONDS or not secrets.compare_digest(expected, capability):
+    if not expected or viewer_owners.get(task_id) != operator or time.monotonic() - last >= settings.viewer_idle_seconds or not secrets.compare_digest(expected, capability):
         raise HTTPException(status_code=403, detail="无权访问授权环境")
 
 
@@ -257,7 +260,7 @@ async def authorization_session(request: Request, response: Response):
     if not token or token not in operator_sessions:
         token = secrets.token_urlsafe(32)
         operator_sessions.add(token)
-        response.set_cookie(OPERATOR_COOKIE, token, path="/ops", secure=True, httponly=True, samesite="strict")
+        response.set_cookie(OPERATOR_COOKIE, token, path=urlsplit(settings.public_base_url).path.rstrip("/") or "/", secure=True, httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}
 
@@ -295,7 +298,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
             if viewer_sessions.get(task_id) is not session or session["closing"]:
                 raise RuntimeError("session closed")
             await browser.start(result["url"])
-            if viewer_sessions.get(task_id) is not session or session["closing"] or time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS:
+            if viewer_sessions.get(task_id) is not session or session["closing"] or time.monotonic() - session["activity"] >= settings.viewer_idle_seconds:
                 raise RuntimeError("session expired")
             session["ready"] = True
             item = set_authorization_status(settings.db_path, task_id, "waiting")
@@ -305,7 +308,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
         raise
     except Exception:
         if viewer_sessions.get(task_id) is session:
-            status = "expired" if time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS else "failed"
+            status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
             await close_viewer(task_id, status)
         raise HTTPException(status_code=502, detail="无法启动授权环境，请创建新任务重试") from None
     return {"item": item}
@@ -332,7 +335,7 @@ async def retry_authorization(task_id: str, request: Request, response: Response
 def require_viewer(task_id: str, capability: str, operator: str):
     require_capability(task_id, capability, operator)
     session = viewer_sessions.get(task_id)
-    if not session or not session["ready"] or time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS:
+    if not session or not session["ready"] or time.monotonic() - session["activity"] >= settings.viewer_idle_seconds:
         raise HTTPException(status_code=403, detail="授权环境不可用")
     return session
 
@@ -361,6 +364,8 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
         async with session["input_lock"]:
             require_viewer(task_id, x_viewer_capability, require_operator_session(request))
             await session["browser"].input(action)
+    except HTTPException:
+        raise
     except ValueError:
         raise HTTPException(status_code=422, detail="无效操作") from None
     except Exception:

@@ -665,9 +665,9 @@ function authInput(action) {
   if (!activeAuth || activeAuth.ending) return;
   const {id, secret} = activeAuth;
   const previous = authInputQueues.get(id) || Promise.resolve();
-  const next = previous.then(() => authRequest(id, "viewer/input", secret, action));
+  const next = previous.then(() => authRequest(id, "viewer/input", secret, action))
+    .catch(error => { $("#auth-viewer-status").textContent = error.message; });
   authInputQueues.set(id, next);
-  next.catch(error => { $("#auth-viewer-status").textContent = error.message; });
 }
 const authFrame = $("#auth-frame");
 let dragPoints = null;
