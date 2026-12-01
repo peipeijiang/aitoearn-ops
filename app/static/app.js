@@ -238,7 +238,7 @@ function renderAccounts(selectedIds = []) {
       <label class="account-option">
         <input type="checkbox" value="${escapeHTML(account.id)}" ${selected.has(account.id) ? "checked" : ""} />
         <img class="account-avatar" src="${escapeHTML(account.avatar || "")}" alt="" />
-        <span><strong>${escapeHTML(account.nickname || account.account || "TikTok")}</strong><small>@${escapeHTML(account.account || "—")} · ${escapeHTML(String(account.fansCount ?? 0))} 粉丝</small></span>
+        <span><strong>${escapeHTML(account.nickname || account.account || "TikTok")}</strong><small>@${escapeHTML(account.account || "—")} · ${escapeHTML(String(account.fansCount ?? 0))} 粉丝 · ID: ${escapeHTML(account.id)}</small></span>
       </label>`)
     .join("");
 }

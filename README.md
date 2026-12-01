@@ -322,3 +322,5 @@ pytest -q
 ## License
 
 [MIT](LICENSE)
+
+批量账号授权的部署、升级和真实验收状态见 [交付说明](docs/batch-authorization-delivery.md)。该功能尚未通过真实账号、证书续期和完整日志安全验收，不能上线使用。
