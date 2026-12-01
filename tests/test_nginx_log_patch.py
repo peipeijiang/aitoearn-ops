@@ -18,7 +18,7 @@ class NginxLogPatchTests(unittest.TestCase):
         self.source = self.root / 'nginx.conf'
         self.original = (patch.OLD_ERROR + b'\nhttp {\n' + patch.OLD + b'\n    access_log /logs/access.log main;\n'
                          b'    server { location = /_nhealth { access_log off; }\n'
-                         b'    location /api/ { proxy_pass http://backend; } }\n}\n')
+                         + patch.API_LOCATION + b'\n    }\n}\n')
         self.source.write_bytes(self.original)
         self.digest = hashlib.sha256(self.original).hexdigest()
 
@@ -26,7 +26,7 @@ class NginxLogPatchTests(unittest.TestCase):
         out = self.root / 'stage'
         patch.stage(self.source, out, self.digest)
         self.assertEqual((out / 'nginx.conf.original').read_bytes(), self.original)
-        self.assertEqual((out / 'nginx.conf.patched').read_bytes(), self.original.replace(patch.OLD, patch.NEW, 1).replace(patch.OLD_ERROR, patch.NEW_ERROR, 1))
+        self.assertEqual((out / 'nginx.conf.patched').read_bytes(), self.original.replace(patch.OLD, patch.NEW, 1).replace(patch.API_LOCATION, patch.CALLBACK_LOCATIONS + patch.API_LOCATION, 1))
         self.assertEqual(self.source.read_bytes(), self.original)
         self.assertEqual((out / 'nginx.conf.original').stat().st_mode & 0o777, 0o600)
         with self.assertRaises(FileExistsError):
@@ -83,7 +83,7 @@ class NginxRuntimeTests(unittest.TestCase):
             config = root / 'nginx.conf'
             config.write_text(f'''worker_processes 1;
 pid {root}/nginx.pid;
-{patch.NEW_ERROR.decode()}
+error_log {root}/error.log warn;
 events {{ worker_connections 64; }}
 http {{
 {patch.NEW.decode()}
