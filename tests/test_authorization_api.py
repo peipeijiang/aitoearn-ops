@@ -271,3 +271,57 @@ def test_late_session_status_cannot_override_cancellation_and_retry(tmp_path, mo
         assert not thread.is_alive()
         assert responses[0].status_code == 409
         assert client.get(path).json()['item']['status'] == 'pending'
+
+
+def test_task_list_includes_older_than_200(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        for i in range(205):
+            assert client.post('/api/authorization-tasks', json={'note': str(i)}).status_code == 201
+        items = client.get('/api/authorization-tasks').json()['items']
+        assert len(items) == 205
+        assert {item['note'] for item in items} == {str(i) for i in range(205)}
+
+
+def test_closing_browser_keeps_slot_until_close_finishes(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    started, release = threading.Event(), threading.Event()
+    class Browser:
+        async def start(self, url): pass
+        async def close(self):
+            started.set()
+            await asyncio.to_thread(release.wait, 5)
+    async def upstream(): return {'url': 'https://auth.example/', 'sessionId': 'x'}
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        tasks = [client.post('/api/authorization-tasks', json={}).json() for _ in range(3)]
+        def path(t): return '/api/authorization-tasks/' + t['item']['id']
+        def headers(t): return {'X-Viewer-Capability': t['viewer_capability']}
+        for t in tasks[:2]: assert client.post(path(t) + '/start', headers=headers(t)).status_code == 200
+        worker = threading.Thread(target=lambda: client.post(path(tasks[0]) + '/cancel', headers=headers(tasks[0])))
+        worker.start()
+        assert started.wait(5)
+        assert client.post(path(tasks[2]) + '/start', headers=headers(tasks[2])).status_code == 429
+        release.set(); worker.join(5)
+        assert client.post(path(tasks[2]) + '/start', headers=headers(tasks[2])).status_code == 200
+
+
+def test_manual_drag_validates_before_mouse_down():
+    import asyncio
+    from app.auth_viewer import ViewerBrowser
+    class Mouse:
+        def __init__(self): self.events = []
+        async def move(self, x, y): self.events.append(('move', x, y))
+        async def down(self): self.events.append(('down',))
+        async def up(self): self.events.append(('up',))
+    class Page: pass
+    page = Page(); page.mouse = Mouse()
+    browser = ViewerBrowser(); browser.page = lambda: page
+    asyncio.run(browser.input({'type': 'drag', 'points': [[10, 20], [40, 50], [70, 60]]}))
+    assert page.mouse.events == [('move', 10, 20), ('down',), ('move', 40, 50), ('move', 70, 60), ('up',)]
+    import pytest
+    with pytest.raises(ValueError): asyncio.run(browser.input({'type': 'drag', 'points': [[10, 20], [1024, 0]]}))
+    assert len(page.mouse.events) == 5

@@ -50,15 +50,23 @@ VIEWER_IDLE_SECONDS = 1800
 VIEWER_LIMIT = 2
 
 async def close_viewer(task_id: str, status: str):
-    session = viewer_sessions.pop(task_id, None)
+    session = viewer_sessions.get(task_id)
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
     if session:
-        async with session["startup_lock"]:
-            try:
-                await session["browser"].close()
-            except Exception:
-                logger.warning("Failed to close authorization browser")
+        session["closing"] = True
+        session["ready"] = False
+        async with session["close_lock"]:
+            if viewer_sessions.get(task_id) is session:
+                try:
+                    async with session["startup_lock"]:
+                        async with session["input_lock"]:
+                            await session["browser"].close()
+                except Exception:
+                    # Retain the slot: the browser may still be running.
+                    logger.warning("Failed to close authorization browser")
+                else:
+                    viewer_sessions.pop(task_id, None)
     return set_authorization_status(settings.db_path, task_id, status)
 
 async def expire_viewers():
@@ -247,16 +255,16 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     if len(viewer_sessions) >= VIEWER_LIMIT:
         raise HTTPException(status_code=429, detail="授权环境已达并发上限")
     browser = create_viewer_browser()
-    session = {"browser": browser, "activity": time.monotonic(), "ready": False, "startup_lock": asyncio.Lock()}
+    session = {"browser": browser, "activity": time.monotonic(), "ready": False, "startup_lock": asyncio.Lock(), "input_lock": asyncio.Lock(), "close_lock": asyncio.Lock(), "closing": False}
     viewer_sessions[task_id] = session
     try:
         async with session["startup_lock"]:
             result = await client.start_account_auth()
             session["upstream_session_id"] = result["sessionId"]
-            if viewer_sessions.get(task_id) is not session:
+            if viewer_sessions.get(task_id) is not session or session["closing"]:
                 raise RuntimeError("session closed")
             await browser.start(result["url"])
-            if viewer_sessions.get(task_id) is not session or time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS:
+            if viewer_sessions.get(task_id) is not session or session["closing"] or time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS:
                 raise RuntimeError("session expired")
             session["ready"] = True
             item = set_authorization_status(settings.db_path, task_id, "waiting")
@@ -275,6 +283,8 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
 @app.post("/api/authorization-tasks/{task_id}/retry")
 async def retry_authorization(task_id: str, request: Request, response: Response):
     require_viewer_origin(request)
+    if task_id in viewer_sessions:
+        raise HTTPException(status_code=409, detail="授权环境尚未关闭")
     item = retry_authorization_task(settings.db_path, task_id)
     if item is None:
         raise HTTPException(status_code=409, detail="任务不可重试")
@@ -305,7 +315,7 @@ async def viewer_frame(task_id: str, request: Request, x_viewer_capability: str 
             await close_viewer(task_id, "failed")
         raise HTTPException(status_code=502, detail="授权画面不可用") from None
     require_viewer(task_id, x_viewer_capability)
-    if viewer_sessions.get(task_id) is not session:
+    if viewer_sessions.get(task_id) is not session or session["closing"]:
         raise HTTPException(status_code=403, detail="授权环境不可用")
     return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
 
@@ -315,7 +325,9 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
     require_viewer_origin(request)
     session = require_viewer(task_id, x_viewer_capability)
     try:
-        await session["browser"].input(action)
+        async with session["input_lock"]:
+            require_viewer(task_id, x_viewer_capability)
+            await session["browser"].input(action)
     except ValueError:
         raise HTTPException(status_code=422, detail="无效操作") from None
     except Exception:
@@ -331,6 +343,8 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
 async def finish_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
     session = require_viewer(task_id, x_viewer_capability)
+    async with session["input_lock"]:
+        require_viewer(task_id, x_viewer_capability)
     try:
         await client.account_auth_session_status(session["upstream_session_id"])
     except Exception:

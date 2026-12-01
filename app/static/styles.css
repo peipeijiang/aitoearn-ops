@@ -287,3 +287,5 @@ button:disabled { cursor: wait; opacity: .55; transform: none !important; }
 #auth-viewer { max-width: min(1100px, 96vw); max-height: 95vh; }
 #auth-frame { display: block; max-width: 100%; height: auto; background: #ddd; cursor: crosshair; }
 #auth-viewer input, #auth-viewer button { margin: 6px; padding: 8px; }
+
+#auth-frame { touch-action: none; }

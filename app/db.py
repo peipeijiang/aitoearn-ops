@@ -276,7 +276,7 @@ def get_authorization_task(path: Path, task_id: str) -> dict[str, Any] | None:
 
 def list_authorization_tasks(path: Path) -> list[dict[str, Any]]:
     with connect(path) as conn:
-        rows = conn.execute("SELECT * FROM authorization_tasks ORDER BY created_at DESC, rowid DESC LIMIT 200").fetchall()
+        rows = conn.execute("SELECT * FROM authorization_tasks ORDER BY created_at DESC, rowid DESC").fetchall()
     return [dict(row) for row in rows]
 
 
