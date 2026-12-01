@@ -16,6 +16,9 @@ from pydantic import BaseModel, Field
 from .aitoearn import AiToEarnClient, AiToEarnError, normalize_tags
 from .config import settings
 from .db import (
+    create_authorization_task,
+    get_authorization_task,
+    list_authorization_tasks,
     delete_draft,
     get_draft,
     get_draft_by_hash,
@@ -45,6 +48,11 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+class AuthorizationTaskCreate(BaseModel):
+    note: str = Field(default="", max_length=200)
+    expected_username: str = Field(default="", max_length=24, pattern=r"^@?[A-Za-z0-9._]*$")
 
 
 class DraftPatch(BaseModel):
@@ -152,6 +160,25 @@ async def meta() -> dict[str, Any]:
             {"value": "en-US", "label": "英语"},
         ],
     }
+
+
+@app.post("/api/authorization-tasks", status_code=201)
+async def create_auth_task(payload: AuthorizationTaskCreate) -> dict[str, Any]:
+    item = create_authorization_task(settings.db_path, str(uuid4()), payload.note.strip(), payload.expected_username.lstrip("@"))
+    return {"item": item}
+
+
+@app.get("/api/authorization-tasks")
+async def authorization_tasks() -> dict[str, Any]:
+    return {"items": list_authorization_tasks(settings.db_path)}
+
+
+@app.get("/api/authorization-tasks/{task_id}")
+async def authorization_task(task_id: str) -> dict[str, Any]:
+    item = get_authorization_task(settings.db_path, task_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="授权任务不存在")
+    return {"item": item}
 
 
 @app.get("/api/accounts")

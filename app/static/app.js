@@ -572,3 +572,36 @@ elements.scheduleMode.addEventListener("change", () => {
 
 Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
 
+
+
+async function loadAuthorizationTasks() {
+  const list = $("#authorization-tasks");
+  try {
+    const result = await api("api/authorization-tasks");
+    list.innerHTML = result.items.length ? result.items.map((item) =>
+      `<p><strong>${escapeHTML(item.note || "未命名任务")}</strong> · ${item.expected_username ? "@" + escapeHTML(item.expected_username) : "未指定用户名"} · 待开始</p>`
+    ).join("") : "<p>暂无授权任务。</p>";
+  } catch (error) {
+    list.textContent = `任务读取失败：${error.message}`;
+  }
+}
+
+$("#authorization-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  try {
+    await api("api/authorization-tasks", { method: "POST", body: JSON.stringify({
+      note: form.elements.note.value,
+      expected_username: form.elements.expected_username.value,
+    }) });
+    form.reset();
+    await loadAuthorizationTasks();
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+loadAuthorizationTasks();

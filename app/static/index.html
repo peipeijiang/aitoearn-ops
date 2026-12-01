@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f4efe7" />
     <title>AiToEarn 素材台</title>
-    <link rel="stylesheet" href="static/styles.css?v=20261129-2" />
+    <link rel="stylesheet" href="static/styles.css?v=20261201-authorization" />
   </head>
   <body>
     <div class="ambient ambient-one"></div>
@@ -42,6 +42,17 @@
           </div>
           <div class="upload-progress" id="upload-progress" hidden><i></i></div>
         </div>
+      </section>
+
+      <section class="authorization-panel" aria-labelledby="authorization-heading">
+        <h2 id="authorization-heading">TikTok 授权任务</h2>
+        <p>仅创建待开始记录；暂不可发起授权。浏览器访问保护与 HTTPS 证书尚未完成验证。</p>
+        <form id="authorization-form">
+          <label>备注 <input name="note" maxlength="200" /></label>
+          <label>预期用户名（可选） <input name="expected_username" maxlength="24" pattern="@?[A-Za-z0-9._]*" /></label>
+          <button type="submit">创建任务</button>
+        </form>
+        <div id="authorization-tasks" aria-live="polite">正在读取任务…</div>
       </section>
 
       <section class="library-summary" aria-label="素材库概览">
@@ -180,7 +191,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261129-2" defer></script>
+    <script src="static/app.js?v=20261201-authorization" defer></script>
   </body>
 </html>
 

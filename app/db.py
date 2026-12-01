@@ -33,6 +33,13 @@ def init_db(path: Path) -> None:
     with connect(path) as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS authorization_tasks (
+                id TEXT PRIMARY KEY,
+                note TEXT NOT NULL,
+                expected_username TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status = 'pending'),
+                created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS drafts (
                 id TEXT PRIMARY KEY,
                 original_filename TEXT NOT NULL,
@@ -235,3 +242,24 @@ def delete_draft(path: Path, draft_id: str) -> dict[str, Any] | None:
         conn.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
     return existing
 
+
+
+def create_authorization_task(path: Path, task_id: str, note: str, expected_username: str) -> dict[str, Any]:
+    with connect(path) as conn:
+        conn.execute(
+            "INSERT INTO authorization_tasks (id, note, expected_username, status, created_at) VALUES (?, ?, ?, 'pending', ?)",
+            (task_id, note, expected_username, utc_now()),
+        )
+    return get_authorization_task(path, task_id)
+
+
+def get_authorization_task(path: Path, task_id: str) -> dict[str, Any] | None:
+    with connect(path) as conn:
+        row = conn.execute("SELECT * FROM authorization_tasks WHERE id = ?", (task_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_authorization_tasks(path: Path) -> list[dict[str, Any]]:
+    with connect(path) as conn:
+        rows = conn.execute("SELECT * FROM authorization_tasks ORDER BY created_at DESC, rowid DESC LIMIT 200").fetchall()
+    return [dict(row) for row in rows]
