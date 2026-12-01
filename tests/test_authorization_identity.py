@@ -26,6 +26,9 @@ def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, mo
     monkeypatch.setattr(main.client, 'list_accounts', accounts)
     monkeypatch.setattr(main.client, 'account_auth_status', auth)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as http:
+        response = http.post('/api/authorization-session')
+        assert response.status_code == 200
+        http.headers['Cookie'] = f"{main.OPERATOR_COOKIE}={response.cookies[main.OPERATOR_COOKIE]}"
         task = http.post('/api/authorization-tasks', json={'expected_username': 'alice'}).json()
         path = f"/api/authorization-tasks/{task['item']['id']}"
         headers = {'X-Viewer-Capability': task['viewer_capability']}
