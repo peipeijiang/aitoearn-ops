@@ -7,6 +7,8 @@ import sys
 
 BASELINE_SHA256 = '804fd6038d049a3e76bee7b551bee6ff55e52f9b6eda382c896a028b9130359f'
 OLD = b'''    log_format main '$remote_addr - $remote_user [$time_local] "$request" '\n                    '$status $body_bytes_sent "$http_referer" '\n                    '"$http_user_agent" "$http_x_forwarded_for"';'''
+OLD_ERROR = b'error_log /var/log/nginx/error.log warn;'
+NEW_ERROR = b'error_log /dev/null warn;'
 NEW = b"    log_format main '$time_iso8601 $status $body_bytes_sent $request_time';"
 
 
@@ -16,7 +18,9 @@ def stage(source: Path, output: Path, expected_hash: str = BASELINE_SHA256) -> N
         raise ValueError('unknown Nginx configuration version')
     if original.count(OLD) != 1:
         raise ValueError('expected main log format missing or ambiguous')
-    patched = original.replace(OLD, NEW, 1)
+    if original.count(OLD_ERROR) != 1:
+        raise ValueError('expected error log directive missing or ambiguous')
+    patched = original.replace(OLD, NEW, 1).replace(OLD_ERROR, NEW_ERROR, 1)
     # Refuse existing directories, so prior rollback data cannot be overwritten.
     output.mkdir(mode=0o700, parents=False, exist_ok=False)
     try:
