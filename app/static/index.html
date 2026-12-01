@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f4efe7" />
     <title>AiToEarn 素材台</title>
-    <link rel="stylesheet" href="static/styles.css?v=20261201-authorization" />
+    <link rel="stylesheet" href="static/styles.css?v=20261201-batch-authorization" />
   </head>
   <body>
     <div class="ambient ambient-one"></div>
@@ -48,9 +48,10 @@
         <h2 id="authorization-heading">TikTok 授权任务</h2>
         <p>授权完成后身份待核对；仅在当前浏览器标签中保留画面访问凭据。正式使用前须验证 HTTPS 证书和真实账号。</p>
         <form id="authorization-form">
-          <label>备注 <input name="note" maxlength="200" /></label>
-          <label>预期用户名（可选） <input name="expected_username" maxlength="24" pattern="@?[A-Za-z0-9._]*" /></label>
-          <button type="submit">创建任务</button>
+          <label for="batch-entries">每行一个任务：备注，按 Tab 分隔可选用户名</label>
+          <textarea id="batch-entries" name="batch_entries" rows="4" required placeholder="工作账号&#9;@alice&#10;备用账号&#9;@bob"></textarea>
+          <button type="submit">批量创建任务</button>
+          <p id="batch-result" aria-live="polite"></p>
         </form>
         <div id="authorization-tasks" aria-live="polite">正在读取任务…</div>
         <dialog id="auth-viewer"><h3>授权画面</h3><p>点击画面后输入文字，使用下方按钮完成或取消。无操作 30 分钟后自动关闭。</p><img id="auth-frame" width="1024" height="768" alt="远程授权浏览器画面" tabindex="0" /><div><input id="auth-text" autocomplete="off" aria-label="输入文字" /><button type="button" id="auth-send">发送文字</button><button type="button" id="auth-enter">回车</button><button type="button" id="auth-tab">Tab</button><button type="button" id="auth-backspace">退格</button></div><div><button type="button" id="auth-finish">完成操作，等待核对</button><button type="button" id="auth-cancel">取消任务</button><button type="button" id="auth-return">返回列表</button></div><p id="auth-viewer-status" aria-live="polite"></p></dialog>
@@ -192,7 +193,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261201-authorization" defer></script>
+    <script src="static/app.js?v=20261201-batch-authorization" defer></script>
   </body>
 </html>
 

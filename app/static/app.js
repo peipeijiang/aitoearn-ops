@@ -594,7 +594,8 @@ async function loadAuthorizationTasks() {
     for (const item of result.items) {
       const row = document.createElement("p");
       row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · ${authStatus[item.status] || item.status} `;
-      const secret = authSecrets.get(item.id) || sessionStorage.getItem(`auth:${item.id}`);
+      let secret = authSecrets.get(item.id);
+      if (!secret) { try { secret = sessionStorage.getItem(`auth:${item.id}`); } catch {} }
       if (secret && ["pending", "waiting"].includes(item.status)) {
         const button = document.createElement("button");
         button.type = "button";
@@ -611,6 +612,7 @@ async function openAuth(id, secret, status) {
   try {
     if (status === "pending") await authRequest(id, "start", secret);
     activeAuth = {id, secret};
+    $("#auth-viewer-status").textContent = "";
     authDialog.showModal();
     await refreshFrame();
     await loadAuthorizationTasks();
@@ -647,7 +649,7 @@ async function endAuth(action) {
   const {id, secret} = activeAuth;
   try {
     await authRequest(id, action, secret);
-    authSecrets.delete(id); sessionStorage.removeItem(`auth:${id}`);
+    authSecrets.delete(id); try { sessionStorage.removeItem(`auth:${id}`); } catch {}
     activeAuth = null; clearTimeout(authTimer); authDialog.close();
     if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
     $("#auth-frame").removeAttribute("src");
@@ -665,12 +667,46 @@ $("#auth-return").onclick = leaveViewer;
 authDialog.addEventListener("cancel", (event) => { event.preventDefault(); leaveViewer(); });
 $("#authorization-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const form = event.currentTarget; const button = form.querySelector("button"); button.disabled = true;
+  const form = event.currentTarget;
+  const entries = form.elements.batch_entries.value.split(/\r?\n/).filter(line => line.trim());
+  const resultText = $("#batch-result");
+  for (const [index, line] of entries.entries()) {
+    const parts = line.split("\t");
+    const note = parts[0].trim();
+    const username = (parts[1] || "").trim();
+    if (parts.length > 2 || !note || note.length > 200 || username.length > 24 || !/^@?[A-Za-z0-9._]*$/.test(username)) {
+      resultText.textContent = `第 ${index + 1} 行格式无效，请填写备注并用 Tab 分隔可选用户名。`;
+      return;
+    }
+  }
+  if (!entries.length) return;
+  const button = form.querySelector("button");
+  button.disabled = true;
+  let created = 0;
+  let storageUnavailable = false;
   try {
-    const result = await api("api/authorization-tasks", { method: "POST", body: JSON.stringify({note: form.elements.note.value, expected_username: form.elements.expected_username.value}) });
-    authSecrets.set(result.item.id, result.viewer_capability);
-    sessionStorage.setItem(`auth:${result.item.id}`, result.viewer_capability);
-    form.reset(); await loadAuthorizationTasks();
-  } catch (error) { toast(error.message, "error"); } finally { button.disabled = false; }
+    for (const line of entries) {
+      const [note, username = ""] = line.split("\t");
+      // Remove the attempted line first: a lost response cannot safely be retried automatically.
+      form.elements.batch_entries.value = entries.slice(created + 1).join("\n");
+      let result;
+      try {
+        result = await api("api/authorization-tasks", {method: "POST", body: JSON.stringify({note: note.trim(), expected_username: username.trim()})});
+      } catch (error) {
+        resultText.textContent = `已创建 ${created} 项；第 ${created + 1} 项结果未知，请先查看任务列表，勿盲目重复创建。后续未提交的行已保留。` +
+          (storageUnavailable ? " 浏览器无法保存凭据，关闭或刷新标签页后将无法打开已创建任务。" : "");
+        return;
+      }
+      authSecrets.set(result.item.id, result.viewer_capability);
+      try { sessionStorage.setItem(`auth:${result.item.id}`, result.viewer_capability); }
+      catch { storageUnavailable = true; }
+      created++;
+    }
+    resultText.textContent = `成功创建 ${created} 项，可分别启动，最多同时运行两个授权环境。` +
+      (storageUnavailable ? " 浏览器无法保存凭据，关闭或刷新标签页后将无法打开已创建任务。" : "");
+  } finally {
+    button.disabled = false;
+    await loadAuthorizationTasks();
+  }
 });
 loadAuthorizationTasks();
