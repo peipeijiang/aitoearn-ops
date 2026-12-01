@@ -1,5 +1,14 @@
 FROM python:3.12-slim
 
+ARG DEBIAN_MIRROR=https://mirrors.cloud.tencent.com/debian
+ARG DEBIAN_SECURITY_MIRROR=https://mirrors.cloud.tencent.com/debian-security
+RUN test -f /etc/apt/sources.list.d/debian.sources \
+    && grep -q 'http://deb.debian.org/debian-security' /etc/apt/sources.list.d/debian.sources \
+    && sed -i \
+        -e "s|http://deb.debian.org/debian-security|${DEBIAN_SECURITY_MIRROR}|g" \
+        -e "s|http://deb.debian.org/debian|${DEBIAN_MIRROR}|g" \
+        /etc/apt/sources.list.d/debian.sources
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
