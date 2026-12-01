@@ -96,6 +96,8 @@ def init_db(path: Path) -> None:
         auth_columns = {row["name"] for row in conn.execute("PRAGMA table_info(authorization_tasks)")}
         if "attempt_count" not in auth_columns:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1")
+        if "review_reason" not in auth_columns:
+            conn.execute("ALTER TABLE authorization_tasks ADD COLUMN review_reason TEXT")
         columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(drafts)").fetchall()
         }
@@ -289,10 +291,18 @@ def set_authorization_status(path: Path, task_id: str, status: str) -> dict[str,
 def retry_authorization_task(path: Path, task_id: str) -> dict[str, Any] | None:
     with connect(path) as conn:
         updated = conn.execute(
-            "UPDATE authorization_tasks SET status = 'pending', attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
+            "UPDATE authorization_tasks SET status = 'pending', review_reason = NULL, attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
             (task_id,),
         ).rowcount
     return get_authorization_task(path, task_id) if updated else None
+
+
+def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str) -> bool:
+    with connect(path) as conn:
+        return bool(conn.execute(
+            "UPDATE authorization_tasks SET review_reason = ? WHERE id = ? AND attempt_count = ? AND status = 'waiting'",
+            (reason, task_id, attempt),
+        ).rowcount)
 
 
 def recover_authorization_tasks(path: Path) -> None:

@@ -89,6 +89,9 @@ class AiToEarnClient:
     async def account_auth_session_status(self, session_id: str) -> Any:
         return await self._request("GET", f"/v2/channels/accounts/auth/tiktok/status/{quote(session_id, safe='')}")
 
+    async def account_auth_status(self, account_id: str) -> Any:
+        return await self._request("GET", f"/v2/channels/accounts/{quote(account_id, safe='')}/auth-status")
+
     async def list_accounts(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/v2/channels/accounts")
         accounts = data.get("list", []) if isinstance(data, dict) else []

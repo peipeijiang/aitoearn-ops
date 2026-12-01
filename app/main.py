@@ -26,6 +26,7 @@ from .db import (
     set_authorization_status,
     recover_authorization_tasks,
     retry_authorization_task,
+    set_authorization_review,
     delete_draft,
     get_draft,
     get_draft_by_hash,
@@ -53,13 +54,14 @@ async def close_viewer(task_id: str, status: str):
     session = viewer_sessions.pop(task_id, None)
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
+    item = set_authorization_status(settings.db_path, task_id, status)
     if session:
         async with session["startup_lock"]:
             try:
                 await session["browser"].close()
             except Exception:
                 logger.warning("Failed to close authorization browser")
-    return set_authorization_status(settings.db_path, task_id, status)
+    return item
 
 async def expire_viewers():
     while True:
@@ -331,15 +333,53 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
 async def finish_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
     session = require_viewer(task_id, x_viewer_capability)
+    item = get_authorization_task(settings.db_path, task_id)
+    attempt = item["attempt_count"]
     try:
-        await client.account_auth_session_status(session["upstream_session_id"])
+        result = await client.account_auth_session_status(session["upstream_session_id"])
+        reason = await review_authorization_evidence(result, session["upstream_session_id"], item["expected_username"])
     except Exception:
-        # A failed status lookup cannot establish an account identity.
-        pass
+        reason = "无法获取授权状态或账号信息"
     if viewer_sessions.get(task_id) is not session:
         raise HTTPException(status_code=409, detail="授权尝试已结束")
     require_viewer(task_id, x_viewer_capability)
+    if not set_authorization_review(settings.db_path, task_id, attempt, reason):
+        raise HTTPException(status_code=409, detail="授权尝试已结束")
     return {"item": await close_viewer(task_id, "awaiting_review")}
+
+
+async def review_authorization_evidence(result: Any, session_id: str, expected: str) -> str:
+    # Relay forwards the session response. Its deployment-specific completion
+    # contract has not been validated, so even a match remains under review.
+    if not isinstance(result, dict) or result.get("sessionId") != session_id or result.get("status") != "completed" or result.get("requiresSelection", False) is not False:
+        return "授权会话状态或格式无法确认"
+    ids = []
+    if "accountId" in result:
+        ids.append(result["accountId"])
+    if "accountIds" in result:
+        if not isinstance(result["accountIds"], list):
+            return "授权账号信息格式无法确认"
+        ids.extend(result["accountIds"])
+    if "accounts" in result:
+        if not isinstance(result["accounts"], list) or any(not isinstance(x, dict) for x in result["accounts"]):
+            return "授权账号信息格式无法确认"
+        ids.extend(x.get("accountId") for x in result["accounts"])
+    if not ids or any(not isinstance(x, str) or not x for x in ids) or len(set(ids)) != 1:
+        return "授权账号缺失或存在多个结果"
+    accounts = await client.list_accounts()
+    matches = [x for x in accounts if x.get("relayAccountRef") == ids[0]]
+    if len(matches) != 1 or matches[0].get("type") != "tiktok" or not isinstance(matches[0].get("id"), str):
+        return "本地账号映射缺失或不唯一"
+    account = matches[0]
+    username = account.get("account")
+    if not expected or not isinstance(username, str) or not username or username.casefold() != expected.casefold():
+        return "预期用户名缺失或与本地账号不符"
+    if sum(1 for x in accounts if x.get("type") == "tiktok" and isinstance(x.get("account"), str) and x["account"].casefold() == username.casefold()) != 1:
+        return "本地用户名存在冲突"
+    auth_status = await client.account_auth_status(account["id"])
+    if not isinstance(auth_status, dict) or type(auth_status.get("status")) is not int or auth_status["status"] != 1:
+        return "本地账号授权状态不可用或无法确认"
+    return "账号映射与预期用户名相符，本地授权状态正常；Relay 会话完成语义及既有账号归属仍需核对"
 
 
 @app.post("/api/authorization-tasks/{task_id}/cancel")
