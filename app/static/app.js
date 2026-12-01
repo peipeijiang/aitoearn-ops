@@ -596,6 +596,7 @@ async function loadAuthorizationTasks() {
       const row = document.createElement("p");
       row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · 第 ${item.attempt_count} 次尝试 · ${authStatus[item.status] || item.status} `;
       const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
+      if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
       if (reasons[item.status]) row.append(document.createTextNode(`（${reasons[item.status]}） `));
       let secret = authSecrets.get(item.id);
       if (!secret) { try { secret = sessionStorage.getItem(`auth:${item.id}`); } catch {} }
