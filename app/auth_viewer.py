@@ -30,6 +30,22 @@ class ViewerBrowser:
             if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not (0 <= x < 1024 and 0 <= y < 768):
                 raise ValueError('invalid coordinates')
             await page.mouse.click(x, y)
+        elif kind == 'drag':
+            points = action.get('points')
+            if not isinstance(points, list) or not 2 <= len(points) <= 200:
+                raise ValueError('invalid drag')
+            for point in points:
+                if (not isinstance(point, list) or len(point) != 2 or
+                    any(not isinstance(v, (int, float)) or isinstance(v, bool) for v in point) or
+                    not (0 <= point[0] < 1024 and 0 <= point[1] < 768)):
+                    raise ValueError('invalid coordinates')
+            await page.mouse.move(*points[0])
+            await page.mouse.down()
+            try:
+                for point in points[1:]:
+                    await page.mouse.move(*point)
+            finally:
+                await page.mouse.up()
         elif kind == 'text' and isinstance(action.get('text'), str) and len(action['text']) <= 2000:
             await page.keyboard.insert_text(action['text'])
         elif kind == 'key' and action.get('key') in {'Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete'}:

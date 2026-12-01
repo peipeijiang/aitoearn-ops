@@ -576,6 +576,7 @@ Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
 
 const authStatus = {pending: "待开始", waiting: "等待授权", awaiting_review: "待核对", canceled: "已取消", expired: "已过期", failed: "失败"};
 const authSecrets = new Map();
+const authInputQueues = new Map();
 let activeAuth = null;
 let authTimer = null;
 let frameUrl = null;
@@ -628,6 +629,7 @@ async function loadAuthorizationTasks() {
 async function openAuth(id, secret, status) {
   try {
     if (status === "pending") await authRequest(id, "start", secret);
+    if (authInputQueues.has(id)) await authInputQueues.get(id).catch(() => { authInputQueues.delete(id); });
     activeAuth = {id, secret};
     $("#auth-viewer-status").textContent = "";
     authDialog.showModal();
@@ -649,29 +651,59 @@ async function refreshFrame() {
     authTimer = setTimeout(refreshFrame, 1000);
   } catch (error) { $("#auth-viewer-status").textContent = error.message; }
 }
-async function authInput(action) {
-  if (!activeAuth) return;
-  try { await authRequest(activeAuth.id, "viewer/input", activeAuth.secret, action); }
-  catch (error) { $("#auth-viewer-status").textContent = error.message; }
+function authInput(action) {
+  if (!activeAuth || activeAuth.ending) return;
+  const {id, secret} = activeAuth;
+  const previous = authInputQueues.get(id) || Promise.resolve();
+  const next = previous.then(() => authRequest(id, "viewer/input", secret, action));
+  authInputQueues.set(id, next);
+  next.catch(error => { $("#auth-viewer-status").textContent = error.message; });
 }
-$("#auth-frame").addEventListener("click", (event) => {
-  const rect = event.currentTarget.getBoundingClientRect();
-  authInput({type: "click", x: Math.floor((event.clientX - rect.left) * 1024 / rect.width), y: Math.floor((event.clientY - rect.top) * 768 / rect.height)});
+const authFrame = $("#auth-frame");
+let dragPoints = null;
+function framePoint(event) {
+  const rect = authFrame.getBoundingClientRect();
+  return [Math.max(0, Math.min(1023, Math.floor((event.clientX - rect.left) * 1024 / rect.width))),
+          Math.max(0, Math.min(767, Math.floor((event.clientY - rect.top) * 768 / rect.height)))];
+}
+authFrame.addEventListener("pointerdown", event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  authFrame.setPointerCapture(event.pointerId);
+  dragPoints = [framePoint(event)];
 });
+authFrame.addEventListener("pointermove", event => {
+  if (dragPoints && dragPoints.length < 199) dragPoints.push(framePoint(event));
+});
+authFrame.addEventListener("pointerup", event => {
+  if (!dragPoints) return;
+  const end = framePoint(event), start = dragPoints[0];
+  dragPoints.push(end);
+  if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 4) authInput({type: "click", x: end[0], y: end[1]});
+  else authInput({type: "drag", points: dragPoints});
+  dragPoints = null;
+});
+authFrame.addEventListener("pointercancel", () => { dragPoints = null; });
 $("#auth-frame").addEventListener("wheel", (event) => { event.preventDefault(); authInput({type: "scroll", delta: Math.max(-1000, Math.min(1000, event.deltaY))}); }, {passive: false});
 $("#auth-send").onclick = () => { const input = $("#auth-text"); const text = input.value; input.value = ""; authInput({type: "text", text}); };
 for (const [id, key] of [["auth-enter", "Enter"], ["auth-tab", "Tab"], ["auth-backspace", "Backspace"]]) $("#" + id).onclick = () => authInput({type: "key", key});
 async function endAuth(action) {
   if (!activeAuth) return;
-  const {id, secret} = activeAuth;
+  const current = activeAuth;
+  const {id, secret} = current;
+  current.ending = true;
   try {
+    const pending = authInputQueues.get(id) || Promise.resolve();
+    if (action === "cancel") await pending.catch(() => {});
+    else await pending;
     await authRequest(id, action, secret);
+    authInputQueues.delete(id);
     authSecrets.delete(id); try { sessionStorage.removeItem(`auth:${id}`); } catch {}
     activeAuth = null; clearTimeout(authTimer); authDialog.close();
     if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
     $("#auth-frame").removeAttribute("src");
     await loadAuthorizationTasks();
-  } catch (error) { $("#auth-viewer-status").textContent = error.message; }
+  } catch (error) { current.ending = false; $("#auth-viewer-status").textContent = error.message; }
 }
 $("#auth-finish").onclick = () => endAuth("finish");
 $("#auth-cancel").onclick = () => endAuth("cancel");
