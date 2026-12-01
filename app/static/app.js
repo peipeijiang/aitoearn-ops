@@ -582,6 +582,14 @@ let authTimer = null;
 let frameUrl = null;
 const authDialog = $("#auth-viewer");
 
+async function ensureAuthorizationSession() {
+  const establish = () => api("api/authorization-session", {method: "POST", body: "{}", cache: "no-store"});
+  // Serialize initial cookie creation across same-origin tabs when available.
+  if (navigator.locks) return navigator.locks.request("ops-authorization-session", establish);
+  if (window.isSecureContext) throw new Error("浏览器不支持安全的多标签页会话，请更换浏览器");
+  return establish(); // The server rejects insecure use outside its test-only configuration.
+}
+
 async function authRequest(id, suffix, capability, body = {}) {
   return api(`api/authorization-tasks/${encodeURIComponent(id)}/${suffix}`, {
     method: "POST", headers: {"X-Viewer-Capability": capability}, body: JSON.stringify(body), cache: "no-store",
@@ -614,6 +622,7 @@ async function loadAuthorizationTasks() {
         button.onclick = async () => {
           button.disabled = true;
           try {
+            await ensureAuthorizationSession();
             const result = await api(`api/authorization-tasks/${encodeURIComponent(item.id)}/retry`, {method: "POST", body: "{}", cache: "no-store"});
             authSecrets.set(item.id, result.viewer_capability);
             try { sessionStorage.setItem(`auth:${item.id}`, result.viewer_capability); } catch {}
@@ -735,6 +744,8 @@ $("#authorization-form").addEventListener("submit", async (event) => {
   let created = 0;
   let storageUnavailable = false;
   try {
+    try { await ensureAuthorizationSession(); }
+    catch (error) { resultText.textContent = `无法建立授权操作会话：${error.message}`; return; }
     for (const line of entries) {
       const [note, username = ""] = line.split("\t");
       // Remove the attempted line first: a lost response cannot safely be retried automatically.

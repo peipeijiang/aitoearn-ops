@@ -47,6 +47,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 viewer_capabilities: dict[str, str] = {}
 viewer_sessions: dict[str, dict[str, Any]] = {}
 viewer_issued: dict[str, float] = {}
+operator_sessions: set[str] = set()
+viewer_owners: dict[str, str] = {}
+OPERATOR_COOKIE = "ops_operator_session"
 VIEWER_IDLE_SECONDS = 1800
 VIEWER_LIMIT = 2
 
@@ -54,6 +57,7 @@ async def close_viewer(task_id: str, status: str):
     session = viewer_sessions.get(task_id)
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
+    viewer_owners.pop(task_id, None)
     item = set_authorization_status(settings.db_path, task_id, status)
     if session:
         session["closing"] = True
@@ -90,11 +94,18 @@ def require_viewer_origin(request: Request):
     if ((configured.scheme != "https" or request.url.scheme != "https") and not settings.viewer_allow_insecure_test) or origin != expected:
         raise HTTPException(status_code=403, detail="授权画面需要可信 HTTPS 同源访问")
 
-def require_capability(task_id: str, capability: str):
+def require_operator_session(request: Request) -> str:
+    token = request.cookies.get(OPERATOR_COOKIE, "")
+    if not token or token not in operator_sessions:
+        raise HTTPException(status_code=403, detail="操作会话已失效，请重新建立会话")
+    return token
+
+
+def require_capability(task_id: str, capability: str, operator: str):
     expected = viewer_capabilities.get(task_id)
     session = viewer_sessions.get(task_id)
     last = session["activity"] if session else viewer_issued.get(task_id, 0)
-    if not expected or time.monotonic() - last >= VIEWER_IDLE_SECONDS or not secrets.compare_digest(expected, capability):
+    if not expected or viewer_owners.get(task_id) != operator or time.monotonic() - last >= VIEWER_IDLE_SECONDS or not secrets.compare_digest(expected, capability):
         raise HTTPException(status_code=403, detail="无权访问授权环境")
 
 
@@ -108,6 +119,8 @@ async def lifespan(_: FastAPI):
     recover_authorization_tasks(settings.db_path)
     viewer_capabilities.clear()
     viewer_issued.clear()
+    viewer_owners.clear()
+    operator_sessions.clear()
     cleanup = asyncio.create_task(expire_viewers())
     try:
         yield
@@ -117,6 +130,8 @@ async def lifespan(_: FastAPI):
             await close_viewer(task_id, "expired")
         viewer_capabilities.clear()
         viewer_issued.clear()
+        viewer_owners.clear()
+        operator_sessions.clear()
 
 
 app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
@@ -235,14 +250,28 @@ async def meta() -> dict[str, Any]:
     }
 
 
+@app.post("/api/authorization-session")
+async def authorization_session(request: Request, response: Response):
+    require_viewer_origin(request)
+    token = request.cookies.get(OPERATOR_COOKIE, "")
+    if not token or token not in operator_sessions:
+        token = secrets.token_urlsafe(32)
+        operator_sessions.add(token)
+        response.set_cookie(OPERATOR_COOKIE, token, path="/ops", secure=True, httponly=True, samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
+
+
 @app.post("/api/authorization-tasks", status_code=201)
 async def create_auth_task(payload: AuthorizationTaskCreate, request: Request, response: Response) -> dict[str, Any]:
     require_viewer_origin(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
+    operator = require_operator_session(request)
     item = create_authorization_task(settings.db_path, str(uuid4()), payload.note.strip(), payload.expected_username.lstrip("@"))
     capability = secrets.token_urlsafe(32)
     viewer_capabilities[item["id"]] = capability
+    viewer_owners[item["id"]] = operator
     viewer_issued[item["id"]] = time.monotonic()
     return {"item": item, "viewer_capability": capability}
 
@@ -250,7 +279,7 @@ async def create_auth_task(payload: AuthorizationTaskCreate, request: Request, r
 @app.post("/api/authorization-tasks/{task_id}/start")
 async def start_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")) -> dict[str, Any]:
     require_viewer_origin(request)
-    require_capability(task_id, x_viewer_capability)
+    require_capability(task_id, x_viewer_capability, require_operator_session(request))
     item = get_authorization_task(settings.db_path, task_id)
     if not item or item["status"] != "pending" or task_id in viewer_sessions:
         raise HTTPException(status_code=409, detail="任务不可启动")
@@ -285,6 +314,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
 @app.post("/api/authorization-tasks/{task_id}/retry")
 async def retry_authorization(task_id: str, request: Request, response: Response):
     require_viewer_origin(request)
+    operator = require_operator_session(request)
     if task_id in viewer_sessions:
         raise HTTPException(status_code=409, detail="授权环境尚未关闭")
     item = retry_authorization_task(settings.db_path, task_id)
@@ -292,14 +322,15 @@ async def retry_authorization(task_id: str, request: Request, response: Response
         raise HTTPException(status_code=409, detail="任务不可重试")
     capability = secrets.token_urlsafe(32)
     viewer_capabilities[task_id] = capability
+    viewer_owners[task_id] = operator
     viewer_issued[task_id] = time.monotonic()
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return {"item": item, "viewer_capability": capability}
 
 
-def require_viewer(task_id: str, capability: str):
-    require_capability(task_id, capability)
+def require_viewer(task_id: str, capability: str, operator: str):
+    require_capability(task_id, capability, operator)
     session = viewer_sessions.get(task_id)
     if not session or not session["ready"] or time.monotonic() - session["activity"] >= VIEWER_IDLE_SECONDS:
         raise HTTPException(status_code=403, detail="授权环境不可用")
@@ -309,14 +340,14 @@ def require_viewer(task_id: str, capability: str):
 @app.post("/api/authorization-tasks/{task_id}/viewer/frame")
 async def viewer_frame(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
-    session = require_viewer(task_id, x_viewer_capability)
+    session = require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     try:
         frame = await session["browser"].screenshot()
     except Exception:
         if viewer_sessions.get(task_id) is session:
             await close_viewer(task_id, "failed")
         raise HTTPException(status_code=502, detail="授权画面不可用") from None
-    require_viewer(task_id, x_viewer_capability)
+    require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     if viewer_sessions.get(task_id) is not session or session["closing"]:
         raise HTTPException(status_code=403, detail="授权环境不可用")
     return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"})
@@ -325,10 +356,10 @@ async def viewer_frame(task_id: str, request: Request, x_viewer_capability: str 
 @app.post("/api/authorization-tasks/{task_id}/viewer/input")
 async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
-    session = require_viewer(task_id, x_viewer_capability)
+    session = require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     try:
         async with session["input_lock"]:
-            require_viewer(task_id, x_viewer_capability)
+            require_viewer(task_id, x_viewer_capability, require_operator_session(request))
             await session["browser"].input(action)
     except ValueError:
         raise HTTPException(status_code=422, detail="无效操作") from None
@@ -336,7 +367,7 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
         if viewer_sessions.get(task_id) is session:
             await close_viewer(task_id, "failed")
         raise HTTPException(status_code=502, detail="授权环境不可用") from None
-    require_viewer(task_id, x_viewer_capability)
+    require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     session["activity"] = time.monotonic()
     return {"ok": True}
 
@@ -344,9 +375,9 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
 @app.post("/api/authorization-tasks/{task_id}/finish")
 async def finish_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
-    session = require_viewer(task_id, x_viewer_capability)
+    session = require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     async with session["input_lock"]:
-        require_viewer(task_id, x_viewer_capability)
+        require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     item = get_authorization_task(settings.db_path, task_id)
     attempt = item["attempt_count"]
     try:
@@ -356,7 +387,7 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
         reason = "无法获取授权状态或账号信息"
     if viewer_sessions.get(task_id) is not session:
         raise HTTPException(status_code=409, detail="授权尝试已结束")
-    require_viewer(task_id, x_viewer_capability)
+    require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     if not set_authorization_review(settings.db_path, task_id, attempt, reason):
         raise HTTPException(status_code=409, detail="授权尝试已结束")
     return {"item": await close_viewer(task_id, "awaiting_review")}
@@ -399,7 +430,7 @@ async def review_authorization_evidence(result: Any, session_id: str, expected: 
 @app.post("/api/authorization-tasks/{task_id}/cancel")
 async def cancel_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
-    require_capability(task_id, x_viewer_capability)
+    require_capability(task_id, x_viewer_capability, require_operator_session(request))
     if task_id in viewer_sessions and not viewer_sessions[task_id]["ready"]:
         raise HTTPException(status_code=409, detail="授权环境正在启动")
     return {"item": await close_viewer(task_id, "canceled")}

@@ -26,6 +26,8 @@ def test_batch_creation_keeps_each_capability_and_opens_two_sessions(tmp_path, m
             if request.headers.get('x-viewer-capability'):
                 headers['X-Viewer-Capability'] = request.headers['x-viewer-capability']
             response = client.request(request.method, url.path + ('?' + url.query if url.query else ''), content=request.post_data_buffer, headers=headers)
+            if url.path == '/api/authorization-session' and response.status_code == 200 and response.cookies:
+                client.headers['Cookie'] = f"{main.OPERATOR_COOKIE}={response.cookies[main.OPERATOR_COOKIE]}"
             route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
         page.route('http://testserver/**', route_request)
         page.goto('http://testserver/')
@@ -58,6 +60,8 @@ def test_batch_stops_after_uncertain_failure_and_preserves_unsubmitted_rows(tmp_
                     route.abort()
                     return
             response = client.request(request.method, url.path + ('?' + url.query if url.query else ''), content=request.post_data_buffer, headers={'Origin': 'http://testserver'})
+            if url.path == '/api/authorization-session' and response.status_code == 200 and response.cookies:
+                client.headers['Cookie'] = f"{main.OPERATOR_COOKIE}={response.cookies[main.OPERATOR_COOKIE]}"
             route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
         page.route('http://testserver/**', route_request)
         page.goto('http://testserver/')
