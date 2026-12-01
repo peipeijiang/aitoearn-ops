@@ -26,3 +26,15 @@
 先备份原 compose 文件、原覆盖层文件、Nginx 配置、数据与镜像 digest；避免把配置内容或密钥打印到终端/报告。将生成文件在隔离环境以只读 bind mount 覆盖各自同名目标。变更须与现有 MCP override 合并，保留其他挂载，检查最终 compose 渲染后再创建容器；不得覆盖持久卷或 `.env`。记录具体修改、哈希与备份位置。验证健康和上述合成测试，不通过即阻止对外访问。
 
 回滚时先停止授权入口；恢复先前备份的 compose 和覆盖层，使用原先记录的镜像 digest 重建相关容器，恢复 Nginx 配置并先测试再 reload；验证健康和现有素材、账号数据。回滚会重新暴露旧日志泄密风险，保持授权入口关闭，直至修复并重验；恢复配置不等于回收已经泄漏的凭据。不要删除数据卷。
+
+## Nginx 访问日志补丁（单独生成，未部署）
+
+2026-12-02 只读检查的有效 `nginx -T` 配置中，`http` 层有一处 `access_log /var/log/nginx/access.log main`，普通 server/location 继承它；`/_nhealth` 单独设置 `access_log off`。`main` 原格式含 `$request`（含查询串）、`$http_referer`、User-Agent、转发头等，因此可能记录凭据。另有 `error_log ... warn`；Nginx 错误日志可能包含请求信息，不受此补丁保护。检查仅针对当时实际加载的配置；独立 sidecar、负载均衡器、应用及后续修改均须重新检查。
+
+`python3 deploy/log-redaction/build_nginx.py BASELINE_CONFIG NEW_OUTPUT_DIR` 对完整配置做 SHA-256 校验，仅接受当时 `/etc/nginx/nginx.conf` 的 `804fd6038d049a3e76bee7b551bee6ff55e52f9b6eda382c896a028b9130359f`。它只将唯一 `main` 格式替换为时间、状态码、字节数和请求时长；不改 `access_log`、路由、请求处理或健康检查。它创建权限受限的原始配置 `nginx.conf.original` 和 `nginx.conf.patched`，不改源配置、运行服务或自动部署。配置可能含敏感值，准备、传输及备份时须限制访问，禁止打印或提交到仓库。完整文件有任何变化均拒绝生成，需重新审计 `nginx -T` 中所有 `include` 和所有 server/location 的 `access_log` 继承及其它日志出口，并针对新版本重新测试，不得直接改哈希跳过校验。
+
+测试环境部署前备份当前配置和镜像 digest；验证服务器实际加载的配置与输入一致、路径和挂载关系正确，检查配置是否在生成后发生变化；配置不一致就停止。以原子替换方式放入生成配置，运行 `nginx -t`，失败立即恢复原始配置；通过后 reload 并确认 reload 成功。若 reload 失败，恢复原始配置、再次测试并 reload；若恢复 reload 也失败，记录状态并保持授权入口关闭，排查正在运行的 worker。切勿将此操作理解为本工具自动执行。
+
+在隔离环境向全部相关路由、回调和失败路径发送合成 ticket、token、Referer 和请求头，并分别检查访问日志和错误日志及所有上游日志；还要核对配置生效、代理路由、健康检查、并发和服务状态。本补丁只处理指定 Nginx access log，并不证明其他日志或整个链路安全。回滚前停止授权入口，若现有配置仍与已部署补丁完全一致，恢复保存的原始字节，执行 `nginx -t` 和 reload 并验证；有其他修改时先人工合并，避免覆盖它们。回滚会恢复不安全的旧访问日志格式，须保持授权入口关闭，并按策略处理先前可能泄露的日志。
+
+本地验证：`python3 -m unittest discover -s tests -p test_nginx_log_patch.py` 覆盖拒绝未知版本、精确回滚和模拟字段；设置 `NGINX_BINARY` 后另运行隔离 Nginx 的真实访问日志合成请求测试。2026-12-02 使用本地构建的 Nginx 1.26.3 运行通过；这不是生产镜像或完整代理链验收。
