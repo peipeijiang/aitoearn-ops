@@ -315,6 +315,10 @@ pytest -q
 - 未实现登录、RBAC、素材访问签名和操作审计。
 - 仓库当前没有 CI、版本标签或公开在线 Demo。
 
+## Relay 已授权账号同步
+
+可将当前官网 Relay 已授权的单个平台账号映射到自建 AiToEarn。先运行只读检查，再按用户名同步；命令和版本兼容说明见 [Relay 账号同步维护工具](deploy/relay-account-sync/README.md)。同步不会复制平台密码，也不等于发布已验证。
+
 ## License
 
 [MIT](LICENSE)
