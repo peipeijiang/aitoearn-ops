@@ -180,3 +180,94 @@ def test_viewer_is_task_bound_and_limits_parallel_sessions(tmp_path, monkeypatch
         assert client.post(path(tasks[0]), headers=headers(tasks[0])).status_code == 200
         assert client.post(path(tasks[1]), headers=headers(tasks[1])).status_code == 200
         assert client.post(path(tasks[2]), headers=headers(tasks[2])).status_code == 429
+
+
+def test_failed_task_can_be_retried_with_a_new_private_capability(tmp_path, monkeypatch):
+    class Browser:
+        async def start(self, url): pass
+        async def close(self): pass
+    attempts = []
+    async def upstream():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError('secret')
+        return {'url': 'https://auth.example/path', 'sessionId': 'new-session'}
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        created = client.post('/api/authorization-tasks', json={}).json()
+        path = f"/api/authorization-tasks/{created['item']['id']}"
+        old = created['viewer_capability']
+        assert client.post(path + '/start', headers={'X-Viewer-Capability': old}).status_code == 502
+        response = client.post(path + '/retry')
+        assert response.status_code == 200
+        new = response.json()['viewer_capability']
+        assert new != old
+        assert response.json()['item']['status'] == 'pending'
+        assert response.json()['item']['attempt_count'] == 2
+        assert client.post(path + '/start', headers={'X-Viewer-Capability': old}).status_code == 403
+        assert client.post(path + '/retry').status_code == 409
+        assert new not in client.get(path).text
+        assert client.post(path + '/start', headers={'X-Viewer-Capability': new}).json()['item']['status'] == 'waiting'
+        assert len(attempts) == 2
+
+
+def test_finish_checks_the_started_session_but_does_not_guess_account_identity(tmp_path, monkeypatch):
+    class Browser:
+        async def start(self, url): pass
+        async def close(self): pass
+    async def start(): return {'url': 'https://auth.example/path', 'sessionId': 'relay-session'}
+    seen = []
+    async def status(session_id):
+        seen.append(session_id)
+        return {'status': 'SUCCESS', 'accountId': 'relay-account', 'username': 'alice', 'authStatus': 'NORMAL'}
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', start)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', status, raising=False)
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        created = client.post('/api/authorization-tasks', json={'expected_username': 'alice'}).json()
+        path = f"/api/authorization-tasks/{created['item']['id']}"
+        headers = {'X-Viewer-Capability': created['viewer_capability']}
+        assert client.post(path + '/start', headers=headers).status_code == 200
+        assert client.post(path + '/finish', headers=headers).json()['item']['status'] == 'awaiting_review'
+        assert seen == ['relay-session']
+        assert client.post(path + '/finish', headers=headers).status_code == 403
+        assert 'relay-session' not in client.get(path).text
+
+
+def test_late_session_status_cannot_override_cancellation_and_retry(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    entered, release = threading.Event(), threading.Event()
+    class Browser:
+        async def start(self, url): pass
+        async def close(self): pass
+    async def start(): return {'url': 'https://auth.example/path', 'sessionId': 'one'}
+    async def status(_):
+        entered.set()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
+        return {'status': 'SUCCESS'}
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', start)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', status)
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        created = client.post('/api/authorization-tasks', json={}).json()
+        path = f"/api/authorization-tasks/{created['item']['id']}"
+        headers = {'X-Viewer-Capability': created['viewer_capability']}
+        assert client.post(path + '/start', headers=headers).status_code == 200
+        responses = []
+        thread = threading.Thread(target=lambda: responses.append(client.post(path + '/finish', headers=headers)))
+        thread.start()
+        assert entered.wait(5)
+        assert client.post(path + '/cancel', headers=headers).json()['item']['status'] == 'canceled'
+        retry = client.post(path + '/retry')
+        assert retry.status_code == 200
+        release.set()
+        thread.join(5)
+        assert not thread.is_alive()
+        assert responses[0].status_code == 409
+        assert client.get(path).json()['item']['status'] == 'pending'

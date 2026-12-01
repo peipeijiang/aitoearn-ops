@@ -593,13 +593,30 @@ async function loadAuthorizationTasks() {
     list.replaceChildren();
     for (const item of result.items) {
       const row = document.createElement("p");
-      row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · ${authStatus[item.status] || item.status} `;
+      row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · 第 ${item.attempt_count} 次尝试 · ${authStatus[item.status] || item.status} `;
+      const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
+      if (reasons[item.status]) row.append(document.createTextNode(`（${reasons[item.status]}） `));
       const secret = authSecrets.get(item.id) || sessionStorage.getItem(`auth:${item.id}`);
       if (secret && ["pending", "waiting"].includes(item.status)) {
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = item.status === "pending" ? "开始授权" : "打开画面";
         button.onclick = () => openAuth(item.id, secret, item.status);
+        row.append(button);
+      }
+      if (["failed", "expired", "canceled"].includes(item.status)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "重试";
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const result = await api(`api/authorization-tasks/${encodeURIComponent(item.id)}/retry`, {method: "POST", body: "{}", cache: "no-store"});
+            authSecrets.set(item.id, result.viewer_capability);
+            sessionStorage.setItem(`auth:${item.id}`, result.viewer_capability);
+            await loadAuthorizationTasks();
+          } catch (error) { toast(error.message, "error"); button.disabled = false; }
+        };
         row.append(button);
       }
       list.append(row);

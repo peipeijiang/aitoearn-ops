@@ -5,6 +5,7 @@ import mimetypes
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import anyio
 import httpx
@@ -84,6 +85,9 @@ class AiToEarnClient:
         if not isinstance(data, dict) or not isinstance(data.get("url"), str) or not data.get("sessionId"):
             raise AiToEarnError("授权接口返回格式异常")
         return data
+
+    async def account_auth_session_status(self, session_id: str) -> Any:
+        return await self._request("GET", f"/v2/channels/accounts/auth/tiktok/status/{quote(session_id, safe='')}")
 
     async def list_accounts(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/v2/channels/accounts")

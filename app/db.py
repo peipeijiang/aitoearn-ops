@@ -93,6 +93,9 @@ def init_db(path: Path) -> None:
                 ON drafts(status);
             """
         )
+        auth_columns = {row["name"] for row in conn.execute("PRAGMA table_info(authorization_tasks)")}
+        if "attempt_count" not in auth_columns:
+            conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1")
         columns = {
             row["name"] for row in conn.execute("PRAGMA table_info(drafts)").fetchall()
         }
@@ -281,6 +284,15 @@ def set_authorization_status(path: Path, task_id: str, status: str) -> dict[str,
     with connect(path) as conn:
         conn.execute("UPDATE authorization_tasks SET status = ? WHERE id = ?", (status, task_id))
     return get_authorization_task(path, task_id)
+
+
+def retry_authorization_task(path: Path, task_id: str) -> dict[str, Any] | None:
+    with connect(path) as conn:
+        updated = conn.execute(
+            "UPDATE authorization_tasks SET status = 'pending', attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
+            (task_id,),
+        ).rowcount
+    return get_authorization_task(path, task_id) if updated else None
 
 
 def recover_authorization_tasks(path: Path) -> None:
