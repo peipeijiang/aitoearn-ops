@@ -1,0 +1,7 @@
+services:
+  aitoearn-server:
+    volumes:
+      - ./log-redaction-patch/starter.js:/app/libs/common/src/starter.js:ro
+      - ./log-redaction-patch/error.serializer.js:/app/libs/common/src/loggers/error.serializer.js:ro
+      - ./log-redaction-patch/relay-exception.filter.js:/app/apps/aitoearn-server/src/core/channels/relay/relay-exception.filter.js:ro
+      - ./log-redaction-patch/relay-client.service.js:/app/apps/aitoearn-server/src/core/channels/relay/relay-client.service.js:ro

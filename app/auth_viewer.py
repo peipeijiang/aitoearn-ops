@@ -1,4 +1,5 @@
 """Ephemeral, in-memory browser environments for manual authorization."""
+import os
 from urllib.parse import urlsplit
 
 
@@ -12,7 +13,23 @@ class ViewerBrowser:
         from playwright.async_api import async_playwright
         self.playwright = await async_playwright().start()
         self.browser = await self.playwright.chromium.launch(headless=True)
-        self.context = await self.browser.new_context(viewport={'width': 1024, 'height': 768})
+        context_options = {'viewport': {'width': 1024, 'height': 768}}
+        proxy_server = os.getenv('OPS_AUTH_PROXY_SERVER', '').strip()
+        if proxy_server:
+            parsed = urlsplit(proxy_server)
+            if (parsed.scheme not in {'http', 'https', 'socks5'} or not parsed.hostname or
+                parsed.username is not None or parsed.password is not None or
+                parsed.path not in {'', '/'} or parsed.query or parsed.fragment):
+                raise ValueError('invalid authorization proxy configuration')
+            proxy = {'server': proxy_server}
+            username = os.getenv('OPS_AUTH_PROXY_USERNAME', '')
+            password = os.getenv('OPS_AUTH_PROXY_PASSWORD', '')
+            if username or password:
+                if parsed.scheme == 'socks5':
+                    raise ValueError('authenticated SOCKS proxies are not supported by Chromium')
+                proxy.update(username=username, password=password)
+            context_options['proxy'] = proxy
+        self.context = await self.browser.new_context(**context_options)
         page = await self.context.new_page()
         await page.goto(url, wait_until='domcontentloaded', timeout=30000)
 

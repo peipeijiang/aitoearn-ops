@@ -349,6 +349,46 @@ def test_manual_drag_validates_before_mouse_down():
     import pytest
     with pytest.raises(ValueError): asyncio.run(browser.input({'type': 'drag', 'points': [[10, 20], [1024, 0]]}))
     assert len(page.mouse.events) == 5
+
+
+def test_authorization_browser_uses_optional_shared_proxy(monkeypatch):
+    import asyncio
+    import playwright.async_api
+    from app.auth_viewer import ViewerBrowser
+
+    seen = {}
+
+    class Page:
+        async def goto(self, url, **kwargs):
+            seen['destination'] = url
+
+    class Context:
+        async def new_page(self): return Page()
+
+    class Browser:
+        async def new_context(self, **kwargs):
+            seen['context'] = kwargs
+            return Context()
+
+    class Chromium:
+        async def launch(self, **kwargs): return Browser()
+
+    class Manager:
+        async def start(self):
+            class Playwright: chromium = Chromium()
+            return Playwright()
+
+    monkeypatch.setattr(playwright.async_api, 'async_playwright', lambda: Manager())
+    monkeypatch.setenv('OPS_AUTH_PROXY_SERVER', 'http://proxy.example:8080')
+    monkeypatch.setenv('OPS_AUTH_PROXY_USERNAME', 'synthetic-user')
+    monkeypatch.setenv('OPS_AUTH_PROXY_PASSWORD', 'synthetic-password')
+    asyncio.run(ViewerBrowser().start('https://auth.example/'))
+    assert seen['context']['proxy'] == {
+        'server': 'http://proxy.example:8080',
+        'username': 'synthetic-user',
+        'password': 'synthetic-password',
+    }
+
 def test_browser_cookie_binds_viewer_and_retry_is_session_gated(tmp_path, monkeypatch):
     class Browser:
         async def start(self, url): pass

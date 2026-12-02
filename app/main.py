@@ -310,7 +310,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
         if viewer_sessions.get(task_id) is session:
             status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
             await close_viewer(task_id, status)
-        raise HTTPException(status_code=502, detail="无法启动授权环境，请创建新任务重试") from None
+        raise HTTPException(status_code=502, detail="授权环境启动失败，请检查服务器网络或代理后重试") from None
     return {"item": item}
 
 
