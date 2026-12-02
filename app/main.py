@@ -422,14 +422,18 @@ async def review_authorization_evidence(result: Any, session_id: str, expected: 
         return "本地账号映射缺失或不唯一"
     account = matches[0]
     username = account.get("account")
+    uid = account.get("uid")
+    identity = f"@{username[:64]}" if isinstance(username, str) and username else "用户名未知"
+    if isinstance(uid, str) and uid:
+        identity += f"，平台 UID：{uid[:128]}"
     if not expected or not isinstance(username, str) or not username or username.casefold() != expected.casefold():
-        return "预期用户名缺失或与本地账号不符"
+        return f"候选账号 {identity}；预期用户名缺失或与本地账号不符"
     if sum(1 for x in accounts if x.get("type") == "tiktok" and isinstance(x.get("account"), str) and x["account"].casefold() == username.casefold()) != 1:
         return "本地用户名存在冲突"
     auth_status = await client.account_auth_status(account["id"])
     if not isinstance(auth_status, dict) or type(auth_status.get("status")) is not int or auth_status["status"] != 1:
         return "本地账号授权状态不可用或无法确认"
-    return "账号映射与预期用户名相符，本地授权状态正常；Relay 会话完成语义及既有账号归属仍需核对"
+    return f"候选账号 {identity}，本地授权状态正常；Relay 会话完成语义及既有账号归属仍需核对"
 
 
 @app.post("/api/authorization-tasks/{task_id}/cancel")

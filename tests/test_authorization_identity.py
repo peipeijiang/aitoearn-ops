@@ -15,7 +15,7 @@ def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, mo
         assert session == 's1'
         return {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a', 'accountIds': ['relay-a'], 'accounts': [{'accountId': 'relay-a'}]}
     async def accounts():
-        return [{'id': 'local-a', 'type': 'tiktok', 'account': 'Alice', 'relayAccountRef': 'relay-a'}]
+        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'platform-uid-a', 'account': 'Alice', 'relayAccountRef': 'relay-a'}]
     async def auth(account_id):
         assert account_id == 'local-a'
         return {'status': 1}
@@ -37,6 +37,8 @@ def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, mo
         assert item['status'] == 'awaiting_review'
         assert '本地授权状态正常' in item['review_reason']
         assert 'Relay' in item['review_reason']
+        assert '@Alice' in item['review_reason']
+        assert 'platform-uid-a' in item['review_reason']
         assert http.get(path).json()['item'] == item
 
 
