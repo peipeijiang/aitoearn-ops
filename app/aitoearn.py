@@ -99,6 +99,7 @@ class AiToEarnClient:
             {
                 "id": item.get("id"),
                 "type": item.get("type"),
+                "uid": item.get("uid"),
                 "account": item.get("account"),
                 "nickname": item.get("nickname"),
                 "avatar": item.get("avatar"),
