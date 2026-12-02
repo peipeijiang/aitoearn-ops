@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("video", type=Path, help="Local video path")
     parser.add_argument(
         "--base-url",
-        default=os.getenv("AITOEARN_OPS_BASE_URL", "http://152.136.42.128:8080/ops"),
+        default=os.getenv("AITOEARN_OPS_BASE_URL", "https://152.136.42.128:8080/ops"),
         help="Ops base URL",
     )
     parser.add_argument(

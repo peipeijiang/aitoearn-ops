@@ -26,7 +26,7 @@ class Settings:
         os.getenv("AITOEARN_TOKEN_FILE", "/run/aitoearn/token.txt")
     )
     public_base_url: str = os.getenv(
-        "OPS_PUBLIC_BASE_URL", "http://152.136.42.128:8080/ops"
+        "OPS_PUBLIC_BASE_URL", "https://152.136.42.128:8080/ops"
     ).rstrip("/")
     viewer_idle_seconds: int = max(60, min(86400, _int_env("OPS_VIEWER_IDLE_SECONDS", 1800)))
     # Only tests may override this explicitly; deployment defaults to HTTPS only.

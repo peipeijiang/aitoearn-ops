@@ -30,7 +30,7 @@ python3 "$root_dir/deploy/patch_nginx.py" \
 printf '%s\n' "等待 Ops 服务健康检查…"
 for _ in $(seq 1 30); do
   if docker inspect aitoearn-ops --format '{{.State.Health.Status}}' 2>/dev/null | grep -qx healthy; then
-    printf '%s\n' "部署完成：http://152.136.42.128:8080/ops/"
+    printf '%s\n' "部署完成：https://152.136.42.128:8080/ops/"
     exit 0
   fi
   sleep 2

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-base_url="${OPS_URL:-http://152.136.42.128:8080/ops}"
+base_url="${OPS_URL:-https://152.136.42.128:8080/ops}"
 curl -fsS "$base_url/api/health"
 printf '\n'
 curl -fsS "$base_url/api/meta"
