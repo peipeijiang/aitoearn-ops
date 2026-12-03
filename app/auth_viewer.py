@@ -773,6 +773,9 @@ class ViewerBrowser:
             await page.keyboard.insert_text(action['text'])
         elif kind == 'key' and action.get('key') in {'Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete'}:
             await page.keyboard.press(action['key'])
+        elif kind == 'authorize':
+            if not await self._click_authorize(page):
+                raise ValueError('未找到可点击的授权按钮')
         elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1200:
             await self._scroll_by(page, action['delta'])
         elif kind == 'reload':

@@ -363,6 +363,7 @@
         <button type="button" class="ghost-button" id="auth-scroll-down" title="画面向下滚动">下滚</button>
         <button type="button" class="ghost-button" id="auth-reload" title="重新加载远程浏览器当前页面">刷新页面</button>
         <button type="button" class="secondary-button" id="auth-auto-login" title="检测当前页面并自动填入账号密码；遇到验证码或 2FA 会提示">自动登录</button>
+        <button type="button" class="secondary-button" id="auth-authorize" title="直接点击页面上的 Continue / Authorize 按钮">确认授权</button>
       </div>
       <div class="auth-actions-row">
         <button type="button" class="primary-button" id="auth-finish">完成操作，等待核对</button>
@@ -470,7 +471,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261203-2fa-col" defer></script>
+    <script src="static/app.js?v=20261203-continue-btn" defer></script>
   </body>
 </html>
 

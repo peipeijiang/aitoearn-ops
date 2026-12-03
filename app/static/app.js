@@ -595,7 +595,7 @@ let pendingConfirmResolver = null;
 let sheetShowPasswords = false;
 let defaultProxyInfo = null;
 let defaultProxyUiMode = "subscription";
-const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-clear", "#auth-scroll-up", "#auth-scroll-down", "#auth-reload", "#auth-auto-login", "#auth-finish", "#auth-cancel"];
+const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-clear", "#auth-scroll-up", "#auth-scroll-down", "#auth-reload", "#auth-auto-login", "#auth-authorize", "#auth-finish", "#auth-cancel"];
 
 function setAuthViewerLoading(loading, message = "") {
   const loadingBox = $("#auth-loading");
@@ -1516,7 +1516,9 @@ authFrame.addEventListener("pointerup", event => {
   const end = framePoint(event), start = dragPoints[0];
   dragPoints.push(end);
   const distance = Math.hypot(end[0] - start[0], end[1] - start[1]);
-  if (distance < 4) {
+  // A mouse click often drifts a few pixels; only treat a deliberate drag as
+  // a drag. Touch/pen uses the smaller threshold so swipe-to-scroll works.
+  if (distance < (dragScrolls ? 4 : 10)) {
     authInput({type: "click", x: end[0], y: end[1]});
   } else if (dragScrolls) {
     const delta = Math.max(-1200, Math.min(1200, (start[1] - end[1]) * 4));
@@ -1542,6 +1544,11 @@ $("#auth-clear").onclick = () => {
 };
 $("#auth-scroll-up").onclick = () => authInput({type: "scroll", delta: -600});
 $("#auth-scroll-down").onclick = () => authInput({type: "scroll", delta: 600});
+$("#auth-authorize").onclick = () => {
+  if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
+  $("#auth-viewer-status").textContent = "正在点击页面上的确认授权按钮…";
+  authInput({type: "authorize"});
+};
 $("#auth-reload").onclick = () => {
   if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
   $("#auth-viewer-status").textContent = "正在刷新远程浏览器页面…";

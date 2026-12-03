@@ -275,6 +275,30 @@ def test_viewer_reload_input_reloads_remote_page():
     assert page.calls == [{'wait_until': 'domcontentloaded', 'timeout': 30000}]
 
 
+def test_viewer_authorize_input_clicks_consent_button():
+    from app.auth_viewer import ViewerBrowser
+
+    class FakePage:
+        pass
+
+    class FakeContext:
+        def __init__(self, page):
+            self.pages = [page]
+
+    page = FakePage()
+    vb = ViewerBrowser()
+    vb.context = FakeContext(page)
+    seen = []
+
+    async def fake_click(target):
+        seen.append(target)
+        return True
+
+    vb._click_authorize = fake_click
+    asyncio.run(vb.input({'type': 'authorize'}))
+    assert seen == [page]
+
+
 def test_auto_login_clicks_login_method_chooser_before_filling_form():
     from pathlib import Path
     from playwright.sync_api import sync_playwright
