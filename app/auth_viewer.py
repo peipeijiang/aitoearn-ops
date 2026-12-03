@@ -353,24 +353,28 @@ class ViewerBrowser:
         role=button variants exist.  Prefer an exact accessible name, then
         selector matching, then a trusted mouse click on the visible box.
         """
-        try:
-            buttons = page.get_by_role(
-                'button',
-                name=re.compile(r'^(Continue|Authorize|Allow|Agree|授权|同意|确认)$', re.IGNORECASE),
-            )
-            count = await buttons.count()
-            for index in range(min(count, 8)):
-                button = buttons.nth(index)
-                if await button.is_visible(timeout=150):
-                    await button.click(timeout=2500)
+        # The final OAuth button is "Continue"; try it first, then the older
+        # Authorize/Allow labels some TikTok variants use.
+        for label in ('Continue', 'Authorize', 'Allow', 'Agree', '授权', '同意', '确认'):
+            try:
+                buttons = page.get_by_role('button', name=label, exact=True)
+                count = await buttons.count()
+                for index in range(min(count, 8)):
+                    button = buttons.nth(index)
+                    if not await button.is_visible(timeout=150):
+                        continue
+                    try:
+                        await button.click(timeout=2500)
+                    except Exception:
+                        await button.click(timeout=2000, force=True)
                     return True
-        except Exception:
-            pass
+            except Exception:
+                continue
         if await self._human_click_first_visible(page, (
+            'button:has-text("Continue")',
             'button:has-text("Authorize and continue")',
             'button:has-text("Authorize")',
             'button:has-text("Allow")',
-            'button:has-text("Continue")',
             'button:has-text("Agree")',
             'button:has-text("授权并继续")',
             'button:has-text("授权")',
