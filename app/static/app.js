@@ -1198,8 +1198,8 @@ function createSheetRow(data = {}) {
   const fields = [
     {key: "login", type: "text", placeholder: "邮箱或用户名", autocomplete: "off"},
     {key: "password", type: sheetShowPasswords ? "text" : "password", placeholder: "登录密码", autocomplete: "new-password"},
-    {key: "proxy", type: "text", placeholder: "留空走默认，或填 socks5://user:pass@ip:port", autocomplete: "off"},
     {key: "two_factor_secret", type: "text", placeholder: "Base32 或 otpauth://（可选）", autocomplete: "off"},
+    {key: "proxy", type: "text", placeholder: "留空走默认，或填 socks5://user:pass@ip:port", autocomplete: "off"},
     {key: "expected_username", type: "text", placeholder: "@handle（可选）", autocomplete: "off"},
   ];
   for (const field of fields) {
@@ -1280,16 +1280,19 @@ function handleSheetPaste(event) {
   event.preventDefault();
   const parsed = lines.map(line => {
     const parts = line.includes("\t") ? line.split("\t") : line.split(",");
-    const col2 = (parts[2] || "").trim();
-    const col3 = (parts[3] || "").trim();
-    const col4 = (parts[4] || "").trim();
-    const isProxyCol2 = looksLikeProxyString(col2);
+    const cols = parts.slice(2).map(value => (value || "").trim()).filter(Boolean);
+    const two_factor_secret = cols.find(looksLikeTotpSecret) || "";
+    const withoutSecret = cols.filter(value => value !== two_factor_secret);
+    const proxy = withoutSecret.find(looksLikeProxyString) || "";
+    const remaining = withoutSecret.filter(value => value !== proxy);
+    const handle = remaining.find(value => value.startsWith("@")) || "";
+    const expected_username = handle || (remaining.length > 1 ? remaining[remaining.length - 1] : (remaining[0] || ""));
     return {
       login: (parts[0] || "").trim(),
       password: (parts[1] || "").trim(),
-      proxy: isProxyCol2 ? col2 : (looksLikeProxyString(col3) ? col3 : ""),
-      two_factor_secret: looksLikeTotpSecret(col4) ? col4 : "",
-      expected_username: isProxyCol2 ? col3 : (looksLikeProxyString(col3) ? col2 : col2),
+      two_factor_secret,
+      proxy,
+      expected_username,
     };
   });
   const currentNonEmpty = collectSheetRows(true);
@@ -1326,10 +1329,10 @@ $("#auth-sheet-toggle-pwd").onclick = () => {
 };
 $("#auth-doc-template").onclick = () => {
   const csv = [
-    "账号,密码,代理,2FA密钥,预期用户名",
-    "example1@mail.com,YourPassword1,http://user:pass@1.2.3.4:8080,,@handle1",
-    "example2@mail.com,YourPassword2,socks5://user:pass@5.6.7.8:1080,GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ,@handle2",
-    "example3@mail.com,YourPassword3,9.10.11.12:8080:user:pass,,@handle3",
+    "账号,密码,2FA密钥,代理,预期用户名",
+    "example1@mail.com,YourPassword1,,http://user:pass@1.2.3.4:8080,@handle1",
+    "example2@mail.com,YourPassword2,GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ,socks5://user:pass@5.6.7.8:1080,@handle2",
+    "example3@mail.com,YourPassword3,,9.10.11.12:8080:user:pass,@handle3",
     "example4@mail.com,YourPassword4,,,@handle4",
   ].join("\n") + "\n";
   const blob = new Blob(["\ufeff" + csv], {type: "text/csv;charset=utf-8"});

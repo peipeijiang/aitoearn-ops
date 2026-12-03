@@ -188,24 +188,27 @@ def parse_account_document(filename: str, content: bytes) -> list[dict[str, str]
             col5 = row[5].strip() if len(row) > 5 else ""
             note = ""
             expected = ""
-            if _looks_like_totp_secret(col4):
-                two_factor_secret = col4
-            elif _looks_like_totp_secret(col5):
-                two_factor_secret = col5
-            if looks_like_proxy(col2):
-                proxy = col2
-                expected = col3
-            elif looks_like_proxy(col3):
-                if col2.startswith("@"):
-                    expected = col2
-                else:
-                    note = col2
-                proxy = col3
-            else:
-                note = col2
-                expected = col3
-                if looks_like_proxy(col4):
-                    proxy = col4
+            # Columns after password are not fixed: the web sheet puts 2FA
+            # third, older sheets put a proxy third, and exports differ.
+            # Identify each value by shape instead of by position.
+            columns = [value for value in (col2, col3, col4, col5) if value]
+            two_factor_secret = next(
+                (value for value in columns if _looks_like_totp_secret(value)),
+                "",
+            )
+            remaining = [value for value in columns if value != two_factor_secret]
+            proxy = next((value for value in remaining if looks_like_proxy(value)), "")
+            remaining = [value for value in remaining if value != proxy]
+            handle = next((value for value in remaining if value.startswith("@")), "")
+            if handle:
+                expected = handle
+                remaining = [value for value in remaining if value != handle]
+                note = remaining[0] if remaining else ""
+            elif len(remaining) >= 2:
+                note = remaining[0]
+                expected = remaining[-1]
+            elif remaining:
+                note = remaining[0]
         if not login and not password and not note:
             continue
         item = {

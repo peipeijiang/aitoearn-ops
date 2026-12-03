@@ -633,3 +633,13 @@ def test_parse_account_document_supports_two_factor_column():
     tsv_bytes = f'pos@example.com\tPass456\t\tpos_user\t{secret}\n'.encode('utf-8')
     positional = parse_account_document('accounts.tsv', tsv_bytes)
     assert positional[0]['two_factor_secret'] == secret
+
+    # Web sheet layout: account, password, 2FA secret, expected username.
+    third = parse_account_document('web.csv', f'web@example.com,Pass789,{secret},@web_user\n'.encode('utf-8'))
+    assert third[0]['two_factor_secret'] == secret
+    assert third[0]['expected_username'] == 'web_user'
+
+    # Account, password, 2FA secret only.
+    only = parse_account_document('only.csv', f'only@example.com,Pass000,{secret}\n'.encode('utf-8'))
+    assert only[0]['two_factor_secret'] == secret
+    assert only[0]['note'] == ''

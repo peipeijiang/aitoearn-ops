@@ -152,6 +152,11 @@ def test_online_sheet_submits_batch_auto_and_pins_human_takeover(tmp_path, monke
         page.goto('http://testserver/')
         page.get_by_role('button', name='在线文档批量登录').click()
         rows = page.locator('#auth-sheet-body tr')
+        headers = page.locator('#auth-sheet-table thead th').all_text_contents()
+        assert headers[3] == '2FA 密钥（可选）'
+        assert headers[4] == '代理（可选）'
+        field_order = rows.nth(0).locator('input').evaluate_all('els => els.map(el => el.dataset.field)')
+        assert field_order == ['login', 'password', 'two_factor_secret', 'proxy', 'expected_username']
         rows.nth(0).locator('[data-field="login"]').fill('normal1@example.com')
         rows.nth(0).locator('[data-field="password"]').fill('PwdNormal1!')
         rows.nth(1).locator('[data-field="login"]').fill('captcha2@example.com')
