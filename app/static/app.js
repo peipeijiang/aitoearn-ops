@@ -784,9 +784,11 @@ async function loadAuthorizationTasks() {
     list.replaceChildren();
     for (const item of items) {
       const isPinned = Boolean(item.attention_required) && item.status === "waiting";
-      const isAutoRunning = item.status === "waiting" && (item.auto_stage === "logging_in" || item.auto_stage === "syncing");
+      const isAutoTask = Boolean(item.auto_stage) && item.auto_stage !== "manual";
+      const isAutoRunning = ["pending", "waiting"].includes(item.status)
+        && (item.auto_stage === "logging_in" || item.auto_stage === "syncing");
       const isQueued = item.status === "pending" && item.auto_stage === "queued";
-      const isStarting = item.status === "pending" && authStartRequests.has(item.id);
+      const isStarting = item.status === "pending" && !isAutoTask && authStartRequests.has(item.id);
       const isSelected = selectedAuthTasks.has(item.id);
       const row = document.createElement("p");
       row.className = `auth-task-row${isPinned ? " is-pinned" : ""}${isAutoRunning || isStarting ? " is-running" : ""}${isSelected ? " is-selected" : ""}`;
@@ -846,7 +848,7 @@ async function loadAuthorizationTasks() {
       if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
       if (item.status === "failed" && item.attention_reason) reasons.failed = item.attention_reason;
       const detailParts = [];
-      if (isPinned || isAutoRunning || isQueued) detailParts.push(authStatus[item.status] || item.status);
+      if (isPinned) detailParts.push(authStatus[item.status] || item.status);
       if (item.proxy_label) detailParts.push(`代理 ${item.proxy_label}`);
       if (reasons[item.status]) detailParts.push(reasons[item.status]);
       else if (item.attention_reason && ["pending", "waiting"].includes(item.status)) detailParts.push(item.attention_reason);
@@ -864,7 +866,7 @@ async function loadAuthorizationTasks() {
       row.append(info);
       const actions = document.createElement("span");
       actions.className = "auth-task-actions";
-      if (secret && ((item.status === "waiting") || (item.status === "pending" && !isQueued))) {
+      if (secret && ((item.status === "waiting") || (item.status === "pending" && !isAutoTask))) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = isPinned ? "primary-button" : "secondary-button";

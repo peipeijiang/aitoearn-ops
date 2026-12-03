@@ -1245,7 +1245,12 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     require_viewer_origin(request)
     require_capability(task_id, x_viewer_capability, require_operator_session(request))
     item = get_authorization_task(settings.db_path, task_id)
-    if not item or item["status"] != "pending" or task_id in viewer_sessions:
+    if (
+        not item
+        or item["status"] != "pending"
+        or task_id in viewer_sessions
+        or item.get("auto_stage") not in (None, "manual")
+    ):
         raise HTTPException(status_code=409, detail="任务不可启动")
     if len(viewer_sessions) >= settings.viewer_limit:
         raise HTTPException(status_code=429, detail="授权环境已达并发上限")
