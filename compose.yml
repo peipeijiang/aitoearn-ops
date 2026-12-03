@@ -7,6 +7,7 @@ services:
     container_name: aitoearn-ops
     restart: unless-stopped
     init: true
+    shm_size: 2gb
     tmpfs:
       - /tmp:mode=1777
     env_file:
@@ -14,6 +15,7 @@ services:
     volumes:
       - ./data:/data
       - aitoearn_init-data:/run/aitoearn:ro
+      - ${OPS_AUTH_PROXY_HOST_DIR:-../aitoearn-auth-proxy}:/etc/aitoearn-proxy:rw
     networks:
       - aitoearn-network
     healthcheck:

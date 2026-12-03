@@ -72,3 +72,19 @@ async def test_auth_status_uses_authenticated_client_and_escaped_local_id(monkey
     monkeypatch.setattr(client, '_request', request)
     assert await client.account_auth_status('local/a') == {'status': 1}
     assert calls == [('GET', '/v2/channels/accounts/local%2Fa/auth-status')]
+
+
+@pytest.mark.anyio
+async def test_empty_expected_username_still_reports_candidate_identity(monkeypatch):
+    async def list_accounts():
+        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'Alice', 'relayAccountRef': 'relay-a'}]
+    async def status(_):
+        return {'status': 1}
+    monkeypatch.setattr(main.client, 'list_accounts', list_accounts)
+    monkeypatch.setattr(main.client, 'account_auth_status', status)
+    reason = await main.review_authorization_evidence(
+        {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a'}, 's1', ''
+    )
+    assert '@Alice' in reason
+    assert 'uid-1' in reason
+    assert '本地授权状态正常' in reason

@@ -3,75 +3,60 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f4efe7" />
-    <title>AiToEarn 素材台</title>
-    <link rel="stylesheet" href="static/styles.css?v=20261201-batch-authorization" />
+    <meta name="theme-color" content="#eef2f6" />
+    <title>AiToEarn Ops · 运营工作台</title>
+    <link rel="stylesheet" href="static/styles.css?v=20261202-slate-v20" />
   </head>
   <body>
-    <div class="ambient ambient-one"></div>
-    <div class="ambient ambient-two"></div>
-
     <header class="topbar">
-      <a class="brand" href="./" aria-label="AiToEarn 素材台首页">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 32 32"><path d="M7 23.5 14.4 8h3.2L25 23.5h-4.2l-1.5-3.8h-7.2l-1.5 3.8H7Zm6.8-7.2h4.1L16 11.9l-2.2 4.4Z"/></svg>
-        </span>
-        <span>AiToEarn <b>素材台</b></span>
-      </a>
-      <div class="top-actions">
-        <span class="system-state"><i></i> 自建服务</span>
-        <a class="text-link" href="https://152.136.42.128:8080/" target="_blank" rel="noreferrer">返回 AiToEarn ↗</a>
+      <div class="topbar-inner">
+        <a class="brand" href="./" aria-label="AiToEarn Ops 首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32"><path d="M7 23.5 14.4 8h3.2L25 23.5h-4.2l-1.5-3.8h-7.2l-1.5 3.8H7Zm6.8-7.2h4.1L16 11.9l-2.2 4.4Z"/></svg>
+          </span>
+          <span class="brand-text">AiToEarn <b>Ops</b></span>
+        </a>
+        <div class="topbar-stats" aria-label="工作台状态">
+          <span class="system-state"><i></i> 自建服务在线</span>
+          <span class="topbar-divider" aria-hidden="true"></span>
+          <span class="topbar-meta">DeepSeek 多帧文案</span>
+        </div>
+        <div class="top-actions">
+          <a class="text-link" href="https://152.136.42.128:8080/" target="_blank" rel="noreferrer">返回 AiToEarn ↗</a>
+        </div>
       </div>
     </header>
 
-    <main>
-      <section class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">CREATIVE LIBRARY</p>
-          <h1>先存素材，<span>再轻松发布。</span></h1>
-          <p class="lede">上传视频，保留标题和标签。发布时选中素材，让已配置的 DeepSeek 生成文案并直接送入你的 AiToEarn 发布队列。</p>
-        </div>
-        <div class="upload-card" id="dropzone" tabindex="0" role="button" aria-label="上传素材">
-          <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,image/jpeg,image/png,image/webp,image/gif" hidden />
-          <div class="upload-icon">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
-          </div>
+    <main class="workspace">
+      <section class="surface-card library-pane" aria-labelledby="library-heading">
+        <div class="pane-head">
           <div>
-            <strong>拖入视频，或点击上传</strong>
-            <span>MP4 / MOV / WebM · 单文件最大 <b id="max-size-label">1 GB</b></span>
+            <h1 id="library-heading">素材与发布库</h1>
+            <p class="pane-sub">上传视频自动保存并去重，支持 DeepSeek 看图写文案与一键推送发布队列</p>
           </div>
+          <div class="summary-metrics" aria-label="素材统计">
+            <div class="metric-cell"><strong id="metric-total">—</strong><span>全部</span></div>
+            <div class="metric-cell"><strong id="metric-ready">—</strong><span>待发布</span></div>
+            <div class="metric-cell"><strong id="metric-active">—</strong><span>处理中</span></div>
+            <div class="metric-cell"><strong id="metric-published">—</strong><span>已发布</span></div>
+          </div>
+        </div>
+
+        <div class="upload-strip" id="dropzone" tabindex="0" role="button" aria-label="上传素材">
+          <input id="file-input" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,image/jpeg,image/png,image/webp,image/gif" hidden />
+          <div class="upload-strip-left">
+            <div class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+            </div>
+            <div>
+              <strong>拖入视频文件，或点击选择上传</strong>
+              <span>支持 MP4 / MOV / WebM，单文件上限 <b id="max-size-label">1 GB</b></span>
+            </div>
+          </div>
+          <span class="secondary-button upload-cta">选择文件</span>
           <div class="upload-progress" id="upload-progress" hidden><i></i></div>
         </div>
-      </section>
 
-      <section class="authorization-panel" aria-labelledby="authorization-heading">
-        <h2 id="authorization-heading">TikTok 授权任务</h2>
-        <p>授权完成后身份待核对；仅在当前浏览器标签中保留画面访问凭据。正式使用前须验证 HTTPS 证书和真实账号。</p>
-        <form id="authorization-form">
-          <label for="batch-entries">每行一个任务：备注，按 Tab 分隔可选用户名</label>
-          <textarea id="batch-entries" name="batch_entries" rows="4" required placeholder="工作账号&#9;@alice&#10;备用账号&#9;@bob"></textarea>
-          <button type="submit">批量创建任务</button>
-          <p id="batch-result" aria-live="polite"></p>
-        </form>
-        <div id="authorization-tasks" aria-live="polite">正在读取任务…</div>
-        <dialog id="auth-viewer"><h3>授权画面</h3><p>点击或拖动画面后输入文字，使用下方按钮完成或取消。长时间无操作后自动关闭。</p><img id="auth-frame" width="1024" height="768" alt="远程授权浏览器画面" tabindex="0" /><div><input id="auth-text" autocomplete="off" aria-label="输入文字" /><button type="button" id="auth-send">发送文字</button><button type="button" id="auth-enter">回车</button><button type="button" id="auth-tab">Tab</button><button type="button" id="auth-backspace">退格</button></div><div><button type="button" id="auth-finish">完成操作，等待核对</button><button type="button" id="auth-cancel">取消任务</button><button type="button" id="auth-return">返回列表</button></div><p id="auth-viewer-status" aria-live="polite"></p></dialog>
-      </section>
-
-      <section class="library-summary" aria-label="素材库概览">
-        <div class="summary-intro">
-          <p class="eyebrow">MY LIBRARY</p>
-          <h2>素材库</h2>
-          <p>所有文件保存在你的服务器，重复文件会自动复用。</p>
-        </div>
-        <div class="summary-metrics">
-          <div><strong id="metric-total">—</strong><span>全部素材</span></div>
-          <div><strong id="metric-ready">—</strong><span>待发布</span></div>
-          <div><strong id="metric-active">—</strong><span>处理中</span></div>
-          <div><strong id="metric-published">—</strong><span>已发布</span></div>
-        </div>
-      </section>
-
-      <section class="library">
         <div class="toolbar">
           <label class="searchbox">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
@@ -86,13 +71,300 @@
         </div>
 
         <div class="empty-state" id="empty-state" hidden>
-          <div class="empty-art"><span></span><span></span><span></span></div>
-          <h3>素材库还是空的</h3>
-          <p>上传第一条视频，它会出现在这里，并可直接用于发布。</p>
+          <div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div>
+          <h2>素材库还是空的</h2>
+          <p>点击上方上传第一条视频，入库后即可编辑文案并推送发布</p>
         </div>
         <div class="draft-grid" id="draft-grid" aria-live="polite"></div>
       </section>
+
+      <aside class="surface-card authorization-panel" aria-labelledby="authorization-heading">
+        <div class="pane-head auth-header">
+          <div>
+            <h2 id="authorization-heading">TikTok 批量授权</h2>
+            <p class="pane-sub">自动控并发并同步状态，遇验证码自动置顶，授权完成后身份待核对</p>
+          </div>
+          <div class="auth-quick-actions">
+            <button type="button" class="secondary-button auth-sheet-trigger" id="auth-open-sheet">在线文档批量登录</button>
+            <button type="button" class="primary-button" id="auth-quick-add">添加 TikTok 账号</button>
+          </div>
+        </div>
+
+        <div id="auth-scheduler-bar" class="auth-scheduler-bar" hidden></div>
+        <div id="auth-default-proxy-box" class="auth-default-proxy-box">
+          <div class="auth-proxy-top">
+            <div class="auth-proxy-title">
+              <strong>统一默认代理</strong>
+              <span id="auth-default-proxy-active" class="auth-proxy-pill"><i></i><b>读取中…</b></span>
+            </div>
+            <div class="auth-proxy-mode-tabs" role="group" aria-label="统一代理模式">
+              <button type="button" class="auth-proxy-tab is-active" data-unified-proxy-tab="rule" title="基于预设规则智能分流">规则</button>
+              <button type="button" class="auth-proxy-tab" data-unified-proxy-tab="global" title="所有流量强制走当前选定节点">全局</button>
+              <button type="button" class="auth-proxy-tab" data-unified-proxy-tab="direct" title="所有流量直接连接，不经过代理">直连</button>
+              <button type="button" class="auth-proxy-tab" data-unified-proxy-tab="custom" title="使用自定义 HTTP / HTTPS / SOCKS5 代理">自定义</button>
+            </div>
+          </div>
+          <div class="auth-proxy-subbar">
+            <span id="auth-default-proxy-profile-label" class="auth-proxy-hint">在线表格或单独添加若填写了代理，以填写的为准；留空则统一走这里的代理。</span>
+            <div class="auth-proxy-tools">
+              <button type="button" class="ghost-button auth-proxy-mini-btn" id="auth-proxy-manage">YAML / 订阅</button>
+            </div>
+          </div>
+          <div id="auth-proxy-profile-tabs" class="auth-proxy-profile-tabs" hidden></div>
+          <div id="auth-default-proxy-sub" class="auth-proxy-row">
+            <select id="auth-default-proxy-node" class="auth-proxy-select" aria-label="选择订阅节点">
+              <option value="">正在读取节点…</option>
+            </select>
+            <button type="button" class="secondary-button auth-proxy-test-btn" id="auth-default-proxy-test" title="实时测试各节点连接 TikTok 的延迟">测速</button>
+          </div>
+          <div id="auth-default-proxy-custom" class="auth-proxy-custom" hidden>
+            <div class="auth-proxy-custom-grid">
+              <input id="auth-default-proxy-server" class="text-input" autocomplete="off" placeholder="http://ip:port 或 socks5://user:pass@ip:port" />
+              <input id="auth-default-proxy-domain" class="text-input" autocomplete="off" placeholder="域名规则（可选，如 *.tiktok.com）" />
+              <input id="auth-default-proxy-user" class="text-input" autocomplete="off" placeholder="用户名（可选）" />
+              <input id="auth-default-proxy-pass" class="text-input" type="password" autocomplete="new-password" placeholder="密码（可选，仅内存）" />
+            </div>
+            <div class="auth-proxy-custom-actions">
+              <button type="button" class="primary-button" id="auth-default-proxy-apply-custom">设为统一代理</button>
+            </div>
+          </div>
+        </div>
+        <p id="batch-result" class="auth-feedback" aria-live="polite"></p>
+        <div id="auth-bulk-bar" class="auth-bulk-bar" hidden>
+          <label class="auth-select-all">
+            <input type="checkbox" id="auth-select-all" />
+            <span>全选</span>
+            <small id="auth-selected-count"></small>
+          </label>
+          <div class="auth-bulk-actions">
+            <button type="button" class="secondary-button" id="auth-bulk-destroy" disabled>批量销毁</button>
+            <button type="button" class="ghost-button auth-delete-button" id="auth-bulk-delete" disabled>批量删除</button>
+          </div>
+        </div>
+        <div id="authorization-tasks" class="auth-task-list" aria-live="polite">正在读取任务…</div>
+      </aside>
     </main>
+
+    <dialog id="auth-confirm-dialog" class="auth-dialog auth-confirm-dialog">
+      <div class="auth-dialog-header">
+        <div>
+          <h3 id="auth-confirm-title">确认销毁并删除</h3>
+          <p id="auth-confirm-message" class="auth-dialog-hint"></p>
+        </div>
+        <button type="button" class="icon-button auth-close" id="auth-confirm-close" aria-label="关闭确认框">×</button>
+      </div>
+      <div class="auth-confirm-actions">
+        <button type="button" class="ghost-button" id="auth-confirm-cancel">取消</button>
+        <button type="button" class="secondary-button" id="auth-confirm-destroy-only">仅销毁不删除</button>
+        <button type="button" class="danger-button" id="auth-confirm-delete">销毁并删除</button>
+      </div>
+    </dialog>
+
+    <dialog id="proxy-profiles-dialog" class="auth-dialog proxy-profiles-dialog">
+      <div class="auth-dialog-header">
+        <div>
+          <h3>YAML 配置与订阅管理</h3>
+          <p class="auth-dialog-hint">管理不同订阅链接或 YAML 配置，切换后会实时热重载代理并自动刷新对应节点列表。</p>
+        </div>
+        <button type="button" class="icon-button auth-close" id="proxy-profiles-close" aria-label="关闭代理设置">×</button>
+      </div>
+      <div id="proxy-profiles-list" class="proxy-profiles-list" aria-live="polite">正在读取配置列表…</div>
+      <div class="proxy-editor-tabs" role="group" aria-label="新增配置方式">
+        <button type="button" class="proxy-editor-tab is-active" data-proxy-editor-tab="sub">添加订阅链接</button>
+        <button type="button" class="proxy-editor-tab" data-proxy-editor-tab="yaml">上传 / 编辑 YAML</button>
+      </div>
+      <form id="proxy-sub-form" class="proxy-editor-panel">
+        <div class="proxy-sub-grid">
+          <div>
+            <label class="field-label" for="proxy-sub-name">订阅名称</label>
+            <input id="proxy-sub-name" class="text-input" autocomplete="off" placeholder="例如：新加坡主力订阅" />
+          </div>
+          <div>
+            <label class="field-label" for="proxy-sub-route">默认路由模式</label>
+            <select id="proxy-sub-route" class="text-input">
+              <option value="all_proxy">全部默认走代理（推荐，免配分流规则）</option>
+              <option value="full">同步订阅自带的完整 Clash 规则</option>
+            </select>
+          </div>
+        </div>
+        <label class="field-label" for="proxy-sub-url">订阅链接 URL <span>拉取后保存于服务端配置目录，不在页面明文展示 Token</span></label>
+        <input id="proxy-sub-url" class="text-input" autocomplete="off" placeholder="https://example.com/api/v1/client/subscribe?token=..." required />
+        <div class="proxy-editor-footer">
+          <label class="proxy-check-label"><input type="checkbox" id="proxy-sub-activate" checked /> 同步后立即启用</label>
+          <button type="submit" class="primary-button" id="proxy-sub-submit">拉取并保存订阅</button>
+        </div>
+      </form>
+      <form id="proxy-yaml-form" class="proxy-editor-panel" hidden>
+        <input type="hidden" id="proxy-yaml-edit-id" value="" />
+        <div class="proxy-yaml-top">
+          <div style="flex:1 1 220px">
+            <label class="field-label" for="proxy-yaml-name">配置名称</label>
+            <input id="proxy-yaml-name" class="text-input" autocomplete="off" placeholder="例如：备用专线 YAML" required />
+          </div>
+          <div class="proxy-yaml-upload-wrap">
+            <input type="file" id="proxy-yaml-file" accept=".yaml,.yml,.txt" hidden />
+            <button type="button" class="secondary-button" id="proxy-yaml-upload-btn">导入 .yaml 文件</button>
+            <button type="button" class="ghost-button" id="proxy-yaml-reset-btn" hidden>取消编辑</button>
+          </div>
+        </div>
+        <label class="field-label" for="proxy-yaml-content">YAML 内容 <span>服务端会自动保留端口、面板与内网鉴权配置，无需手写</span></label>
+        <textarea id="proxy-yaml-content" class="proxy-yaml-textarea" rows="8" placeholder="粘贴完整的 Clash / Mihomo YAML 配置（包含 proxies 或 proxy-providers）" required></textarea>
+        <div class="proxy-editor-footer">
+          <label class="proxy-check-label"><input type="checkbox" id="proxy-yaml-activate" checked /> 保存后立即启用</label>
+          <button type="submit" class="primary-button" id="proxy-yaml-submit">保存 YAML 配置</button>
+        </div>
+      </form>
+      <p id="proxy-profiles-status" class="auth-viewer-status" aria-live="polite"></p>
+    </dialog>
+
+    <dialog id="auth-add-dialog" class="auth-dialog auth-add-dialog">
+      <form id="auth-add-form" method="dialog">
+        <div class="auth-dialog-header">
+          <div>
+            <h3>添加 TikTok 账号</h3>
+            <p class="auth-dialog-hint">为本次独立浏览器选择出口网络；自定义代理支持 HTTP / HTTPS 及带密码 SOCKS5，凭据不入库。</p>
+          </div>
+          <button type="button" class="icon-button auth-close" id="auth-add-close" aria-label="关闭添加窗口">×</button>
+        </div>
+        <div class="proxy-mode-grid" role="radiogroup" aria-label="网络连接方式">
+          <label class="proxy-mode-card is-active" data-proxy-mode="default">
+            <input type="radio" name="proxy_mode" value="default" checked />
+            <span>
+              <strong>使用统一默认代理</strong>
+              <small id="auth-add-default-proxy-desc">使用右侧「统一默认代理」当前选中的节点或代理</small>
+            </span>
+          </label>
+          <label class="proxy-mode-card" data-proxy-mode="external">
+            <input type="radio" name="proxy_mode" value="external" />
+            <span>
+              <strong>自定义外部代理</strong>
+              <small>该独立浏览器走指定静态 IP / 住宅代理</small>
+            </span>
+          </label>
+        </div>
+        <div id="auth-add-proxy-fields" class="proxy-fields-box" hidden>
+          <label class="field-label" for="auth-add-proxy-server">代理地址 <span>必填 · 支持 http://、https://、socks5:// 或 host:port:user:pass</span></label>
+          <input id="auth-add-proxy-server" class="text-input" autocomplete="off" placeholder="例如：http://1.2.3.4:8080 或 socks5://1.2.3.4:1080" />
+          <label class="field-label" for="auth-add-proxy-domain">域名规则 <span>可选 · 留空则该浏览器全流量走代理</span></label>
+          <input id="auth-add-proxy-domain" class="text-input" autocomplete="off" placeholder="例如：*.tiktok.com, *.tiktokv.com" />
+          <div class="proxy-cred-grid">
+            <div>
+              <label class="field-label" for="auth-add-proxy-user">用户名 <span>可选</span></label>
+              <input id="auth-add-proxy-user" class="text-input" autocomplete="off" placeholder="Proxy username" />
+            </div>
+            <div>
+              <label class="field-label" for="auth-add-proxy-pass">密码 <span>可选 · 仅内存使用</span></label>
+              <input id="auth-add-proxy-pass" class="text-input" type="password" autocomplete="new-password" placeholder="Proxy password" />
+            </div>
+          </div>
+        </div>
+        <p id="auth-add-error" class="auth-add-error" hidden></p>
+        <div class="auth-confirm-actions">
+          <button type="button" class="ghost-button" id="auth-add-cancel">取消</button>
+          <button type="submit" class="primary-button" id="auth-add-submit">开始授权</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="auth-sheet-dialog" class="auth-dialog auth-sheet-dialog">
+      <div class="auth-dialog-header">
+        <div>
+          <h3>在线文档批量登录</h3>
+          <p class="auth-dialog-hint">直接填写下方表格、从 Excel/WPS 复制粘贴多行，或上传 CSV / TSV / XLSX / TXT 文档。密码仅本次填表暂存内存，不写数据库也不留日志；遇验证码会自动置顶。</p>
+        </div>
+        <button type="button" class="icon-button auth-close" id="auth-sheet-close" aria-label="关闭在线文档">×</button>
+      </div>
+      <div class="auth-sheet-toolbar">
+        <div class="auth-sheet-tools-left">
+          <input id="auth-doc-input" type="file" accept=".csv,.tsv,.txt,.xlsx" hidden />
+          <button type="button" class="secondary-button" id="auth-doc-upload">上传文档（CSV / XLSX）</button>
+          <button type="button" class="ghost-button" id="auth-doc-template">下载 CSV 模板</button>
+          <button type="button" class="ghost-button" id="auth-sheet-add-row">+ 添加一行</button>
+        </div>
+        <div class="auth-sheet-tools-right">
+          <button type="button" class="ghost-button" id="auth-sheet-toggle-pwd">显示密码</button>
+          <button type="button" class="ghost-button auth-delete-button" id="auth-sheet-clear">清空</button>
+        </div>
+      </div>
+      <div class="auth-sheet-guide">
+        <div class="auth-sheet-guide-head">
+          <strong>代理列填写格式说明</strong>
+          <span>留空默认走右侧「统一默认代理」；填写后该账号独立走指定代理（密码仅内存使用不入库）</span>
+        </div>
+        <div class="auth-sheet-format-grid">
+          <div class="auth-format-item">
+            <code>http://1.2.3.4:8080</code>
+            <span>HTTP / HTTPS 无密码</span>
+          </div>
+          <div class="auth-format-item">
+            <code>http://user:pass@1.2.3.4:8080</code>
+            <span>HTTP / HTTPS 带账号密码</span>
+          </div>
+          <div class="auth-format-item">
+            <code>socks5://user:pass@1.2.3.4:1080</code>
+            <span>SOCKS5（支持带账号密码）</span>
+          </div>
+          <div class="auth-format-item">
+            <code>1.2.3.4:8080:user:pass</code>
+            <span>代理商四段式（自动转 HTTP）</span>
+          </div>
+        </div>
+        <p class="auth-sheet-guide-note">上传 CSV / XLSX 时，既可用单列 <code>代理</code>，也可分列写 <code>代理地址</code>、<code>代理用户名</code>、<code>代理密码</code>、<code>域名规则</code>。</p>
+      </div>
+      <div class="auth-sheet-wrap">
+        <table class="auth-sheet-table" id="auth-sheet-table">
+          <thead>
+            <tr>
+              <th class="col-idx">#</th>
+              <th>账号（邮箱 / 用户名）</th>
+              <th>密码</th>
+              <th>代理（可选）</th>
+              <th>预期用户名（可选）</th>
+              <th class="col-act">操作</th>
+            </tr>
+          </thead>
+          <tbody id="auth-sheet-body"></tbody>
+        </table>
+      </div>
+      <p id="auth-sheet-status" class="auth-viewer-status" aria-live="polite"></p>
+      <div class="auth-sheet-footer">
+        <span id="auth-sheet-count" class="auth-sheet-count">已填 0 条账号</span>
+        <div class="auth-sheet-footer-actions">
+          <button type="button" class="ghost-button" id="auth-sheet-cancel">取消</button>
+          <button type="button" class="primary-button" id="auth-sheet-submit">提交并开始批量自动登录</button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="auth-viewer" class="auth-dialog">
+      <div class="auth-dialog-header">
+        <div>
+          <h3>远程授权画面</h3>
+          <p class="auth-dialog-hint">点击或拖动画面后输入文字；点右上角 × 或“返回列表”仅收起弹窗、保留后台独立环境，需要销毁请点“取消任务”。</p>
+        </div>
+        <button type="button" class="icon-button auth-close" id="auth-close" aria-label="关闭窗口" title="关闭弹窗并保留后台环境">×</button>
+      </div>
+      <div class="auth-stage" id="auth-stage">
+        <div class="auth-loading" id="auth-loading" hidden>
+          <span class="auth-spinner" aria-hidden="true"></span>
+          <p id="auth-loading-text">正在连接代理并启动授权浏览器，通常需要 10–20 秒…</p>
+        </div>
+        <img id="auth-frame" width="1024" height="768" alt="远程授权浏览器画面" tabindex="0" hidden />
+      </div>
+      <div class="auth-controls-row">
+        <input id="auth-text" autocomplete="off" aria-label="输入文字" placeholder="在此输入账号、密码或验证码后点发送" />
+        <button type="button" class="secondary-button" id="auth-send">发送文字</button>
+        <button type="button" class="ghost-button" id="auth-enter">回车</button>
+        <button type="button" class="ghost-button" id="auth-tab">Tab</button>
+        <button type="button" class="ghost-button" id="auth-backspace">退格</button>
+      </div>
+      <div class="auth-actions-row">
+        <button type="button" class="primary-button" id="auth-finish">完成操作，等待核对</button>
+        <button type="button" class="secondary-button" id="auth-cancel">取消任务</button>
+        <button type="button" class="ghost-button" id="auth-return">返回列表</button>
+      </div>
+      <p id="auth-viewer-status" class="auth-viewer-status" aria-live="polite"></p>
+    </dialog>
 
     <dialog class="editor-dialog" id="editor-dialog">
       <div class="editor-shell">
@@ -104,7 +376,6 @@
         <div class="editor-form-column">
           <div class="editor-heading">
             <div>
-              <p class="eyebrow">DRAFT DETAIL</p>
               <h2>编辑发布内容</h2>
             </div>
             <span class="status-pill" id="editor-status"></span>
@@ -136,7 +407,7 @@
                   </select>
                 </label>
               </div>
-              <button class="secondary-button" id="generate-button"><span>✦</span> 识别画面并生成</button>
+              <button class="secondary-button" id="generate-button">识别画面并生成</button>
             </div>
             <div class="ai-insight" id="ai-insight" hidden>
               <div class="ai-insight-heading">
@@ -185,7 +456,7 @@
             <div class="action-group">
               <button class="ghost-button" id="refresh-button" hidden>更新状态</button>
               <button class="secondary-button" id="save-button">保存</button>
-              <button class="primary-button" id="publish-button"><span>发布</span><i>→</i></button>
+              <button class="primary-button" id="publish-button"><span>发布</span></button>
             </div>
           </div>
         </div>
@@ -193,7 +464,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261201-batch-authorization" defer></script>
+    <script src="static/app.js?v=20261202-slate-v20" defer></script>
   </body>
 </html>
 

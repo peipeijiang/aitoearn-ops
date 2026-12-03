@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import fnmatch
+import ipaddress
+import struct
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+_ALLOWED_SCHEMES = {"http", "https", "socks5", "socks5h"}
+
+
+def looks_like_proxy(value: str) -> bool:
+    text = (value or "").strip()
+    if not text:
+        return False
+    lower = text.lower()
+    if any(lower.startswith(prefix) for prefix in ("http://", "https://", "socks5://", "socks5h://")):
+        return True
+    parts = text.split(":")
+    if len(parts) in (2, 4) and parts[0] and parts[1].isdigit():
+        port = int(parts[1])
+        return 1 <= port <= 65535
+    return False
+
+
+def parse_proxy_config(
+    server: str,
+    username: str = "",
+    password: str = "",
+    domain_pattern: str = "",
+) -> dict[str, str] | None:
+    raw = (server or "").strip()
+    if not raw:
+        return None
+    user = (username or "").strip()
+    pwd = password or ""
+    pattern = ",".join(part.strip().lower() for part in (domain_pattern or "").split(",") if part.strip())
+
+    if "://" not in raw:
+        parts = raw.split(":")
+        if len(parts) == 4 and parts[0] and parts[1].isdigit():
+            raw = f"http://{parts[0]}:{parts[1]}"
+            if not user:
+                user = parts[2].strip()
+            if not pwd:
+                pwd = parts[3]
+        elif len(parts) == 2 and parts[0] and parts[1].isdigit():
+            raw = f"http://{parts[0]}:{parts[1]}"
+        else:
+            raise ValueError("代理地址格式无效，请使用 http://host:port、socks5://host:port 或 host:port:user:pass")
+
+    parsed = urlsplit(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _ALLOWED_SCHEMES or not parsed.hostname:
+        raise ValueError("仅支持 http、https 或 socks5 代理协议")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("代理地址不能包含路径或查询参数")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("代理端口无效") from exc
+    if port is None or not (1 <= port <= 65535):
+        raise ValueError("代理地址必须包含有效端口（1–65535）")
+    if scheme == "socks5h":
+        scheme = "socks5"
+    if parsed.username is not None and not user:
+        user = unquote(parsed.username)
+    if parsed.password is not None and not pwd:
+        pwd = unquote(parsed.password)
+    host = parsed.hostname
+    host_fmt = f"[{host}]" if ":" in host else host
+    clean_server = f"{scheme}://{host_fmt}:{port}"
+    return {
+        "scheme": scheme,
+        "host": host,
+        "port": str(port),
+        "server": clean_server,
+        "username": user,
+        "password": pwd,
+        "domain_pattern": pattern,
+    }
+
+
+def mask_proxy_label(proxy: dict[str, str] | None) -> str:
+    if not proxy:
+        return ""
+    label = proxy["server"]
+    if proxy.get("domain_pattern"):
+        label += f" ({proxy['domain_pattern'][:40]})"
+    return label
+
+
+def _matches_domain(host: str, domain_pattern: str) -> bool:
+    if not domain_pattern:
+        return True
+    host_l = (host or "").strip().lower().rstrip(".")
+    for pat in domain_pattern.split(","):
+        pat = pat.strip().lower()
+        if not pat:
+            continue
+        if pat.startswith("*."):
+            suffix = pat[2:]
+            if host_l == suffix or host_l.endswith("." + suffix):
+                return True
+        elif fnmatch.fnmatch(host_l, pat):
+            return True
+    return False
+
+
+def needs_local_bridge(proxy: dict[str, str] | None) -> bool:
+    if not proxy:
+        return False
+    if proxy.get("domain_pattern"):
+        return True
+    return proxy["scheme"] == "socks5" and bool(proxy.get("username") or proxy.get("password"))
+
+
+async def _open_socks5_tunnel(
+    proxy_host: str,
+    proxy_port: int,
+    username: str,
+    password: str,
+    target_host: str,
+    target_port: int,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(proxy_host, proxy_port), timeout=15)
+    try:
+        use_auth = bool(username or password)
+        methods = bytes([0x05, 0x02, 0x00, 0x02]) if use_auth else bytes([0x05, 0x01, 0x00])
+        writer.write(methods)
+        await writer.drain()
+        ver, method = await asyncio.wait_for(reader.readexactly(2), timeout=10)
+        if ver != 0x05 or method == 0xFF:
+            raise OSError("SOCKS5 代理拒绝握手或认证方式不受支持")
+        if method == 0x02:
+            u_bytes = username.encode("utf-8")[:255]
+            p_bytes = password.encode("utf-8")[:255]
+            writer.write(bytes([0x01, len(u_bytes)]) + u_bytes + bytes([len(p_bytes)]) + p_bytes)
+            await writer.drain()
+            auth_ver, auth_status = await asyncio.wait_for(reader.readexactly(2), timeout=10)
+            if auth_ver != 0x01 or auth_status != 0x00:
+                raise OSError("SOCKS5 代理用户名或密码认证失败")
+        try:
+            ip_obj = ipaddress.ip_address(target_host)
+            if ip_obj.version == 4:
+                addr_part = bytes([0x01]) + ip_obj.packed
+            else:
+                addr_part = bytes([0x04]) + ip_obj.packed
+        except ValueError:
+            host_bytes = target_host.encode("idna")[:255]
+            addr_part = bytes([0x03, len(host_bytes)]) + host_bytes
+        req = bytes([0x05, 0x01, 0x00]) + addr_part + struct.pack("!H", target_port)
+        writer.write(req)
+        await writer.drain()
+        head = await asyncio.wait_for(reader.readexactly(4), timeout=15)
+        if head[0] != 0x05 or head[1] != 0x00:
+            raise OSError(f"SOCKS5 连接目标失败（状态码 {head[1]}）")
+        atyp = head[3]
+        if atyp == 0x01:
+            await asyncio.wait_for(reader.readexactly(6), timeout=10)
+        elif atyp == 0x04:
+            await asyncio.wait_for(reader.readexactly(18), timeout=10)
+        elif atyp == 0x03:
+            length = (await asyncio.wait_for(reader.readexactly(1), timeout=10))[0]
+            await asyncio.wait_for(reader.readexactly(length + 2), timeout=10)
+        return reader, writer
+    except Exception:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        raise
+
+
+async def _open_http_connect_tunnel(
+    proxy_host: str,
+    proxy_port: int,
+    username: str,
+    password: str,
+    target_host: str,
+    target_port: int,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(proxy_host, proxy_port), timeout=15)
+    try:
+        target = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
+        lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+        if username or password:
+            token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+            lines.append(f"Proxy-Authorization: Basic {token}")
+        lines.append("Proxy-Connection: Keep-Alive")
+        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+        await writer.drain()
+        header_bytes = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
+        status_line = header_bytes.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+        parts = status_line.split()
+        if len(parts) < 2 or not parts[1].startswith("2"):
+            raise OSError(f"HTTP 代理连接失败：{status_line}")
+        return reader, writer
+    except Exception:
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+        raise
+
+
+async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            data = await reader.read(32768)
+            if not data:
+                break
+            writer.write(data)
+            await writer.drain()
+    except Exception:
+        pass
+    finally:
+        try:
+            if writer.can_write_eof():
+                writer.write_eof()
+        except Exception:
+            pass
+
+
+class LocalProxyBridge:
+    """Ephemeral localhost HTTP proxy bridging to authenticated SOCKS5 or domain-scoped proxies."""
+
+    def __init__(self, proxy: dict[str, str]):
+        self.proxy = dict(proxy)
+        self._server: asyncio.AbstractServer | None = None
+        self._active_tasks: set[asyncio.Task[Any]] = set()
+        self.port: int = 0
+
+    @property
+    def local_server_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def start(self) -> str:
+        self._server = await asyncio.start_server(self._handle_client, "127.0.0.1", 0)
+        sockets = self._server.sockets
+        assert sockets
+        self.port = sockets[0].getsockname()[1]
+        return self.local_server_url
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            try:
+                await self._server.wait_closed()
+            except Exception:
+                pass
+            self._server = None
+        for task in list(self._active_tasks):
+            task.cancel()
+        self._active_tasks.clear()
+        self.proxy.clear()
+
+    async def _open_upstream(self, target_host: str, target_port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        if not _matches_domain(target_host, self.proxy.get("domain_pattern", "")):
+            return await asyncio.wait_for(asyncio.open_connection(target_host, target_port), timeout=15)
+        scheme = self.proxy["scheme"]
+        proxy_host = self.proxy["host"]
+        proxy_port = int(self.proxy["port"])
+        username = self.proxy.get("username", "")
+        password = self.proxy.get("password", "")
+        if scheme == "socks5":
+            return await _open_socks5_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
+        return await _open_http_connect_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
+
+    async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        if task is not None:
+            self._active_tasks.add(task)
+        upstream_writer: asyncio.StreamWriter | None = None
+        try:
+            raw_head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
+            lines = raw_head.decode("latin-1", errors="ignore").split("\r\n")
+            if not lines or not lines[0]:
+                return
+            parts = lines[0].split()
+            if len(parts) < 3:
+                return
+            method, target, version = parts[0].upper(), parts[1], parts[2]
+            if method == "CONNECT":
+                if target.startswith("["):
+                    host_part, _, port_part = target[1:].partition("]:")
+                else:
+                    host_part, _, port_part = target.rpartition(":")
+                target_port = int(port_part) if port_part.isdigit() else 443
+                upstream_reader, upstream_writer = await self._open_upstream(host_part, target_port)
+                writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                await writer.drain()
+                await asyncio.gather(_pipe(reader, upstream_writer), _pipe(upstream_reader, writer))
+                return
+
+            # Plain HTTP request forwarding
+            parsed = urlsplit(target)
+            host_part = parsed.hostname or ""
+            target_port = parsed.port or 80
+            if not host_part:
+                for line in lines[1:]:
+                    if line.lower().startswith("host:"):
+                        hval = line.split(":", 1)[1].strip()
+                        if ":" in hval and not hval.startswith("["):
+                            host_part, p = hval.rsplit(":", 1)
+                            if p.isdigit():
+                                target_port = int(p)
+                        else:
+                            host_part = hval.strip("[]")
+                        break
+            if not host_part:
+                return
+            path = parsed.path or "/"
+            if parsed.query:
+                path += "?" + parsed.query
+            upstream_reader, upstream_writer = await self._open_upstream(host_part, target_port)
+            filtered_headers = [
+                line for line in lines[1:]
+                if line and not line.lower().startswith("proxy-")
+            ]
+            rebuilt = f"{method} {path} {version}\r\n" + "\r\n".join(filtered_headers) + "\r\n\r\n"
+            upstream_writer.write(rebuilt.encode("latin-1"))
+            await upstream_writer.drain()
+            await asyncio.gather(_pipe(reader, upstream_writer), _pipe(upstream_reader, writer))
+        except Exception:
+            try:
+                writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                await writer.drain()
+            except Exception:
+                pass
+        finally:
+            if upstream_writer is not None:
+                upstream_writer.close()
+            writer.close()
+            if task is not None:
+                self._active_tasks.discard(task)

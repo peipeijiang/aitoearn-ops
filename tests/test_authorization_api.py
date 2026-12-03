@@ -37,7 +37,8 @@ def test_workbench_offers_task_creation_and_explains_unavailable_authorization(t
         establish_session(client)
         page = client.get("/")
         assert page.status_code == 200
-        assert 'id="authorization-form"' in page.text
+        assert 'id="auth-quick-add"' in page.text
+        assert 'id="auth-open-sheet"' in page.text
         assert 'id="authorization-tasks"' in page.text
         assert "身份待核对" in page.text
 
@@ -187,7 +188,8 @@ def test_viewer_is_task_bound_and_limits_parallel_sessions(tmp_path, monkeypatch
         async def start(self, url): pass
         async def close(self): pass
     async def upstream(): return {'url': 'https://auth.example/path', 'sessionId': 'abc'}
-    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    assert main.settings.viewer_limit == 10
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=2))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream, raising=False)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
@@ -316,7 +318,7 @@ def test_closing_browser_keeps_slot_until_close_finishes(tmp_path, monkeypatch):
             started.set()
             await asyncio.to_thread(release.wait, 5)
     async def upstream(): return {'url': 'https://auth.example/', 'sessionId': 'x'}
-    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=2))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream)
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
@@ -431,6 +433,29 @@ def test_browser_cookie_binds_viewer_and_retry_is_session_gated(tmp_path, monkey
         assert client.post('/ops/api/authorization-session', headers={'Origin': 'https://evil.example'}).status_code == 403
         client.post('/ops/api/authorization-session')
         assert client.post(path + '/retry').status_code == 200
+
+
+def test_same_operator_cookie_can_restore_owned_capabilities_but_others_cannot(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        assert client.post('/api/authorization-session/capabilities', json={}).status_code == 403
+        token = establish_session(client)
+        created = client.post('/api/authorization-tasks', json={'note': 'my-task'}).json()
+        restored = client.post('/api/authorization-session/capabilities', json={})
+        assert restored.status_code == 200
+        assert restored.headers.get('cache-control') == 'no-store'
+        assert restored.json()['capabilities'] == {created['item']['id']: created['viewer_capability']}
+        # Different operator session cannot see first operator's capabilities
+        client.headers.pop('Cookie', None)
+        client.cookies.clear()
+        establish_session(client)
+        other = client.post('/api/authorization-session/capabilities', json={})
+        assert other.status_code == 200
+        assert other.json()['capabilities'] == {}
+        # Original operator cookie still restores its capability
+        client.headers['Cookie'] = f'{main.OPERATOR_COOKIE}={token}'
+        again = client.post('/api/authorization-session/capabilities', json={})
+        assert again.json()['capabilities'] == {created['item']['id']: created['viewer_capability']}
 
 
 def test_old_operator_cookie_is_rejected_after_restart(tmp_path, monkeypatch):

@@ -29,6 +29,12 @@ class Settings:
         "OPS_PUBLIC_BASE_URL", "https://152.136.42.128:8080/ops"
     ).rstrip("/")
     viewer_idle_seconds: int = max(60, min(86400, _int_env("OPS_VIEWER_IDLE_SECONDS", 1800)))
+    viewer_limit: int = max(1, min(20, _int_env("OPS_VIEWER_LIMIT", 10)))
+    proxy_controller_base: str = os.getenv(
+        "OPS_AUTH_PROXY_CONTROLLER", "http://aitoearn-auth-proxy:9090"
+    ).rstrip("/")
+    proxy_group_name: str = os.getenv("OPS_AUTH_PROXY_GROUP", "TikTok")
+    proxy_config_dir: Path = Path(os.getenv("OPS_AUTH_PROXY_DIR", "/etc/aitoearn-proxy"))
     # Only tests may override this explicitly; deployment defaults to HTTPS only.
     viewer_allow_insecure_test: bool = False
     ai_model: str = os.getenv("AITOEARN_AI_MODEL", "DeepSeek-V4.1-Flash")

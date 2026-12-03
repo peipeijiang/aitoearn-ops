@@ -577,10 +577,37 @@ Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
 const authStatus = {pending: "待开始", waiting: "等待授权", awaiting_review: "待核对", canceled: "已取消", expired: "已过期", failed: "失败"};
 const authSecrets = new Map();
 const authInputQueues = new Map();
+const authStartRequests = new Map();
+const selectedAuthTasks = new Set();
+let latestAuthItems = [];
 let activeAuth = null;
 let authTimer = null;
+let authPollTimer = null;
+let authLoadSeq = 0;
+let lastReviewCount = null;
 let frameUrl = null;
 const authDialog = $("#auth-viewer");
+const authSheetDialog = $("#auth-sheet-dialog");
+const authConfirmDialog = $("#auth-confirm-dialog");
+const authAddDialog = $("#auth-add-dialog");
+let pendingConfirmResolver = null;
+let sheetShowPasswords = false;
+let defaultProxyInfo = null;
+let defaultProxyUiMode = "subscription";
+const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-finish", "#auth-cancel"];
+
+function setAuthViewerLoading(loading, message = "") {
+  const loadingBox = $("#auth-loading");
+  const loadingText = $("#auth-loading-text");
+  const frame = $("#auth-frame");
+  if (loadingBox) loadingBox.hidden = !loading;
+  if (loading && message && loadingText) loadingText.textContent = message;
+  if (loading && frame && !frame.getAttribute("src")) frame.hidden = true;
+  for (const selector of authInteractiveControls) {
+    const node = $(selector);
+    if (node) node.disabled = loading;
+  }
+}
 
 async function ensureAuthorizationSession() {
   const establish = () => api("api/authorization-session", {method: "POST", body: "{}", cache: "no-store"});
@@ -590,34 +617,286 @@ async function ensureAuthorizationSession() {
   return establish(); // The server rejects insecure use outside its test-only configuration.
 }
 
+async function restoreOwnedCapabilities() {
+  try {
+    const res = await fetch("api/authorization-session/capabilities", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: "{}",
+      cache: "no-store",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const caps = data?.capabilities || {};
+    for (const [taskId, cap] of Object.entries(caps)) {
+      if (typeof cap === "string" && cap) {
+        authSecrets.set(taskId, cap);
+        try { sessionStorage.setItem(`auth:${taskId}`, cap); } catch {}
+      }
+    }
+  } catch {}
+}
+
 async function authRequest(id, suffix, capability, body = {}) {
   return api(`api/authorization-tasks/${encodeURIComponent(id)}/${suffix}`, {
     method: "POST", headers: {"X-Viewer-Capability": capability}, body: JSON.stringify(body), cache: "no-store",
   });
 }
+
+function taskNeedsDestroy(item) {
+  return ["pending", "waiting"].includes(item.status) || authStartRequests.has(item.id);
+}
+
+function resolveAuthConfirm(choice) {
+  if (authConfirmDialog && authConfirmDialog.open) authConfirmDialog.close();
+  const resolver = pendingConfirmResolver;
+  pendingConfirmResolver = null;
+  if (resolver) resolver(choice);
+}
+
+function askDestroyConfirmation(title, message) {
+  if (!authConfirmDialog) return Promise.resolve("delete");
+  $("#auth-confirm-title").textContent = title;
+  $("#auth-confirm-message").textContent = message;
+  return new Promise((resolve) => {
+    pendingConfirmResolver = resolve;
+    if (!authConfirmDialog.open) authConfirmDialog.showModal();
+  });
+}
+
+function getTaskSecret(taskId) {
+  let secret = authSecrets.get(taskId);
+  if (!secret) { try { secret = sessionStorage.getItem(`auth:${taskId}`); } catch {} }
+  return secret || "";
+}
+
+function cleanupLocalTaskState(taskId) {
+  authInputQueues.delete(taskId);
+  authSecrets.delete(taskId);
+  authStartRequests.delete(taskId);
+  selectedAuthTasks.delete(taskId);
+  try { sessionStorage.removeItem(`auth:${taskId}`); } catch {}
+  if (activeAuth && activeAuth.id === taskId) leaveViewer();
+}
+
+async function cancelAuthTask(taskId) {
+  const secret = getTaskSecret(taskId);
+  const headers = secret ? {"X-Viewer-Capability": secret} : {};
+  await api(`api/authorization-tasks/${encodeURIComponent(taskId)}/cancel`, {
+    method: "POST",
+    headers,
+    body: "{}",
+    cache: "no-store",
+  });
+  cleanupLocalTaskState(taskId);
+}
+
+async function deleteAuthTask(taskId) {
+  await api(`api/authorization-tasks/${encodeURIComponent(taskId)}`, {
+    method: "DELETE",
+    cache: "no-store",
+  });
+  cleanupLocalTaskState(taskId);
+}
+
+function updateBulkControls() {
+  const bar = $("#auth-bulk-bar");
+  if (!bar) return;
+  bar.hidden = latestAuthItems.length === 0;
+  if (!latestAuthItems.length) return;
+  const selectAll = $("#auth-select-all");
+  const countEl = $("#auth-selected-count");
+  const destroyBtn = $("#auth-bulk-destroy");
+  const deleteBtn = $("#auth-bulk-delete");
+  const selectedItems = latestAuthItems.filter(item => selectedAuthTasks.has(item.id));
+  const activeSelected = selectedItems.filter(taskNeedsDestroy);
+  if (selectAll) {
+    selectAll.checked = selectedItems.length > 0 && selectedItems.length === latestAuthItems.length;
+    selectAll.indeterminate = selectedItems.length > 0 && selectedItems.length < latestAuthItems.length;
+  }
+  if (countEl) {
+    countEl.textContent = selectedItems.length ? `已选 ${selectedItems.length} 项` : `共 ${latestAuthItems.length} 项`;
+  }
+  if (destroyBtn) {
+    destroyBtn.disabled = activeSelected.length === 0;
+    destroyBtn.textContent = activeSelected.length ? `批量销毁 (${activeSelected.length})` : "批量销毁";
+  }
+  if (deleteBtn) {
+    deleteBtn.disabled = selectedItems.length === 0;
+    deleteBtn.textContent = selectedItems.length ? `批量删除 (${selectedItems.length})` : "批量删除";
+  }
+}
+
 async function loadAuthorizationTasks() {
   const list = $("#authorization-tasks");
+  clearTimeout(authPollTimer);
+  authPollTimer = null;
+  const seq = ++authLoadSeq;
   try {
     const result = await api("api/authorization-tasks");
+    if (seq !== authLoadSeq) return;
+    const items = result.items || [];
+    const scheduler = result.scheduler || null;
+    latestAuthItems = items;
+    const existingIds = new Set(items.map(item => item.id));
+    for (const id of [...selectedAuthTasks]) {
+      if (!existingIds.has(id)) selectedAuthTasks.delete(id);
+    }
+    const activePendingIds = new Set(items.filter(item => item.status === "pending").map(item => item.id));
+    for (const id of [...authStartRequests.keys()]) {
+      if (!activePendingIds.has(id)) authStartRequests.delete(id);
+    }
+    const reviewCount = items.filter(item => item.status === "awaiting_review").length;
+    if (lastReviewCount !== null && reviewCount > lastReviewCount) {
+      loadAccounts();
+    }
+    lastReviewCount = reviewCount;
+    const pinnedCount = items.filter(item => item.attention_required && item.status === "waiting").length;
+    const bar = $("#auth-scheduler-bar");
+    if (bar && scheduler) {
+      const hasActivity = pinnedCount > 0 || scheduler.active_browsers > 0 || scheduler.queued_auto_tasks > 0 || items.length > 0;
+      bar.hidden = !hasActivity;
+      if (hasActivity) {
+        bar.replaceChildren();
+        const kpis = [
+          {label: "运行 / 智能并发", value: `${scheduler.active_browsers} / ${scheduler.recommended}`, cls: ""},
+          {label: "需人工置顶", value: String(pinnedCount), cls: pinnedCount > 0 ? "is-alert" : ""},
+          {
+            label: scheduler.queued_auto_tasks > 0 ? "队列等待" : "可用内存",
+            value: scheduler.queued_auto_tasks > 0
+              ? `${scheduler.queued_auto_tasks} 条`
+              : `${((scheduler.memory_available_mb || 0) / 1024).toFixed(1)} GB`,
+            cls: scheduler.queued_auto_tasks > 0 ? "is-queue" : "",
+          },
+        ];
+        for (const kpi of kpis) {
+          const cell = document.createElement("div");
+          cell.className = `auth-kpi ${kpi.cls}`.trim();
+          const label = document.createElement("span");
+          label.textContent = kpi.label;
+          const val = document.createElement("strong");
+          val.textContent = kpi.value;
+          cell.append(label, val);
+          bar.append(cell);
+        }
+      }
+    }
     list.replaceChildren();
-    for (const item of result.items) {
+    for (const item of items) {
+      const isPinned = Boolean(item.attention_required) && item.status === "waiting";
+      const isAutoRunning = item.status === "waiting" && (item.auto_stage === "logging_in" || item.auto_stage === "syncing");
+      const isQueued = item.status === "pending" && item.auto_stage === "queued";
+      const isStarting = item.status === "pending" && authStartRequests.has(item.id);
+      const isSelected = selectedAuthTasks.has(item.id);
       const row = document.createElement("p");
-      row.textContent = `${item.note || "未命名任务"} · ${item.expected_username ? "@" + item.expected_username : "未指定用户名"} · 第 ${item.attempt_count} 次尝试 · ${authStatus[item.status] || item.status} `;
+      row.className = `auth-task-row${isPinned ? " is-pinned" : ""}${isAutoRunning || isStarting ? " is-running" : ""}${isSelected ? " is-selected" : ""}`;
+      const info = document.createElement("span");
+      info.className = "auth-task-info";
+      const head = document.createElement("span");
+      head.className = "auth-task-head";
+      const headLeft = document.createElement("label");
+      headLeft.className = "auth-task-head-left";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.className = "auth-task-check";
+      checkbox.checked = isSelected;
+      checkbox.setAttribute("aria-label", `选择任务 ${item.note || "TikTok 授权"}`);
+      checkbox.onchange = () => {
+        if (checkbox.checked) selectedAuthTasks.add(item.id);
+        else selectedAuthTasks.delete(item.id);
+        row.classList.toggle("is-selected", checkbox.checked);
+        updateBulkControls();
+      };
+      const titleEl = document.createElement("strong");
+      titleEl.className = "auth-task-title";
+      const titleParts = [item.note || "TikTok 授权"];
+      if (item.expected_username) titleParts.push(`@${item.expected_username}`);
+      if (item.attempt_count > 1) titleParts.push(`第 ${item.attempt_count} 次尝试`);
+      titleEl.textContent = titleParts.join(" · ");
+      headLeft.append(checkbox, titleEl);
+      head.append(headLeft);
+      if (isPinned) {
+        const badge = document.createElement("span");
+        badge.className = "auth-pin-badge";
+        badge.textContent = "需人工处理 · 已置顶";
+        head.append(badge);
+      } else if (isAutoRunning) {
+        const badge = document.createElement("span");
+        badge.className = "auth-stage-badge";
+        badge.textContent = item.auto_stage === "syncing" ? "自动同步中" : "自动登录中";
+        head.append(badge);
+      } else if (isQueued) {
+        const badge = document.createElement("span");
+        badge.className = "auth-stage-badge is-queued";
+        badge.textContent = item.queue_position ? `排队第 ${item.queue_position} 位` : "队列中";
+        head.append(badge);
+      } else if (isStarting) {
+        const badge = document.createElement("span");
+        badge.className = "auth-stage-badge";
+        badge.textContent = "启动中";
+        head.append(badge);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = `auth-status-tag is-${item.status}`;
+        badge.textContent = authStatus[item.status] || item.status;
+        head.append(badge);
+      }
+      info.append(head);
       const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
       if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
-      if (reasons[item.status]) row.append(document.createTextNode(`（${reasons[item.status]}） `));
+      if (item.status === "failed" && item.attention_reason) reasons.failed = item.attention_reason;
+      const detailParts = [];
+      if (isPinned || isAutoRunning || isQueued) detailParts.push(authStatus[item.status] || item.status);
+      if (item.proxy_label) detailParts.push(`代理 ${item.proxy_label}`);
+      if (reasons[item.status]) detailParts.push(reasons[item.status]);
+      else if (item.attention_reason && ["pending", "waiting"].includes(item.status)) detailParts.push(item.attention_reason);
       let secret = authSecrets.get(item.id);
       if (!secret) { try { secret = sessionStorage.getItem(`auth:${item.id}`); } catch {} }
-      if (secret && ["pending", "waiting"].includes(item.status)) {
+      if (!secret && ["pending", "waiting"].includes(item.status)) {
+        detailParts.push("其他标签页创建，当前页无画面凭据");
+      }
+      if (detailParts.length) {
+        const sub = document.createElement("span");
+        sub.className = "auth-task-desc";
+        sub.textContent = detailParts.join(" · ");
+        info.append(sub);
+      }
+      row.append(info);
+      const actions = document.createElement("span");
+      actions.className = "auth-task-actions";
+      if (secret && ((item.status === "waiting") || (item.status === "pending" && !isQueued))) {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = item.status === "pending" ? "开始授权" : "打开画面";
+        button.className = isPinned ? "primary-button" : "secondary-button";
+        button.textContent = isStarting
+          ? "启动中…"
+          : item.status === "pending"
+            ? "开始授权"
+            : isPinned
+              ? "打开画面处理"
+              : "打开画面";
         button.onclick = () => openAuth(item.id, secret, item.status);
-        row.append(button);
+        actions.append(button);
+      }
+      if (["pending", "waiting"].includes(item.status)) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "ghost-button";
+        cancelBtn.textContent = "结束并销毁";
+        cancelBtn.onclick = async () => {
+          cancelBtn.disabled = true;
+          try {
+            await ensureAuthorizationSession();
+            await cancelAuthTask(item.id);
+            await loadAuthorizationTasks();
+          } catch (error) { toast(error.message, "error"); cancelBtn.disabled = false; }
+        };
+        actions.append(cancelBtn);
       }
       if (["failed", "expired", "canceled"].includes(item.status)) {
         const button = document.createElement("button");
         button.type = "button";
+        button.className = "secondary-button";
         button.textContent = "重试";
         button.onclick = async () => {
           button.disabled = true;
@@ -626,29 +905,537 @@ async function loadAuthorizationTasks() {
             const result = await api(`api/authorization-tasks/${encodeURIComponent(item.id)}/retry`, {method: "POST", body: "{}", cache: "no-store"});
             authSecrets.set(item.id, result.viewer_capability);
             try { sessionStorage.setItem(`auth:${item.id}`, result.viewer_capability); } catch {}
+            if (result.auto_restarted) {
+              toast(`「${item.note || "TikTok 授权"}」已按当前代理重新开始自动登录`);
+            }
             await loadAuthorizationTasks();
           } catch (error) { toast(error.message, "error"); button.disabled = false; }
         };
-        row.append(button);
+        actions.append(button);
       }
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "ghost-button auth-delete-button";
+      deleteBtn.textContent = "删除";
+      deleteBtn.onclick = async () => {
+        let action = "delete";
+        if (taskNeedsDestroy(item)) {
+          action = await askDestroyConfirmation(
+            "该任务尚未销毁独立空间",
+            `“${item.note || "TikTok 授权"}” 仍有未销毁的后台授权环境，是否先销毁该独立空间？`
+          );
+          if (!action || action === "cancel") return;
+        }
+        deleteBtn.disabled = true;
+        try {
+          await ensureAuthorizationSession();
+          if (action === "destroy") await cancelAuthTask(item.id);
+          else await deleteAuthTask(item.id);
+          await loadAuthorizationTasks();
+        } catch (error) { toast(error.message, "error"); deleteBtn.disabled = false; }
+      };
+      actions.append(deleteBtn);
+      row.append(actions);
       list.append(row);
     }
-    if (!result.items.length) list.textContent = "暂无授权任务。";
-  } catch (error) { list.textContent = `任务读取失败：${error.message}`; }
+    updateBulkControls();
+    if (!items.length) list.textContent = "暂无授权任务。";
+    const shouldPoll =
+      authStartRequests.size > 0 ||
+      items.some(item => item.status === "waiting" || item.status === "pending") ||
+      (scheduler && (scheduler.active_browsers > 0 || scheduler.queued_auto_tasks > 0));
+    if (shouldPoll) {
+      authPollTimer = setTimeout(loadAuthorizationTasks, authStartRequests.size > 0 ? 1500 : 3000);
+    }
+  } catch (error) {
+    if (seq !== authLoadSeq) return;
+    list.textContent = `任务读取失败：${error.message}`;
+    if (authStartRequests.size > 0) {
+      authPollTimer = setTimeout(loadAuthorizationTasks, 2000);
+    }
+  }
 }
-async function openAuth(id, secret, status) {
+async function quickCreateAuthorization(count, autoOpen = false, proxyConfig = null) {
+  const resultText = $("#batch-result");
+  const buttons = [$("#auth-quick-add")].filter(Boolean);
+  buttons.forEach(btn => { btn.disabled = true; });
+  const created = [];
   try {
-    if (status === "pending") await authRequest(id, "start", secret);
+    await ensureAuthorizationSession();
+    for (let i = 0; i < count; i++) {
+      const label = count > 1 ? `TikTok 授权 #${i + 1}` : "TikTok 授权";
+      const payload = {note: label, expected_username: ""};
+      if (proxyConfig && proxyConfig.proxy_server) {
+        payload.proxy_server = proxyConfig.proxy_server;
+        payload.proxy_username = proxyConfig.proxy_username || "";
+        payload.proxy_password = proxyConfig.proxy_password || "";
+        payload.proxy_domain = proxyConfig.proxy_domain || "";
+      }
+      const result = await api("api/authorization-tasks", {method: "POST", body: JSON.stringify(payload)});
+      authSecrets.set(result.item.id, result.viewer_capability);
+      try { sessionStorage.setItem(`auth:${result.item.id}`, result.viewer_capability); } catch {}
+      created.push(result);
+    }
+    await loadAuthorizationTasks();
+    if (autoOpen && created.length === 1) {
+      resultText.textContent = "已新建授权任务，正在打开登录画面…";
+    } else {
+      resultText.textContent = `已创建 ${created.length} 个授权任务，直接点击“开始授权”即可登录。`;
+    }
+  } catch (error) {
+    resultText.textContent = `创建授权任务失败：${error.message}`;
+    return false;
+  } finally {
+    buttons.forEach(btn => { btn.disabled = false; });
+  }
+  if (autoOpen && created.length === 1) {
+    void openAuth(created[0].item.id, created[0].viewer_capability, created[0].item.status);
+  }
+  return true;
+}
+
+function setAddProxyMode(mode) {
+  const fields = $("#auth-add-proxy-fields");
+  const errEl = $("#auth-add-error");
+  if (fields) fields.hidden = mode !== "external";
+  if (errEl) { errEl.hidden = true; errEl.textContent = ""; }
+  for (const card of $$(".proxy-mode-card")) {
+    const active = card.dataset.proxyMode === mode;
+    card.classList.toggle("is-active", active);
+    const radio = card.querySelector('input[type="radio"]');
+    if (radio) radio.checked = active;
+  }
+}
+
+function resetAddAuthDialog() {
+  setAddProxyMode("default");
+  for (const id of ["#auth-add-proxy-server", "#auth-add-proxy-domain", "#auth-add-proxy-user", "#auth-add-proxy-pass"]) {
+    const el = $(id);
+    if (el) el.value = "";
+  }
+}
+
+function openAddAuthDialog() {
+  if (!authAddDialog) {
+    void quickCreateAuthorization(1, true);
+    return;
+  }
+  resetAddAuthDialog();
+  if (!authAddDialog.open) authAddDialog.showModal();
+}
+
+$("#auth-quick-add").onclick = openAddAuthDialog;
+
+if (authAddDialog) {
+  for (const card of $$(".proxy-mode-card")) {
+    const radio = card.querySelector('input[type="radio"]');
+    if (radio) radio.onchange = () => setAddProxyMode(radio.value);
+  }
+  const closeAdd = () => {
+    resetAddAuthDialog();
+    if (authAddDialog.open) authAddDialog.close();
+  };
+  $("#auth-add-close").onclick = closeAdd;
+  $("#auth-add-cancel").onclick = closeAdd;
+  authAddDialog.addEventListener("cancel", (event) => { event.preventDefault(); closeAdd(); });
+  $("#auth-add-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const mode = $("#auth-add-form").querySelector('input[name="proxy_mode"]:checked')?.value || "default";
+    const errEl = $("#auth-add-error");
+    let proxyConfig = null;
+    if (mode === "external") {
+      const server = ($("#auth-add-proxy-server").value || "").trim();
+      if (!server) {
+        errEl.textContent = "请填写代理地址（如 http://host:port 或 socks5://user:pass@host:port）";
+        errEl.hidden = false;
+        $("#auth-add-proxy-server").focus();
+        return;
+      }
+      proxyConfig = {
+        proxy_server: server,
+        proxy_domain: ($("#auth-add-proxy-domain").value || "").trim(),
+        proxy_username: ($("#auth-add-proxy-user").value || "").trim(),
+        proxy_password: $("#auth-add-proxy-pass").value || "",
+      };
+    }
+    const submitBtn = $("#auth-add-submit");
+    submitBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const ok = await quickCreateAuthorization(1, true, proxyConfig);
+      if (!ok) {
+        errEl.textContent = $("#batch-result").textContent || "创建授权任务失败，请检查代理格式";
+        errEl.hidden = false;
+        return;
+      }
+      closeAdd();
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+}
+
+if (authConfirmDialog) {
+  $("#auth-confirm-close").onclick = () => resolveAuthConfirm("cancel");
+  $("#auth-confirm-cancel").onclick = () => resolveAuthConfirm("cancel");
+  $("#auth-confirm-destroy-only").onclick = () => resolveAuthConfirm("destroy");
+  $("#auth-confirm-delete").onclick = () => resolveAuthConfirm("delete");
+  authConfirmDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    resolveAuthConfirm("cancel");
+  });
+}
+
+const authSelectAll = $("#auth-select-all");
+if (authSelectAll) {
+  authSelectAll.onchange = () => {
+    if (authSelectAll.checked) {
+      latestAuthItems.forEach(item => selectedAuthTasks.add(item.id));
+    } else {
+      selectedAuthTasks.clear();
+    }
+    for (const row of $$("#authorization-tasks .auth-task-row")) {
+      const box = row.querySelector(".auth-task-check");
+      if (box) box.checked = authSelectAll.checked;
+      row.classList.toggle("is-selected", authSelectAll.checked);
+    }
+    updateBulkControls();
+  };
+}
+
+const authBulkDestroy = $("#auth-bulk-destroy");
+if (authBulkDestroy) {
+  authBulkDestroy.onclick = async () => {
+    const targets = latestAuthItems.filter(item => selectedAuthTasks.has(item.id) && taskNeedsDestroy(item));
+    if (!targets.length) return;
+    authBulkDestroy.disabled = true;
+    try {
+      await ensureAuthorizationSession();
+      const results = await Promise.allSettled(targets.map(item => cancelAuthTask(item.id)));
+      const failed = results.filter(r => r.status === "rejected");
+      const okCount = results.length - failed.length;
+      if (okCount) toast(`已销毁 ${okCount} 个独立空间`);
+      if (failed.length) toast(`${failed.length} 项销毁失败：${failed[0].reason?.message || "请重试"}`, "error");
+      await loadAuthorizationTasks();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      updateBulkControls();
+    }
+  };
+}
+
+const authBulkDelete = $("#auth-bulk-delete");
+if (authBulkDelete) {
+  authBulkDelete.onclick = async () => {
+    const targets = latestAuthItems.filter(item => selectedAuthTasks.has(item.id));
+    if (!targets.length) return;
+    const undestroyed = targets.filter(taskNeedsDestroy);
+    let action = "delete";
+    if (undestroyed.length > 0) {
+      action = await askDestroyConfirmation(
+        "所选任务包含未销毁空间",
+        `已选 ${targets.length} 项中有 ${undestroyed.length} 项尚未销毁后台独立空间，是否一并销毁并删除？`
+      );
+      if (!action || action === "cancel") return;
+    }
+    authBulkDelete.disabled = true;
+    try {
+      await ensureAuthorizationSession();
+      const execTargets = action === "destroy" ? undestroyed : targets;
+      const results = await Promise.allSettled(
+        execTargets.map(item => (action === "destroy" ? cancelAuthTask(item.id) : deleteAuthTask(item.id)))
+      );
+      const failed = results.filter(r => r.status === "rejected");
+      const okCount = results.length - failed.length;
+      if (okCount) toast(action === "destroy" ? `已销毁 ${okCount} 个独立空间` : `已删除 ${okCount} 条任务`);
+      if (failed.length) toast(`${failed.length} 项操作失败：${failed[0].reason?.message || "请重试"}`, "error");
+      await loadAuthorizationTasks();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      updateBulkControls();
+    }
+  };
+}
+
+function updateSheetSummary() {
+  const rows = collectSheetRows(false);
+  const validCount = rows.filter(row => row.login && row.password).length;
+  const countEl = $("#auth-sheet-count");
+  if (countEl) countEl.textContent = `已填 ${validCount} 条完整账号`;
+  Array.from($("#auth-sheet-body").children).forEach((tr, idx) => {
+    const cell = tr.querySelector(".col-idx");
+    if (cell) cell.textContent = String(idx + 1);
+  });
+}
+
+function createSheetRow(data = {}) {
+  const tr = document.createElement("tr");
+  const idxTd = document.createElement("td");
+  idxTd.className = "col-idx";
+  tr.append(idxTd);
+
+  const fields = [
+    {key: "login", type: "text", placeholder: "邮箱或用户名", autocomplete: "off"},
+    {key: "password", type: sheetShowPasswords ? "text" : "password", placeholder: "登录密码", autocomplete: "new-password"},
+    {key: "proxy", type: "text", placeholder: "留空走默认，或填 socks5://user:pass@ip:port", autocomplete: "off"},
+    {key: "expected_username", type: "text", placeholder: "@handle（可选）", autocomplete: "off"},
+  ];
+  for (const field of fields) {
+    const td = document.createElement("td");
+    const input = document.createElement("input");
+    input.type = field.type;
+    input.dataset.field = field.key;
+    input.placeholder = field.placeholder;
+    input.autocomplete = field.autocomplete;
+    input.value = data[field.key] || "";
+    input.addEventListener("input", updateSheetSummary);
+    input.addEventListener("paste", handleSheetPaste);
+    td.append(input);
+    tr.append(td);
+  }
+  const actTd = document.createElement("td");
+  actTd.className = "col-act";
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "ghost-button auth-delete-button";
+  delBtn.textContent = "删";
+  delBtn.onclick = () => {
+    tr.remove();
+    if (!$("#auth-sheet-body").children.length) addSheetRows([{}]);
+    updateSheetSummary();
+  };
+  actTd.append(delBtn);
+  tr.append(actTd);
+  return tr;
+}
+
+function addSheetRows(rows, replace = false) {
+  const tbody = $("#auth-sheet-body");
+  if (replace) tbody.replaceChildren();
+  for (const row of rows) {
+    if (tbody.children.length >= 100) break;
+    tbody.append(createSheetRow(row));
+  }
+  updateSheetSummary();
+}
+
+function collectSheetRows(onlyNonEmpty = true) {
+  const rows = [];
+  for (const tr of $("#auth-sheet-body").children) {
+    const login = (tr.querySelector('[data-field="login"]')?.value || "").trim();
+    const password = tr.querySelector('[data-field="password"]')?.value || "";
+    const proxy = (tr.querySelector('[data-field="proxy"]')?.value || "").trim();
+    const expected_username = (tr.querySelector('[data-field="expected_username"]')?.value || "").trim();
+    if (!onlyNonEmpty || login || password || proxy || expected_username) {
+      rows.push({login, password, note: "", proxy, expected_username});
+    }
+  }
+  return rows;
+}
+
+function looksLikeProxyString(value) {
+  const text = (value || "").trim().toLowerCase();
+  if (!text) return false;
+  if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("socks5://") || text.startsWith("socks5h://")) return true;
+  const parts = text.split(":");
+  return (parts.length === 2 || parts.length === 4) && Boolean(parts[0]) && /^\d+$/.test(parts[1]);
+}
+
+function handleSheetPaste(event) {
+  const text = event.clipboardData?.getData("text/plain") || "";
+  if (!text.includes("\n") && !text.includes("\t")) return;
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length <= 1 && !text.includes("\t")) return;
+  event.preventDefault();
+  const parsed = lines.map(line => {
+    const parts = line.includes("\t") ? line.split("\t") : line.split(",");
+    const col2 = (parts[2] || "").trim();
+    const col3 = (parts[3] || "").trim();
+    const isProxyCol2 = looksLikeProxyString(col2);
+    return {
+      login: (parts[0] || "").trim(),
+      password: (parts[1] || "").trim(),
+      proxy: isProxyCol2 ? col2 : (looksLikeProxyString(col3) ? col3 : ""),
+      expected_username: isProxyCol2 ? col3 : (looksLikeProxyString(col3) ? col2 : col2),
+    };
+  });
+  const currentNonEmpty = collectSheetRows(true);
+  addSheetRows(parsed, currentNonEmpty.length === 0);
+  $("#auth-sheet-status").textContent = `已从剪贴板导入 ${parsed.length} 行，请核对后提交。`;
+}
+
+function resetSheetRows() {
+  addSheetRows([{}, {}, {}], true);
+  $("#auth-sheet-status").textContent = "";
+}
+
+function openAuthSheet() {
+  if (!$("#auth-sheet-body").children.length) resetSheetRows();
+  $("#auth-sheet-status").textContent = "";
+  if (!authSheetDialog.open) authSheetDialog.showModal();
+}
+
+function closeAuthSheet() {
+  authSheetDialog.close();
+}
+
+$("#auth-open-sheet").onclick = openAuthSheet;
+$("#auth-sheet-close").onclick = closeAuthSheet;
+$("#auth-sheet-cancel").onclick = closeAuthSheet;
+$("#auth-sheet-add-row").onclick = () => addSheetRows([{}]);
+$("#auth-sheet-clear").onclick = () => resetSheetRows();
+$("#auth-sheet-toggle-pwd").onclick = () => {
+  sheetShowPasswords = !sheetShowPasswords;
+  $("#auth-sheet-toggle-pwd").textContent = sheetShowPasswords ? "隐藏密码" : "显示密码";
+  for (const input of $("#auth-sheet-body").querySelectorAll('[data-field="password"]')) {
+    input.type = sheetShowPasswords ? "text" : "password";
+  }
+};
+$("#auth-doc-template").onclick = () => {
+  const csv = [
+    "账号,密码,代理,预期用户名",
+    "example1@mail.com,YourPassword1,http://user:pass@1.2.3.4:8080,@handle1",
+    "example2@mail.com,YourPassword2,socks5://user:pass@5.6.7.8:1080,@handle2",
+    "example3@mail.com,YourPassword3,9.10.11.12:8080:user:pass,@handle3",
+    "example4@mail.com,YourPassword4,,@handle4",
+  ].join("\n") + "\n";
+  const blob = new Blob(["\ufeff" + csv], {type: "text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "tiktok-batch-accounts-template.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+$("#auth-doc-upload").onclick = () => $("#auth-doc-input").click();
+$("#auth-doc-input").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  const statusEl = $("#auth-sheet-status");
+  statusEl.textContent = `正在解析文档 ${file.name}…`;
+  try {
+    await ensureAuthorizationSession();
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await fetch("api/authorization-tasks/parse-document", {method: "POST", body: formData, cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "文档解析失败");
+    const rows = (data.rows || []).map(row => {
+      let proxy = (row.proxy || "").trim();
+      if (proxy && (row.proxy_username || row.proxy_password) && !proxy.includes("@") && proxy.includes("://")) {
+        const [scheme, rest] = proxy.split("://", 2);
+        const auth = `${encodeURIComponent(row.proxy_username || "")}:${encodeURIComponent(row.proxy_password || "")}`;
+        proxy = `${scheme}://${auth}@${rest}`;
+      }
+      return {...row, proxy};
+    });
+    addSheetRows(rows, true);
+    statusEl.textContent = `已解析 ${rows.length} 条记录，可在表格中继续微调后提交。`;
+  } catch (error) {
+    statusEl.textContent = `文档解析失败：${error.message}`;
+  }
+});
+$("#auth-sheet-submit").onclick = async () => {
+  const statusEl = $("#auth-sheet-status");
+  const rows = collectSheetRows(true);
+  if (!rows.length) {
+    statusEl.textContent = "请先填写至少一条账号和密码，或上传文档。";
+    return;
+  }
+  for (const [idx, row] of rows.entries()) {
+    if (!row.login || !row.password) {
+      statusEl.textContent = `第 ${idx + 1} 行缺少账号或密码，请补全或删除该行。`;
+      return;
+    }
+    if (row.expected_username && !/^@?[A-Za-z0-9._]{1,24}$/.test(row.expected_username)) {
+      statusEl.textContent = `第 ${idx + 1} 行预期用户名格式无效。`;
+      return;
+    }
+  }
+  const submitBtn = $("#auth-sheet-submit");
+  submitBtn.disabled = true;
+  statusEl.textContent = `正在提交 ${rows.length} 条账号并启动智能并发队列…`;
+  try {
+    await ensureAuthorizationSession();
+    const result = await api("api/authorization-tasks/batch-auto", {
+      method: "POST",
+      body: JSON.stringify({entries: rows}),
+      cache: "no-store",
+    });
+    let storageUnavailable = false;
+    for (const created of result.items || []) {
+      authSecrets.set(created.item.id, created.viewer_capability);
+      try { sessionStorage.setItem(`auth:${created.item.id}`, created.viewer_capability); }
+      catch { storageUnavailable = true; }
+    }
+    // Immediately wipe all password inputs from DOM after submission.
+    resetSheetRows();
+    closeAuthSheet();
+    const rec = result.scheduler?.recommended || 1;
+    $("#batch-result").textContent =
+      `已提交 ${(result.items || []).length} 条自动登录任务（当前智能并发 ${rec} 个），系统将自动同步状态并将需要验证码/人工处理的任务置顶。` +
+      (storageUnavailable ? " 浏览器无法保存凭据，请勿刷新当前标签页。" : "");
+    await loadAuthorizationTasks();
+  } catch (error) {
+    statusEl.textContent = `提交失败：${error.message}`;
+  } finally {
+    submitBtn.disabled = false;
+  }
+};
+async function openAuth(id, secret, status) {
+  clearTimeout(authTimer);
+  const needsStart = status === "pending" || authStartRequests.has(id);
+  const current = {id, secret, starting: needsStart};
+  activeAuth = current;
+  $("#auth-viewer-status").textContent = "";
+  if (frameUrl) { URL.revokeObjectURL(frameUrl); frameUrl = null; }
+  const frame = $("#auth-frame");
+  frame.removeAttribute("src");
+  frame.hidden = true;
+  setAuthViewerLoading(true, needsStart ? "正在连接代理并启动 TikTok 授权浏览器，通常需要 10–20 秒…" : "正在加载远程授权画面…");
+  if (!authDialog.open) authDialog.showModal();
+  try {
+    if (needsStart) {
+      let startPromise = authStartRequests.get(id);
+      if (!startPromise) {
+        startPromise = authRequest(id, "start", secret).finally(() => {
+          authStartRequests.delete(id);
+          void loadAuthorizationTasks();
+        });
+        authStartRequests.set(id, startPromise);
+        void loadAuthorizationTasks();
+      }
+      await startPromise;
+    }
+    if (activeAuth !== current) {
+      await loadAuthorizationTasks();
+      return;
+    }
     if (authInputQueues.has(id)) await authInputQueues.get(id).catch(() => { authInputQueues.delete(id); });
-    activeAuth = {id, secret};
-    $("#auth-viewer-status").textContent = "";
-    authDialog.showModal();
+    if (activeAuth !== current) return;
+    current.starting = false;
+    setAuthViewerLoading(false);
     await refreshFrame();
     await loadAuthorizationTasks();
-  } catch (error) { toast(error.message, "error"); await loadAuthorizationTasks(); }
+  } catch (error) {
+    toast(error.message, "error");
+    if (activeAuth === current) {
+      current.starting = false;
+      setAuthViewerLoading(false);
+      for (const selector of authInteractiveControls) {
+        const node = $(selector);
+        if (node) node.disabled = true;
+      }
+      $("#auth-viewer-status").textContent = error.message;
+    }
+    await loadAuthorizationTasks();
+  }
 }
 async function refreshFrame() {
-  if (!activeAuth) return;
+  if (!activeAuth || activeAuth.starting) return;
   try {
     const {id, secret} = activeAuth;
     const response = await fetch(`api/authorization-tasks/${encodeURIComponent(id)}/viewer/frame`, {method: "POST", headers: {"X-Viewer-Capability": secret}, cache: "no-store"});
@@ -657,12 +1444,15 @@ async function refreshFrame() {
     if (!activeAuth || activeAuth.id !== id) return;
     if (frameUrl) URL.revokeObjectURL(frameUrl);
     frameUrl = URL.createObjectURL(blob);
-    $("#auth-frame").src = frameUrl;
+    const frame = $("#auth-frame");
+    frame.src = frameUrl;
+    frame.hidden = false;
+    setAuthViewerLoading(false);
     authTimer = setTimeout(refreshFrame, 1000);
   } catch (error) { $("#auth-viewer-status").textContent = error.message; }
 }
 function authInput(action) {
-  if (!activeAuth || activeAuth.ending) return;
+  if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
   const {id, secret} = activeAuth;
   const previous = authInputQueues.get(id) || Promise.resolve();
   const next = previous.then(() => authRequest(id, "viewer/input", secret, action))
@@ -703,16 +1493,26 @@ async function endAuth(action) {
   const {id, secret} = current;
   current.ending = true;
   try {
+    if (action === "cancel" && current.starting && authStartRequests.has(id)) {
+      $("#auth-viewer-status").textContent = "正在等待浏览器初始化完成并销毁…";
+      await authStartRequests.get(id).catch(() => {});
+    }
     const pending = authInputQueues.get(id) || Promise.resolve();
     if (action === "cancel") await pending.catch(() => {});
     else await pending;
-    await authRequest(id, action, secret);
+    if (action === "cancel") {
+      await authRequest(id, "cancel", secret).catch(() => {});
+    } else {
+      await authRequest(id, action, secret);
+    }
     authInputQueues.delete(id);
     authSecrets.delete(id); try { sessionStorage.removeItem(`auth:${id}`); } catch {}
     activeAuth = null; clearTimeout(authTimer); authDialog.close();
     if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
     $("#auth-frame").removeAttribute("src");
-    await loadAuthorizationTasks();
+    $("#auth-frame").hidden = true;
+    setAuthViewerLoading(false);
+    await Promise.all([loadAuthorizationTasks(), loadAccounts()]);
   } catch (error) { current.ending = false; $("#auth-viewer-status").textContent = error.message; }
 }
 $("#auth-finish").onclick = () => endAuth("finish");
@@ -721,53 +1521,559 @@ function leaveViewer() {
   activeAuth = null; clearTimeout(authTimer); authDialog.close();
   if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;
   $("#auth-frame").removeAttribute("src");
+  $("#auth-frame").hidden = true;
+  setAuthViewerLoading(false);
 }
 $("#auth-return").onclick = leaveViewer;
+$("#auth-close").onclick = leaveViewer;
 authDialog.addEventListener("cancel", (event) => { event.preventDefault(); leaveViewer(); });
-$("#authorization-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const entries = form.elements.batch_entries.value.split(/\r?\n/).filter(line => line.trim());
-  const resultText = $("#batch-result");
-  for (const [index, line] of entries.entries()) {
-    const parts = line.split("\t");
-    const note = parts[0].trim();
-    const username = (parts[1] || "").trim();
-    if (parts.length > 2 || !note || note.length > 200 || username.length > 24 || !/^@?[A-Za-z0-9._]*$/.test(username)) {
-      resultText.textContent = `第 ${index + 1} 行格式无效，请填写备注并用 Tab 分隔可选用户名。`;
+function renderDefaultProxyMode(tabMode) {
+  defaultProxyUiMode = tabMode;
+  for (const tab of $$(".auth-proxy-tab")) {
+    tab.classList.toggle("is-active", tab.dataset.unifiedProxyTab === tabMode);
+  }
+  const subBox = $("#auth-default-proxy-sub");
+  const customBox = $("#auth-default-proxy-custom");
+  const profileTabs = $("#auth-proxy-profile-tabs");
+  const isCustom = tabMode === "custom";
+  const isDirect = tabMode === "direct";
+  if (subBox) subBox.hidden = isCustom || isDirect;
+  if (customBox) customBox.hidden = !isCustom;
+  if (profileTabs) {
+    const hasTabs = profileTabs.children.length > 0;
+    profileTabs.hidden = isCustom || isDirect || !hasTabs;
+  }
+}
+
+function renderDefaultProxyState(data) {
+  defaultProxyInfo = data;
+  const delays = data.delays || {};
+  const hasTestedDelays = Object.keys(delays).length > 0;
+  const delayClass = (ms) => {
+    if (!Number.isFinite(ms)) return "";
+    if (ms <= 500) return "is-fast";
+    if (ms <= 1200) return "is-mid";
+    return "is-slow";
+  };
+  const activeEl = $("#auth-default-proxy-active");
+  if (activeEl) {
+    const d = data.selected_delay_ms;
+    const text = (data.active_label || "默认规则代理") + (Number.isFinite(d) ? ` · ${d}ms` : "");
+    activeEl.className = `auth-proxy-pill ${delayClass(d)}`.trim();
+    const b = activeEl.querySelector("b");
+    if (b) b.textContent = text;
+    else activeEl.textContent = text;
+  }
+  const descEl = $("#auth-add-default-proxy-desc");
+  if (descEl) {
+    const d = data.selected_delay_ms;
+    descEl.textContent = `当前：${data.active_label || "默认规则代理"}${Number.isFinite(d) ? `（${d}ms）` : ""}（留空直接走此代理）`;
+  }
+  const profileLabelEl = $("#auth-default-proxy-profile-label");
+  if (profileLabelEl) {
+    if (data.mode === "custom" && data.custom_proxy_label) {
+      profileLabelEl.textContent = `未单配代理的账号统一走自定义出口：${data.custom_proxy_label}`;
+    } else if (data.clash_mode === "direct") {
+      profileLabelEl.textContent = "直连模式 · 所有流量直接连接，不经过代理节点";
+    } else if (data.active_profile_name) {
+      const modeTag = data.clash_mode === "global" ? "全局代理" : "规则分流";
+      profileLabelEl.textContent = `当前配置：${data.active_profile_name}（${modeTag}）· 留空统一走此出口`;
+    } else {
+      profileLabelEl.textContent = "在线表格或单独添加若填写了代理，以填写的为准；留空则统一走这里的代理。";
+    }
+  }
+  const manageBtn = $("#auth-proxy-manage");
+  if (manageBtn && data.profiles_available === false) {
+    manageBtn.hidden = true;
+  } else if (manageBtn) {
+    manageBtn.hidden = false;
+  }
+  const profileTabs = $("#auth-proxy-profile-tabs");
+  if (profileTabs) {
+    const profiles = data.profiles || [];
+    profileTabs.replaceChildren();
+    for (const prof of profiles) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `auth-profile-chip${prof.active ? " is-active" : ""}`;
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = prof.name;
+      const countSpan = document.createElement("small");
+      countSpan.textContent = `${prof.node_count || 0}`;
+      btn.append(nameSpan, countSpan);
+      btn.onclick = async () => {
+        if (prof.active && data.mode === "subscription") return;
+        const allBtns = [...profileTabs.querySelectorAll("button")];
+        allBtns.forEach(b => { b.disabled = true; });
+        try {
+          await ensureAuthorizationSession();
+          const res = await api(`api/proxy-profiles/${encodeURIComponent(prof.id)}/activate`, {
+            method: "POST",
+            body: "{}",
+            cache: "no-store",
+          });
+          if (res.proxy) renderDefaultProxyState(res.proxy);
+          toast(`已切换到「${prof.name}」（${res.proxy?.nodes?.length || 0} 个节点）`);
+        } catch (error) {
+          toast(error.message, "error");
+          allBtns.forEach(b => { b.disabled = false; });
+        }
+      };
+      profileTabs.append(btn);
+    }
+    profileTabs.hidden = data.mode === "custom" || profiles.length === 0;
+  }
+  const nodes = data.nodes || [];
+  const select = $("#auth-default-proxy-node");
+  if (select) {
+    select.replaceChildren();
+    if (!nodes.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = data.controller_available ? "暂无可选节点" : "未检测到订阅控制器（可切自定义代理）";
+      select.append(opt);
+      select.disabled = true;
+      if ($("#auth-default-proxy-test")) $("#auth-default-proxy-test").disabled = true;
+    } else {
+      select.disabled = false;
+      if ($("#auth-default-proxy-test")) $("#auth-default-proxy-test").disabled = false;
+      for (const name of nodes) {
+        const opt = document.createElement("option");
+        opt.value = name;
+        const d = delays[name];
+        if (Number.isFinite(d)) opt.textContent = `${name}  (${d}ms)`;
+        else if (hasTestedDelays && !name.endsWith("-自动")) opt.textContent = `${name}  (超时)`;
+        else opt.textContent = name;
+        if (name === data.selected_node) opt.selected = true;
+        select.append(opt);
+      }
+    }
+  }
+  if (data.custom_proxy_server && $("#auth-default-proxy-server") && !$("#auth-default-proxy-server").value) {
+    $("#auth-default-proxy-server").value = data.custom_proxy_server;
+  }
+  if (data.custom_proxy_domain && $("#auth-default-proxy-domain") && !$("#auth-default-proxy-domain").value) {
+    $("#auth-default-proxy-domain").value = data.custom_proxy_domain;
+  }
+  const activeTab = data.mode === "custom" ? "custom" : (data.clash_mode || "rule");
+  renderDefaultProxyMode(activeTab);
+}
+
+async function loadDefaultProxy() {
+  try {
+    const data = await api("api/authorization-proxy");
+    renderDefaultProxyState(data);
+  } catch {
+    const activeEl = $("#auth-default-proxy-active");
+    const b = activeEl?.querySelector("b");
+    if (b) b.textContent = "默认规则代理";
+    else if (activeEl) activeEl.textContent = "默认规则代理";
+  }
+}
+
+async function switchSubscriptionNode(node, triggerBtn = null) {
+  if (!node) return;
+  const nodeSelect = $("#auth-default-proxy-node");
+  const btns = [nodeSelect, triggerBtn].filter(Boolean);
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    await ensureAuthorizationSession();
+    const data = await api("api/authorization-proxy", {
+      method: "PUT",
+      body: JSON.stringify({mode: "subscription", node}),
+      cache: "no-store",
+    });
+    renderDefaultProxyState(data);
+    toast(`统一默认代理已切换为：${data.selected_node || node}`);
+  } catch (error) {
+    toast(error.message, "error");
+    if (nodeSelect && defaultProxyInfo?.selected_node) {
+      nodeSelect.value = defaultProxyInfo.selected_node;
+    }
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+  }
+}
+
+for (const tab of $$(".auth-proxy-tab")) {
+  tab.onclick = async () => {
+    const target = tab.dataset.unifiedProxyTab;
+    if (!target) return;
+    if (target === "custom") {
+      renderDefaultProxyMode("custom");
       return;
     }
-  }
-  if (!entries.length) return;
-  const button = form.querySelector("button");
-  button.disabled = true;
-  let created = 0;
-  let storageUnavailable = false;
-  try {
-    try { await ensureAuthorizationSession(); }
-    catch (error) { resultText.textContent = `无法建立授权操作会话：${error.message}`; return; }
-    for (const line of entries) {
-      const [note, username = ""] = line.split("\t");
-      // Remove the attempted line first: a lost response cannot safely be retried automatically.
-      form.elements.batch_entries.value = entries.slice(created + 1).join("\n");
-      let result;
-      try {
-        result = await api("api/authorization-tasks", {method: "POST", body: JSON.stringify({note: note.trim(), expected_username: username.trim()})});
-      } catch (error) {
-        resultText.textContent = `已创建 ${created} 项；第 ${created + 1} 项结果未知，请先查看任务列表，勿盲目重复创建。后续未提交的行已保留。` +
-          (storageUnavailable ? " 浏览器无法保存凭据，关闭或刷新标签页后将无法打开已创建任务。" : "");
-        return;
-      }
-      authSecrets.set(result.item.id, result.viewer_capability);
-      try { sessionStorage.setItem(`auth:${result.item.id}`, result.viewer_capability); }
-      catch { storageUnavailable = true; }
-      created++;
+    const allTabs = $$(".auth-proxy-tab");
+    allTabs.forEach(b => { b.disabled = true; });
+    try {
+      await ensureAuthorizationSession();
+      const data = await api("api/authorization-proxy", {
+        method: "PUT",
+        body: JSON.stringify({mode: "subscription", clash_mode: target}),
+        cache: "no-store",
+      });
+      renderDefaultProxyState(data);
+      const names = {rule: "规则", global: "全局", direct: "直连"};
+      toast(`代理模式已切换为：${names[target] || target}`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      allTabs.forEach(b => { b.disabled = false; });
     }
-    resultText.textContent = `成功创建 ${created} 项，可分别启动，最多同时运行两个授权环境。` +
-      (storageUnavailable ? " 浏览器无法保存凭据，关闭或刷新标签页后将无法打开已创建任务。" : "");
-  } finally {
-    button.disabled = false;
-    await loadAuthorizationTasks();
-  }
+  };
+}
+
+const defaultProxyNodeSelect = $("#auth-default-proxy-node");
+if (defaultProxyNodeSelect) {
+  defaultProxyNodeSelect.onchange = () => {
+    const node = defaultProxyNodeSelect.value || "";
+    if (!node || (defaultProxyInfo?.mode === "subscription" && node === defaultProxyInfo?.selected_node)) return;
+    void switchSubscriptionNode(node);
+  };
+}
+
+const testProxyBtn = $("#auth-default-proxy-test");
+if (testProxyBtn) {
+  testProxyBtn.onclick = async () => {
+    testProxyBtn.disabled = true;
+    const prevText = testProxyBtn.textContent;
+    testProxyBtn.textContent = "测速中…";
+    try {
+      await ensureAuthorizationSession();
+      const data = await api("api/authorization-proxy/test", {
+        method: "POST",
+        body: "{}",
+        cache: "no-store",
+      });
+      renderDefaultProxyState(data);
+      toast(`测速完成：${data.tested_count || 0} 个节点可用（已按 TikTok 实测延迟更新）`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      testProxyBtn.textContent = prevText;
+      testProxyBtn.disabled = false;
+    }
+  };
+}
+
+const applyCustomProxyBtn = $("#auth-default-proxy-apply-custom");
+if (applyCustomProxyBtn) {
+  applyCustomProxyBtn.onclick = async () => {
+    const server = ($("#auth-default-proxy-server")?.value || "").trim();
+    if (!server) {
+      toast("请先填写自定义代理地址", "error");
+      $("#auth-default-proxy-server")?.focus();
+      return;
+    }
+    applyCustomProxyBtn.disabled = true;
+    try {
+      await ensureAuthorizationSession();
+      const data = await api("api/authorization-proxy", {
+        method: "PUT",
+        body: JSON.stringify({
+          mode: "custom",
+          proxy_server: server,
+          proxy_domain: ($("#auth-default-proxy-domain")?.value || "").trim(),
+          proxy_username: ($("#auth-default-proxy-user")?.value || "").trim(),
+          proxy_password: $("#auth-default-proxy-pass")?.value || "",
+        }),
+        cache: "no-store",
+      });
+      if ($("#auth-default-proxy-pass")) $("#auth-default-proxy-pass").value = "";
+      renderDefaultProxyState(data);
+      toast(`已设为统一默认代理：${data.custom_proxy_label}`);
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      applyCustomProxyBtn.disabled = false;
+    }
+  };
+}
+
+restoreOwnedCapabilities().finally(() => {
+  void loadAuthorizationTasks();
 });
-loadAuthorizationTasks();
+loadDefaultProxy();
+
+// Proxy YAML Profiles & Subscriptions Manager
+const proxyProfilesDialog = $("#proxy-profiles-dialog");
+
+function setProxyEditorTab(tab) {
+  for (const btn of $$(".proxy-editor-tab")) {
+    btn.classList.toggle("is-active", btn.dataset.proxyEditorTab === tab);
+  }
+  const subForm = $("#proxy-sub-form");
+  const yamlForm = $("#proxy-yaml-form");
+  if (subForm) subForm.hidden = tab !== "sub";
+  if (yamlForm) yamlForm.hidden = tab !== "yaml";
+}
+
+function resetYamlEditor() {
+  if ($("#proxy-yaml-edit-id")) $("#proxy-yaml-edit-id").value = "";
+  if ($("#proxy-yaml-name")) $("#proxy-yaml-name").value = "";
+  if ($("#proxy-yaml-content")) $("#proxy-yaml-content").value = "";
+  if ($("#proxy-yaml-submit")) $("#proxy-yaml-submit").textContent = "保存 YAML 配置";
+  if ($("#proxy-yaml-reset-btn")) $("#proxy-yaml-reset-btn").hidden = true;
+}
+
+function renderProxyProfilesList(data) {
+  const container = $("#proxy-profiles-list");
+  if (!container) return;
+  if (!data || !data.available) {
+    container.textContent = "当前部署未挂载代理配置目录，暂不可在线切换 YAML。";
+    return;
+  }
+  const items = data.items || [];
+  container.replaceChildren();
+  if (!items.length) {
+    container.textContent = "暂无配置档案，请在下方添加订阅链接或上传 YAML 文件。";
+    return;
+  }
+  for (const item of items) {
+    const card = document.createElement("div");
+    card.className = `proxy-profile-card${item.active ? " is-active" : ""}`;
+
+    const info = document.createElement("div");
+    info.className = "proxy-profile-info";
+    const head = document.createElement("div");
+    head.className = "proxy-profile-head";
+    const title = document.createElement("strong");
+    title.textContent = item.name;
+    head.append(title);
+    if (item.active) {
+      const activeBadge = document.createElement("span");
+      activeBadge.className = "proxy-badge is-active";
+      activeBadge.textContent = "当前生效";
+      head.append(activeBadge);
+    }
+    const kindBadge = document.createElement("span");
+    kindBadge.className = "proxy-badge";
+    kindBadge.textContent = item.kind === "subscription" ? "订阅" : "YAML";
+    head.append(kindBadge);
+    info.append(head);
+
+    const meta = document.createElement("div");
+    meta.className = "proxy-profile-meta";
+    const metaParts = [`${item.node_count || 0} 节点`, `${item.rule_count || 0} 规则`];
+    if (item.source_url_masked) metaParts.push(item.source_url_masked);
+    if (item.updated_at) metaParts.push(`更新于 ${formatDate(item.updated_at)}`);
+    meta.textContent = metaParts.join(" · ");
+    info.append(meta);
+    card.append(info);
+
+    const actions = document.createElement("div");
+    actions.className = "proxy-profile-actions";
+    if (!item.active) {
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "primary-button";
+      useBtn.textContent = "启用";
+      useBtn.onclick = async () => {
+        useBtn.disabled = true;
+        $("#proxy-profiles-status").textContent = `正在切换到「${item.name}」并热重载代理…`;
+        try {
+          await ensureAuthorizationSession();
+          const res = await api(`api/proxy-profiles/${encodeURIComponent(item.id)}/activate`, {
+            method: "POST",
+            body: "{}",
+            cache: "no-store",
+          });
+          renderProxyProfilesList(res.profiles);
+          if (res.proxy) renderDefaultProxyState(res.proxy);
+          $("#proxy-profiles-status").textContent = `已启用「${item.name}」，节点列表已同步更新。`;
+          toast(`已切换代理配置：${item.name}`);
+        } catch (error) {
+          $("#proxy-profiles-status").textContent = `切换失败：${error.message}`;
+          toast(error.message, "error");
+          useBtn.disabled = false;
+        }
+      };
+      actions.append(useBtn);
+    }
+    if (item.has_subscription_url) {
+      const syncBtn = document.createElement("button");
+      syncBtn.type = "button";
+      syncBtn.className = "secondary-button";
+      syncBtn.textContent = "同步订阅";
+      syncBtn.onclick = async () => {
+        syncBtn.disabled = true;
+        const prev = syncBtn.textContent;
+        syncBtn.textContent = "同步中…";
+        $("#proxy-profiles-status").textContent = `正在拉取「${item.name}」最新订阅…`;
+        try {
+          await ensureAuthorizationSession();
+          const res = await api(`api/proxy-profiles/${encodeURIComponent(item.id)}/sync`, {
+            method: "POST",
+            body: "{}",
+            cache: "no-store",
+          });
+          renderProxyProfilesList(res.profiles);
+          if (res.proxy) renderDefaultProxyState(res.proxy);
+          $("#proxy-profiles-status").textContent = `订阅「${item.name}」同步完成（${res.item.node_count} 节点）。`;
+          toast(`订阅同步成功：${item.name}`);
+        } catch (error) {
+          $("#proxy-profiles-status").textContent = `同步失败：${error.message}`;
+          toast(error.message, "error");
+        } finally {
+          syncBtn.textContent = prev;
+          syncBtn.disabled = false;
+        }
+      };
+      actions.append(syncBtn);
+    }
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "ghost-button";
+    editBtn.textContent = "编辑 YAML";
+    editBtn.onclick = async () => {
+      editBtn.disabled = true;
+      try {
+        await ensureAuthorizationSession();
+        const res = await api(`api/proxy-profiles/${encodeURIComponent(item.id)}/raw`, {
+          method: "POST",
+          body: "{}",
+          cache: "no-store",
+        });
+        setProxyEditorTab("yaml");
+        $("#proxy-yaml-edit-id").value = item.id;
+        $("#proxy-yaml-name").value = item.name;
+        $("#proxy-yaml-content").value = res.yaml || "";
+        $("#proxy-yaml-submit").textContent = "更新 YAML 配置";
+        $("#proxy-yaml-reset-btn").hidden = false;
+        $("#proxy-profiles-status").textContent = `正在编辑「${item.name}」。`;
+      } catch (error) {
+        toast(error.message, "error");
+      } finally {
+        editBtn.disabled = false;
+      }
+    };
+    actions.append(editBtn);
+
+    if (!item.active) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "ghost-button auth-delete-button";
+      delBtn.textContent = "删除";
+      delBtn.onclick = async () => {
+        delBtn.disabled = true;
+        try {
+          await ensureAuthorizationSession();
+          const res = await api(`api/proxy-profiles/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+            cache: "no-store",
+          });
+          renderProxyProfilesList(res.profiles);
+          toast(`已删除配置：${item.name}`);
+        } catch (error) {
+          toast(error.message, "error");
+          delBtn.disabled = false;
+        }
+      };
+      actions.append(delBtn);
+    }
+    card.append(actions);
+    container.append(card);
+  }
+}
+
+async function openProxyProfilesDialog() {
+  if (!proxyProfilesDialog) return;
+  $("#proxy-profiles-status").textContent = "";
+  resetYamlEditor();
+  setProxyEditorTab("sub");
+  if (!proxyProfilesDialog.open) proxyProfilesDialog.showModal();
+  try {
+    const data = await api("api/proxy-profiles");
+    renderProxyProfilesList(data);
+  } catch (error) {
+    $("#proxy-profiles-list").textContent = `读取配置失败：${error.message}`;
+  }
+}
+
+if ($("#auth-proxy-manage")) $("#auth-proxy-manage").onclick = openProxyProfilesDialog;
+if (proxyProfilesDialog) {
+  $("#proxy-profiles-close").onclick = () => proxyProfilesDialog.close();
+  for (const btn of $$(".proxy-editor-tab")) {
+    btn.onclick = () => setProxyEditorTab(btn.dataset.proxyEditorTab);
+  }
+  $("#proxy-yaml-reset-btn").onclick = resetYamlEditor;
+  $("#proxy-yaml-upload-btn").onclick = () => $("#proxy-yaml-file").click();
+  $("#proxy-yaml-file").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      $("#proxy-yaml-content").value = text;
+      if (!$("#proxy-yaml-name").value.trim()) {
+        $("#proxy-yaml-name").value = file.name.replace(/\.(ya?ml|txt)$/i, "");
+      }
+      $("#proxy-profiles-status").textContent = `已载入文件 ${file.name}，点击保存即可添加。`;
+    } catch (error) {
+      toast(`读取文件失败：${error.message}`, "error");
+    }
+  });
+  $("#proxy-sub-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = ($("#proxy-sub-url").value || "").trim();
+    const name = ($("#proxy-sub-name").value || "").trim();
+    const routeMode = $("#proxy-sub-route").value || "all_proxy";
+    const activate = Boolean($("#proxy-sub-activate").checked);
+    const btn = $("#proxy-sub-submit");
+    btn.disabled = true;
+    $("#proxy-profiles-status").textContent = "正在拉取订阅并解析节点…";
+    try {
+      await ensureAuthorizationSession();
+      const res = await api("api/proxy-profiles/subscription", {
+        method: "POST",
+        body: JSON.stringify({name, url, route_mode: routeMode, activate}),
+        cache: "no-store",
+      });
+      $("#proxy-sub-name").value = "";
+      $("#proxy-sub-url").value = "";
+      renderProxyProfilesList(res.profiles);
+      if (res.proxy) renderDefaultProxyState(res.proxy);
+      $("#proxy-profiles-status").textContent = `订阅「${res.item.name}」已保存（${res.item.node_count} 节点）。`;
+      toast(`已添加订阅：${res.item.name}`);
+    } catch (error) {
+      $("#proxy-profiles-status").textContent = `拉取订阅失败：${error.message}`;
+      toast(error.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#proxy-yaml-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const editId = ($("#proxy-yaml-edit-id").value || "").trim();
+    const name = ($("#proxy-yaml-name").value || "").trim();
+    const yamlText = $("#proxy-yaml-content").value || "";
+    const activate = Boolean($("#proxy-yaml-activate").checked);
+    const btn = $("#proxy-yaml-submit");
+    btn.disabled = true;
+    $("#proxy-profiles-status").textContent = "正在校验并保存 YAML 配置…";
+    try {
+      await ensureAuthorizationSession();
+      const res = editId
+        ? await api(`api/proxy-profiles/${encodeURIComponent(editId)}`, {
+            method: "PUT",
+            body: JSON.stringify({name, yaml: yamlText, activate}),
+            cache: "no-store",
+          })
+        : await api("api/proxy-profiles/yaml", {
+            method: "POST",
+            body: JSON.stringify({name, yaml: yamlText, activate}),
+            cache: "no-store",
+          });
+      resetYamlEditor();
+      renderProxyProfilesList(res.profiles);
+      if (res.proxy) renderDefaultProxyState(res.proxy);
+      $("#proxy-profiles-status").textContent = `YAML 配置「${res.item.name}」已保存。`;
+      toast(`已保存配置：${res.item.name}`);
+    } catch (error) {
+      $("#proxy-profiles-status").textContent = `保存失败：${error.message}`;
+      toast(error.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}

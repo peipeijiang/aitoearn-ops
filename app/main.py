@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import os
 import time
 import logging
 import secrets
@@ -10,8 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, Header, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -21,12 +23,14 @@ from .aitoearn import AiToEarnClient, AiToEarnError, normalize_tags
 from .config import settings
 from .db import (
     create_authorization_task,
+    delete_authorization_task,
     get_authorization_task,
     list_authorization_tasks,
     set_authorization_status,
     recover_authorization_tasks,
     retry_authorization_task,
     set_authorization_review,
+    update_authorization_attention,
     delete_draft,
     get_draft,
     get_draft_by_hash,
@@ -37,6 +41,17 @@ from .db import (
     utc_now,
 )
 from .auth_viewer import create_viewer_browser
+from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
+from .proxy_bridge import mask_proxy_label, parse_proxy_config
+from .proxy_profiles import (
+    create_subscription_profile,
+    delete_profile as delete_proxy_profile,
+    get_profile_yaml,
+    list_profiles as list_proxy_profiles,
+    render_runtime_config,
+    save_yaml_profile,
+    sync_subscription_profile,
+)
 from .media import commit_media, extract_video_frames, inspect_media, stage_upload
 
 
@@ -49,8 +64,271 @@ viewer_sessions: dict[str, dict[str, Any]] = {}
 viewer_issued: dict[str, float] = {}
 operator_sessions: set[str] = set()
 viewer_owners: dict[str, str] = {}
+pending_auto_credentials: dict[str, dict[str, str]] = {}
+retryable_auto_credentials: dict[str, dict[str, Any]] = {}
+task_proxy_configs: dict[str, dict[str, str]] = {}
+default_proxy_state: dict[str, Any] = {
+    "mode": "subscription",
+    "clash_mode": "rule",
+    "selected_node": "",
+    "active_group": "",
+    "custom_proxy": None,
+    "delays": {},
+}
+auto_queue: list[str] = []
+auto_worker_tasks: dict[str, asyncio.Task] = {}
 OPERATOR_COOKIE = "ops_operator_session"
-VIEWER_LIMIT = 2
+VIEWER_LIMIT = 10
+
+
+def _extract_delay(proxy_obj: Any) -> int | None:
+    if not isinstance(proxy_obj, dict):
+        return None
+    history = proxy_obj.get("history")
+    if isinstance(history, list) and history:
+        last = history[-1]
+        if isinstance(last, dict):
+            delay = last.get("delay")
+            if isinstance(delay, (int, float)) and delay > 0:
+                return int(delay)
+    return None
+
+
+def _pick_primary_selector_group(proxies: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    preferred_names = [
+        settings.proxy_group_name,
+        "节点选择",
+        "PROXY",
+        "Proxy",
+        "三毛机场",
+        "默认代理",
+    ]
+    for name in preferred_names:
+        if name and isinstance(proxies.get(name), dict):
+            obj = proxies[name]
+            if isinstance(obj.get("all"), list) and obj["all"]:
+                return name, obj
+    candidates: list[tuple[int, str, dict[str, Any]]] = []
+    for name, obj in proxies.items():
+        if name == "GLOBAL" or not isinstance(obj, dict):
+            continue
+        if obj.get("type") != "Selector":
+            continue
+        all_nodes = obj.get("all")
+        if not isinstance(all_nodes, list) or not all_nodes:
+            continue
+        non_builtin = [n for n in all_nodes if n not in {"DIRECT", "REJECT", "PASS"}]
+        if not non_builtin:
+            continue
+        candidates.append((len(non_builtin), str(name), obj))
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        _, chosen_name, chosen_obj = candidates[0]
+        return chosen_name, chosen_obj
+    global_obj = proxies.get("GLOBAL")
+    if isinstance(global_obj, dict) and isinstance(global_obj.get("all"), list) and global_obj["all"]:
+        return "GLOBAL", global_obj
+    return None
+
+
+async def _fetch_proxy_controller_group() -> dict[str, Any] | None:
+    base = settings.proxy_controller_base
+    if not base:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as http:
+            resp, cfg_resp = await asyncio.gather(
+                http.get(f"{base}/proxies"),
+                http.get(f"{base}/configs"),
+            )
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+            proxies = payload.get("proxies") if isinstance(payload, dict) else None
+            if not isinstance(proxies, dict):
+                return None
+            clash_mode = "rule"
+            if cfg_resp.status_code == 200:
+                cfg_data = cfg_resp.json()
+                if isinstance(cfg_data, dict):
+                    raw_mode = str(cfg_data.get("mode") or "rule").lower()
+                    if raw_mode in {"rule", "global", "direct"}:
+                        clash_mode = raw_mode
+            default_proxy_state["clash_mode"] = clash_mode
+            picked = _pick_primary_selector_group(proxies)
+            if picked is None:
+                return None
+            group_name, group_obj = picked
+            default_proxy_state["active_group"] = group_name
+            delays: dict[str, int] = {}
+            group_now: dict[str, str] = {}
+            for name in group_obj["all"]:
+                obj = proxies.get(name)
+                if not isinstance(obj, dict):
+                    continue
+                d = _extract_delay(obj)
+                if d is not None:
+                    delays[name] = d
+                elif isinstance(obj.get("now"), str) and obj["now"]:
+                    group_now[name] = obj["now"]
+                    child_delay = _extract_delay(proxies.get(obj["now"]))
+                    if child_delay is not None:
+                        delays[name] = child_delay
+            return {
+                "group_name": group_name,
+                "clash_mode": clash_mode,
+                "now": group_obj.get("now", ""),
+                "all": group_obj.get("all", []),
+                "delays": delays,
+                "group_now": group_now,
+            }
+    except Exception:
+        return None
+
+
+async def _resolve_active_controller_group() -> str:
+    group = default_proxy_state.get("active_group") or ""
+    if not group:
+        fetched = await _fetch_proxy_controller_group()
+        if fetched and fetched.get("group_name"):
+            group = str(fetched["group_name"])
+    return group or settings.proxy_group_name
+
+
+async def _test_proxy_controller_delays() -> dict[str, int]:
+    base = settings.proxy_controller_base
+    group = await _resolve_active_controller_group()
+    if not base or not group:
+        raise HTTPException(status_code=503, detail="未配置内网代理控制器")
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as http:
+            resp = await http.get(
+                f"{base}/group/{quote(group, safe='')}/delay",
+                params={"url": "https://www.tiktok.com/favicon.ico", "timeout": "5000"},
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=502, detail=f"节点测速失败（控制器返回 {resp.status_code}）")
+            data = resp.json()
+            if not isinstance(data, dict):
+                return {}
+            return {str(k): int(v) for k, v in data.items() if isinstance(v, (int, float)) and v > 0}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="无法连接内网代理控制器进行测速") from exc
+
+
+async def _select_proxy_controller_node(node_name: str) -> None:
+    base = settings.proxy_controller_base
+    group = await _resolve_active_controller_group()
+    if not base or not group:
+        raise HTTPException(status_code=503, detail="未配置内网代理控制器")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            resp = await http.put(
+                f"{base}/proxies/{quote(group, safe='')}",
+                json={"name": node_name},
+            )
+            if resp.status_code not in (200, 204):
+                raise HTTPException(status_code=422, detail=f"切换节点失败：代理控制器返回 {resp.status_code}")
+            if group != "GLOBAL":
+                # Keep GLOBAL group synced so switching to global mode uses the same selected node.
+                try:
+                    await http.put(f"{base}/proxies/GLOBAL", json={"name": node_name})
+                except Exception:
+                    pass
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="无法连接内网代理控制器") from exc
+
+
+async def _set_proxy_controller_mode(clash_mode: str) -> None:
+    base = settings.proxy_controller_base
+    if not base:
+        raise HTTPException(status_code=503, detail="未配置内网代理控制器")
+    clean = clash_mode.lower()
+    if clean not in {"rule", "global", "direct"}:
+        raise HTTPException(status_code=422, detail="不支持的代理模式")
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as http:
+            resp = await http.patch(f"{base}/configs", json={"mode": clean})
+            if resp.status_code not in (200, 204):
+                raise HTTPException(status_code=422, detail=f"切换代理模式失败（返回 {resp.status_code}）")
+            if clean == "global":
+                target = default_proxy_state.get("selected_node") or default_proxy_state.get("active_group") or ""
+                if target:
+                    try:
+                        await http.put(f"{base}/proxies/GLOBAL", json={"name": target})
+                    except Exception:
+                        pass
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="无法连接内网代理控制器") from exc
+    default_proxy_state["clash_mode"] = clean
+
+
+async def _reload_proxy_controller() -> None:
+    base = settings.proxy_controller_base
+    if not base:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as http:
+            resp = await http.put(
+                f"{base}/configs",
+                params={"force": "true"},
+                json={"path": "/root/.config/mihomo/config.yaml"},
+            )
+            if resp.status_code not in (200, 204):
+                detail = resp.text[:200] if resp.text else f"HTTP {resp.status_code}"
+                raise HTTPException(status_code=502, detail=f"代理热重载失败：{detail}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="无法通知代理核心重载配置") from exc
+    default_proxy_state["active_group"] = ""
+    default_proxy_state["selected_node"] = ""
+    default_proxy_state["delays"] = {}
+
+
+def _resolve_effective_proxy(explicit_proxy: dict[str, str] | None) -> tuple[dict[str, str] | None, str]:
+    """Priority: explicit per-task proxy > unified global proxy component."""
+    if explicit_proxy is not None:
+        return explicit_proxy, mask_proxy_label(explicit_proxy)
+    if default_proxy_state["mode"] == "custom" and default_proxy_state.get("custom_proxy"):
+        custom = dict(default_proxy_state["custom_proxy"])
+        return custom, f"统一 · {mask_proxy_label(custom)}"
+    selected = default_proxy_state.get("selected_node") or ""
+    if selected:
+        return None, f"统一 · {selected}"
+    return None, ""
+
+
+def scheduler_snapshot() -> dict[str, Any]:
+    info = compute_smart_concurrency(settings.viewer_limit)
+    info["active_browsers"] = len(viewer_sessions)
+    info["queued_auto_tasks"] = len(auto_queue)
+    return info
+
+
+def _drop_auto_state(task_id: str, *, clear_retryable: bool = False) -> None:
+    creds = pending_auto_credentials.pop(task_id, None)
+    if creds:
+        creds.clear()
+    proxy_cfg = task_proxy_configs.pop(task_id, None)
+    if proxy_cfg:
+        proxy_cfg.clear()
+    if clear_retryable:
+        saved = retryable_auto_credentials.pop(task_id, None)
+        if saved:
+            ep = saved.get("explicit_proxy")
+            if isinstance(ep, dict):
+                ep.clear()
+            saved.clear()
+    if task_id in auto_queue:
+        auto_queue[:] = [tid for tid in auto_queue if tid != task_id]
+
 
 async def close_viewer(task_id: str, status: str):
     session = viewer_sessions.get(task_id)
@@ -60,6 +338,11 @@ async def close_viewer(task_id: str, status: str):
     if session:
         session["closing"] = True
         session["ready"] = False
+    _drop_auto_state(task_id, clear_retryable=(status == "awaiting_review"))
+    worker = auto_worker_tasks.pop(task_id, None)
+    current = asyncio.current_task()
+    if worker and worker is not current and not worker.done():
+        worker.cancel()
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
     viewer_owners.pop(task_id, None)
@@ -76,19 +359,222 @@ async def close_viewer(task_id: str, status: str):
                     logger.warning("Failed to close authorization browser")
                 else:
                     viewer_sessions.pop(task_id, None)
+    schedule_auto_logins()
     return item
+
+
+async def finalize_auto_session_if_completed(task_id: str, session: dict[str, Any]) -> bool:
+    if session.get("closing") or session.get("finishing") or not session.get("ready"):
+        return False
+    upstream_id = session.get("upstream_session_id")
+    if not upstream_id:
+        return False
+    try:
+        result = await client.account_auth_session_status(upstream_id)
+    except Exception:
+        return False
+    if not isinstance(result, dict) or result.get("status") != "completed":
+        return False
+    if viewer_sessions.get(task_id) is not session or session.get("closing") or session.get("finishing"):
+        return False
+    item = get_authorization_task(settings.db_path, task_id)
+    if not item or item["status"] != "waiting":
+        return False
+    session["finishing"] = True
+    try:
+        reason = await review_authorization_evidence(result, upstream_id, item["expected_username"])
+    except Exception:
+        reason = "已收到授权完成信号，但无法获取完整账号信息，请人工核对"
+    if viewer_sessions.get(task_id) is not session or session.get("closing"):
+        return False
+    if not set_authorization_review(settings.db_path, task_id, item["attempt_count"], reason):
+        session["finishing"] = False
+        return False
+    await close_viewer(task_id, "awaiting_review")
+    return True
+
+
+async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
+    creds = pending_auto_credentials.pop(task_id, None)
+    try:
+        if not creds or session["closing"] or viewer_sessions.get(task_id) is not session:
+            if viewer_sessions.get(task_id) is session and not session["closing"]:
+                await close_viewer(task_id, "canceled")
+            return
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="logging_in",
+            attention_required=False,
+            attention_reason="正在启动隔离浏览器并加载 TikTok 登录页…",
+        )
+        async with session["startup_lock"]:
+            result = await client.start_account_auth()
+            session["upstream_session_id"] = result["sessionId"]
+            if viewer_sessions.get(task_id) is not session or session["closing"]:
+                raise RuntimeError("session closed")
+            proxy_cfg = task_proxy_configs.get(task_id)
+            if proxy_cfg is not None:
+                await session["browser"].start(result["url"], proxy=dict(proxy_cfg))
+            else:
+                await session["browser"].start(result["url"])
+            if viewer_sessions.get(task_id) is not session or session["closing"] or time.monotonic() - session["activity"] >= settings.viewer_idle_seconds:
+                raise RuntimeError("session expired")
+            session["ready"] = True
+            session["activity"] = time.monotonic()
+            set_authorization_status(settings.db_path, task_id, "waiting")
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="logging_in",
+            attention_required=False,
+            attention_reason="正在自动填入账号密码并提交登录…",
+        )
+        outcome: dict[str, str]
+        if hasattr(session["browser"], "attempt_auto_login"):
+            try:
+                async with session["input_lock"]:
+                    outcome = await session["browser"].attempt_auto_login(creds["login"], creds["password"])
+            except Exception as exc:
+                logger.warning("Auto login form fill interrupted for task %s: %s", task_id, type(exc).__name__)
+                outcome = {"state": "needs_human", "reason": "自动填表遇到异常，已保留浏览器画面，请打开画面手动登录"}
+        else:
+            outcome = {"state": "needs_human", "reason": "请打开画面完成登录和授权"}
+        creds.clear()
+        if viewer_sessions.get(task_id) is not session or session["closing"]:
+            return
+        session["activity"] = time.monotonic()
+        if await finalize_auto_session_if_completed(task_id, session):
+            return
+        if outcome.get("state") == "syncing":
+            session["syncing_since"] = time.monotonic()
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="syncing",
+                attention_required=False,
+                attention_reason=outcome.get("reason") or "已提交登录并跳转，正在自动同步状态…",
+            )
+        else:
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="needs_human",
+                attention_required=True,
+                attention_reason=outcome.get("reason") or "需要人工处理验证码或确认授权",
+            )
+    except asyncio.CancelledError:
+        if viewer_sessions.get(task_id) is session and not session["closing"]:
+            await close_viewer(task_id, "canceled")
+    except Exception as exc:
+        logger.warning("Auto login worker failed for task %s: %s", task_id, type(exc).__name__)
+        if viewer_sessions.get(task_id) is session and not session["closing"]:
+            if session.get("ready"):
+                update_authorization_attention(
+                    settings.db_path,
+                    task_id,
+                    auto_stage="needs_human",
+                    attention_required=True,
+                    attention_reason="自动登录执行异常，已保留画面，请打开画面手动操作",
+                )
+                return
+            status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
+            reason = "加载 TikTok 登录页超时，请检查代理后重试" if "timeout" in type(exc).__name__.lower() else "授权浏览器启动失败，请检查代理或网络后重试"
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="done",
+                attention_required=False,
+                attention_reason=reason,
+            )
+            await close_viewer(task_id, status)
+    finally:
+        if creds:
+            creds.clear()
+        if auto_worker_tasks.get(task_id) is asyncio.current_task():
+            auto_worker_tasks.pop(task_id, None)
+
+
+def schedule_auto_logins() -> int:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return 0
+    target = compute_smart_concurrency(settings.viewer_limit)["recommended"]
+    started = 0
+    while auto_queue and len(viewer_sessions) < target:
+        task_id = auto_queue.pop(0)
+        item = get_authorization_task(settings.db_path, task_id)
+        if not item or item["status"] != "pending" or task_id in viewer_sessions or task_id not in pending_auto_credentials:
+            _drop_auto_state(task_id)
+            continue
+        browser = create_viewer_browser()
+        now = time.monotonic()
+        viewer_issued[task_id] = now
+        session = {
+            "browser": browser,
+            "activity": now,
+            "ready": False,
+            "startup_lock": asyncio.Lock(),
+            "input_lock": asyncio.Lock(),
+            "close_lock": asyncio.Lock(),
+            "closing": False,
+            "finishing": False,
+            "auto_sync": True,
+        }
+        viewer_sessions[task_id] = session
+        auto_worker_tasks[task_id] = loop.create_task(run_auto_login_worker(task_id, session))
+        started += 1
+    return started
+
+
+async def _sync_active_viewers_once() -> None:
+    now = time.monotonic()
+    for task_id, session in list(viewer_sessions.items()):
+        if viewer_sessions.get(task_id) is not session:
+            continue
+        if not session.get("auto_sync") or not session.get("ready") or session.get("closing") or session.get("finishing"):
+            continue
+        completed = await finalize_auto_session_if_completed(task_id, session)
+        if completed:
+            continue
+        syncing_since = session.get("syncing_since")
+        if syncing_since and now - syncing_since >= 20:
+            session["syncing_since"] = None
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="needs_human",
+                attention_required=True,
+                attention_reason="授权状态尚未同步，请打开画面确认验证码或授权按钮",
+            )
+    if auto_queue:
+        schedule_auto_logins()
+
+
+async def sync_active_viewers():
+    while True:
+        await asyncio.sleep(3)
+        await _sync_active_viewers_once()
+
+
+async def _expire_idle_viewers_once() -> None:
+    now = time.monotonic()
+    for task_id, issued in list(viewer_issued.items()):
+        if viewer_issued.get(task_id) != issued:
+            continue
+        if task_id in auto_queue:
+            continue
+        session = viewer_sessions.get(task_id)
+        last = session["activity"] if session else issued
+        if now - last >= settings.viewer_idle_seconds:
+            await close_viewer(task_id, "expired")
+
 
 async def expire_viewers():
     while True:
         await asyncio.sleep(5)
-        now = time.monotonic()
-        for task_id, issued in list(viewer_issued.items()):
-            if viewer_issued.get(task_id) != issued:
-                continue
-            session = viewer_sessions.get(task_id)
-            last = session["activity"] if session else issued
-            if now - last >= settings.viewer_idle_seconds:
-                await close_viewer(task_id, "expired")
+        await _expire_idle_viewers_once()
 
 def require_viewer_origin(request: Request):
     configured = urlsplit(settings.public_base_url)
@@ -108,7 +594,8 @@ def require_capability(task_id: str, capability: str, operator: str):
     expected = viewer_capabilities.get(task_id)
     session = viewer_sessions.get(task_id)
     last = session["activity"] if session else viewer_issued.get(task_id, 0)
-    if not expected or viewer_owners.get(task_id) != operator or time.monotonic() - last >= settings.viewer_idle_seconds or not secrets.compare_digest(expected, capability):
+    expired = task_id not in auto_queue and time.monotonic() - last >= settings.viewer_idle_seconds
+    if not expected or viewer_owners.get(task_id) != operator or expired or not secrets.compare_digest(expected, capability):
         raise HTTPException(status_code=403, detail="无权访问授权环境")
 
 
@@ -124,11 +611,42 @@ async def lifespan(_: FastAPI):
     viewer_issued.clear()
     viewer_owners.clear()
     operator_sessions.clear()
+    pending_auto_credentials.clear()
+    retryable_auto_credentials.clear()
+    task_proxy_configs.clear()
+    default_proxy_state["mode"] = "subscription"
+    default_proxy_state["selected_node"] = ""
+    default_proxy_state["active_group"] = ""
+    default_proxy_state["custom_proxy"] = None
+    default_proxy_state["delays"] = {}
+    auto_queue.clear()
+    auto_worker_tasks.clear()
     cleanup = asyncio.create_task(expire_viewers())
+    syncer = asyncio.create_task(sync_active_viewers())
     try:
         yield
     finally:
         cleanup.cancel()
+        syncer.cancel()
+        for worker in list(auto_worker_tasks.values()):
+            worker.cancel()
+        auto_worker_tasks.clear()
+        for creds in pending_auto_credentials.values():
+            creds.clear()
+        pending_auto_credentials.clear()
+        for saved in retryable_auto_credentials.values():
+            ep = saved.get("explicit_proxy")
+            if isinstance(ep, dict):
+                ep.clear()
+            saved.clear()
+        retryable_auto_credentials.clear()
+        for proxy_cfg in task_proxy_configs.values():
+            proxy_cfg.clear()
+        task_proxy_configs.clear()
+        if isinstance(default_proxy_state.get("custom_proxy"), dict):
+            default_proxy_state["custom_proxy"].clear()
+        default_proxy_state["custom_proxy"] = None
+        auto_queue.clear()
         for task_id in list(viewer_sessions):
             await close_viewer(task_id, "expired")
         viewer_capabilities.clear()
@@ -144,6 +662,48 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 class AuthorizationTaskCreate(BaseModel):
     note: str = Field(default="", max_length=200)
     expected_username: str = Field(default="", max_length=24, pattern=r"^@?[A-Za-z0-9._]*$")
+    proxy_server: str = Field(default="", max_length=300)
+    proxy_username: str = Field(default="", max_length=160)
+    proxy_password: str = Field(default="", max_length=200)
+    proxy_domain: str = Field(default="", max_length=200)
+
+
+class BatchAutoLoginEntry(BaseModel):
+    login: str = Field(min_length=1, max_length=160)
+    password: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=200)
+    expected_username: str = Field(default="", max_length=24, pattern=r"^@?[A-Za-z0-9._]*$")
+    proxy: str = Field(default="", max_length=300)
+    proxy_username: str = Field(default="", max_length=160)
+    proxy_password: str = Field(default="", max_length=200)
+    proxy_domain: str = Field(default="", max_length=200)
+
+
+class BatchAutoLoginRequest(BaseModel):
+    entries: list[BatchAutoLoginEntry] = Field(min_length=1, max_length=MAX_BATCH_ROWS)
+
+
+class DefaultProxyUpdate(BaseModel):
+    mode: Literal["subscription", "custom"]
+    node: str = Field(default="", max_length=160)
+    clash_mode: Literal["", "rule", "global", "direct"] = ""
+    proxy_server: str = Field(default="", max_length=300)
+    proxy_username: str = Field(default="", max_length=160)
+    proxy_password: str = Field(default="", max_length=200)
+    proxy_domain: str = Field(default="", max_length=200)
+
+
+class SubscriptionProfileCreate(BaseModel):
+    name: str = Field(default="", max_length=120)
+    url: str = Field(min_length=8, max_length=2000)
+    route_mode: Literal["all_proxy", "full"] = "all_proxy"
+    activate: bool = True
+
+
+class YamlProfileSave(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    yaml: str = Field(min_length=1, max_length=5 * 1024 * 1024)
+    activate: bool = False
 
 
 class DraftPatch(BaseModel):
@@ -265,18 +825,419 @@ async def authorization_session(request: Request, response: Response):
     return {"ok": True}
 
 
+@app.post("/api/authorization-session/capabilities")
+async def authorization_session_capabilities(request: Request, response: Response) -> dict[str, Any]:
+    require_viewer_origin(request)
+    operator = require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    now = time.monotonic()
+    owned: dict[str, str] = {}
+    for task_id, owner in list(viewer_owners.items()):
+        if owner != operator:
+            continue
+        cap = viewer_capabilities.get(task_id)
+        if not cap:
+            continue
+        session = viewer_sessions.get(task_id)
+        last = session["activity"] if session else viewer_issued.get(task_id, 0)
+        if task_id in auto_queue or now - last < settings.viewer_idle_seconds:
+            owned[task_id] = cap
+    return {"capabilities": owned}
+
+
+@app.get("/api/authorization-proxy")
+async def get_authorization_proxy() -> dict[str, Any]:
+    group = await _fetch_proxy_controller_group()
+    nodes = [str(n) for n in group.get("all", [])] if group else []
+    controller_now = str(group.get("now") or "") if group else ""
+    active_group = str(group.get("group_name") or "") if group else ""
+    clash_mode = str((group.get("clash_mode") if group else "") or default_proxy_state.get("clash_mode") or "rule").lower()
+    group_now = dict(group.get("group_now") or {}) if group else {}
+    delays: dict[str, int] = dict(default_proxy_state.get("delays") or {})
+    if group and isinstance(group.get("delays"), dict):
+        for k, v in group["delays"].items():
+            if isinstance(v, (int, float)) and v > 0:
+                delays[str(k)] = int(v)
+    for grp_name, child_name in group_now.items():
+        if grp_name not in delays and child_name in delays:
+            delays[grp_name] = delays[child_name]
+    if controller_now:
+        default_proxy_state["selected_node"] = controller_now
+    custom = default_proxy_state.get("custom_proxy")
+    custom_label = mask_proxy_label(custom) if isinstance(custom, dict) else ""
+    selected_name = controller_now or default_proxy_state.get("selected_node") or ""
+    selected_delay = delays.get(selected_name) if default_proxy_state["mode"] == "subscription" else None
+    profiles_snap = list_proxy_profiles(settings.proxy_config_dir)
+    active_profile = next((p for p in profiles_snap["items"] if p.get("active")), None)
+    mode_zh = {"rule": "规则", "global": "全局", "direct": "直连"}.get(clash_mode, "规则")
+    active_label = (
+        f"自定义 · {custom_label}"
+        if default_proxy_state["mode"] == "custom" and custom_label
+        else (f"直连模式" if clash_mode == "direct" else (f"{mode_zh} · {selected_name}" if selected_name else "默认规则代理"))
+    )
+    return {
+        "mode": default_proxy_state["mode"],
+        "clash_mode": clash_mode,
+        "controller_available": group is not None,
+        "active_group": active_group,
+        "selected_node": selected_name,
+        "selected_delay_ms": selected_delay,
+        "nodes": nodes,
+        "delays": delays,
+        "group_now": group_now,
+        "profiles_available": profiles_snap["available"],
+        "active_profile_id": profiles_snap["active_id"],
+        "active_profile_name": active_profile["name"] if active_profile else "",
+        "profiles": profiles_snap["items"],
+        "custom_proxy_label": custom_label,
+        "custom_proxy_server": custom.get("server", "") if isinstance(custom, dict) else "",
+        "custom_proxy_domain": custom.get("domain_pattern", "") if isinstance(custom, dict) else "",
+        "custom_proxy_has_auth": bool(custom.get("username") or custom.get("password")) if isinstance(custom, dict) else False,
+        "active_label": active_label,
+    }
+
+
+def _require_proxy_dir() -> Path:
+    if not settings.proxy_config_dir.is_dir():
+        raise HTTPException(status_code=503, detail="未挂载代理配置目录，无法管理 YAML 档案")
+    return settings.proxy_config_dir
+
+
+@app.get("/api/proxy-profiles")
+async def api_list_proxy_profiles() -> dict[str, Any]:
+    return list_proxy_profiles(settings.proxy_config_dir)
+
+
+@app.post("/api/proxy-profiles/{profile_id}/raw")
+async def api_get_proxy_profile_raw(profile_id: str, request: Request, response: Response) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item, content = get_profile_yaml(proxy_dir, profile_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"item": item, "yaml": content}
+
+
+@app.post("/api/proxy-profiles/subscription", status_code=201)
+async def api_create_subscription_profile(
+    payload: SubscriptionProfileCreate,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item = await create_subscription_profile(
+            proxy_dir,
+            payload.name,
+            payload.url,
+            route_mode=payload.route_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.activate:
+        item, _ = render_runtime_config(proxy_dir, item["id"])
+        await _reload_proxy_controller()
+        default_proxy_state["mode"] = "subscription"
+    return {
+        "item": item,
+        "profiles": list_proxy_profiles(proxy_dir),
+        "proxy": await get_authorization_proxy(),
+    }
+
+
+@app.post("/api/proxy-profiles/yaml", status_code=201)
+async def api_create_yaml_profile(
+    payload: YamlProfileSave,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item = save_yaml_profile(proxy_dir, payload.name, payload.yaml)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.activate:
+        item, _ = render_runtime_config(proxy_dir, item["id"])
+        await _reload_proxy_controller()
+        default_proxy_state["mode"] = "subscription"
+    return {
+        "item": item,
+        "profiles": list_proxy_profiles(proxy_dir),
+        "proxy": await get_authorization_proxy(),
+    }
+
+
+@app.put("/api/proxy-profiles/{profile_id}")
+async def api_update_yaml_profile(
+    profile_id: str,
+    payload: YamlProfileSave,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item = save_yaml_profile(proxy_dir, payload.name, payload.yaml, profile_id=profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if item.get("active") or payload.activate:
+        item, _ = render_runtime_config(proxy_dir, item["id"])
+        await _reload_proxy_controller()
+        default_proxy_state["mode"] = "subscription"
+    return {
+        "item": item,
+        "profiles": list_proxy_profiles(proxy_dir),
+        "proxy": await get_authorization_proxy(),
+    }
+
+
+@app.post("/api/proxy-profiles/{profile_id}/sync")
+async def api_sync_subscription_profile(
+    profile_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item, is_active = await sync_subscription_profile(proxy_dir, profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if is_active:
+        item, _ = render_runtime_config(proxy_dir, profile_id)
+        await _reload_proxy_controller()
+    return {
+        "item": item,
+        "profiles": list_proxy_profiles(proxy_dir),
+        "proxy": await get_authorization_proxy(),
+    }
+
+
+@app.post("/api/proxy-profiles/{profile_id}/activate")
+async def api_activate_proxy_profile(
+    profile_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        item, _ = render_runtime_config(proxy_dir, profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await _reload_proxy_controller()
+    default_proxy_state["mode"] = "subscription"
+    return {
+        "item": item,
+        "profiles": list_proxy_profiles(proxy_dir),
+        "proxy": await get_authorization_proxy(),
+    }
+
+
+@app.delete("/api/proxy-profiles/{profile_id}")
+async def api_delete_proxy_profile(
+    profile_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    proxy_dir = _require_proxy_dir()
+    try:
+        delete_proxy_profile(proxy_dir, profile_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "profiles": list_proxy_profiles(proxy_dir)}
+
+
+@app.post("/api/authorization-proxy/test")
+async def test_authorization_proxy_delays(request: Request, response: Response) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    delays = await _test_proxy_controller_delays()
+    default_proxy_state["delays"] = delays
+    payload = await get_authorization_proxy()
+    payload["tested_count"] = len(delays)
+    return payload
+
+
+@app.put("/api/authorization-proxy")
+async def update_authorization_proxy(
+    payload: DefaultProxyUpdate,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if payload.mode == "subscription":
+        if payload.node.strip():
+            await _select_proxy_controller_node(payload.node.strip())
+            default_proxy_state["selected_node"] = payload.node.strip()
+        if payload.clash_mode:
+            await _set_proxy_controller_mode(payload.clash_mode)
+        if isinstance(default_proxy_state.get("custom_proxy"), dict):
+            default_proxy_state["custom_proxy"].clear()
+        default_proxy_state["custom_proxy"] = None
+        default_proxy_state["mode"] = "subscription"
+    else:
+        try:
+            cfg = parse_proxy_config(
+                payload.proxy_server,
+                payload.proxy_username,
+                payload.proxy_password,
+                payload.proxy_domain,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if cfg is None:
+            raise HTTPException(status_code=422, detail="请填写自定义代理地址")
+        if isinstance(default_proxy_state.get("custom_proxy"), dict):
+            default_proxy_state["custom_proxy"].clear()
+        default_proxy_state["custom_proxy"] = cfg
+        default_proxy_state["mode"] = "custom"
+    return await get_authorization_proxy()
+
+
 @app.post("/api/authorization-tasks", status_code=201)
 async def create_auth_task(payload: AuthorizationTaskCreate, request: Request, response: Response) -> dict[str, Any]:
     require_viewer_origin(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     operator = require_operator_session(request)
-    item = create_authorization_task(settings.db_path, str(uuid4()), payload.note.strip(), payload.expected_username.lstrip("@"))
+    try:
+        explicit_proxy = parse_proxy_config(
+            payload.proxy_server,
+            payload.proxy_username,
+            payload.proxy_password,
+            payload.proxy_domain,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
+    task_id = str(uuid4())
+    item = create_authorization_task(
+        settings.db_path,
+        task_id,
+        payload.note.strip(),
+        payload.expected_username.lstrip("@"),
+        proxy_label=proxy_label,
+    )
+    if effective_proxy is not None:
+        task_proxy_configs[task_id] = effective_proxy
     capability = secrets.token_urlsafe(32)
     viewer_capabilities[item["id"]] = capability
     viewer_owners[item["id"]] = operator
     viewer_issued[item["id"]] = time.monotonic()
     return {"item": item, "viewer_capability": capability}
+
+
+@app.post("/api/authorization-tasks/parse-document")
+async def parse_auth_document(
+    request: Request,
+    response: Response,
+    file: Annotated[UploadFile, File()],
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    content = await file.read()
+    try:
+        rows = parse_account_document(file.filename or "accounts.csv", content)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"rows": rows}
+
+
+@app.post("/api/authorization-tasks/batch-auto", status_code=201)
+async def batch_auto_authorization(
+    payload: BatchAutoLoginRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    require_viewer_origin(request)
+    operator = require_operator_session(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    created_items: list[dict[str, Any]] = []
+    parsed_entries: list[tuple[str, str, str, str, dict[str, str] | None]] = []
+    for idx, entry in enumerate(payload.entries, start=1):
+        login = entry.login.strip()
+        password = entry.password
+        if not login or not password:
+            continue
+        try:
+            explicit_proxy = parse_proxy_config(
+                entry.proxy,
+                entry.proxy_username,
+                entry.proxy_password,
+                entry.proxy_domain,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"第 {idx} 行代理配置无效：{exc}") from exc
+        note = entry.note.strip() or login[:200]
+        expected = entry.expected_username.strip().lstrip("@")
+        parsed_entries.append((login, password, note, expected, explicit_proxy))
+    if not parsed_entries:
+        raise HTTPException(status_code=422, detail="请至少填写一行有效的账号和密码")
+    for login, password, note, expected, explicit_proxy in parsed_entries:
+        effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
+        task_id = str(uuid4())
+        item = create_authorization_task(
+            settings.db_path,
+            task_id,
+            note,
+            expected,
+            auto_stage="queued",
+            attention_reason="排队等待空闲并发槽位…",
+            proxy_label=proxy_label,
+        )
+        capability = secrets.token_urlsafe(32)
+        viewer_capabilities[task_id] = capability
+        viewer_owners[task_id] = operator
+        viewer_issued[task_id] = time.monotonic()
+        # Keep credentials strictly in volatile RAM until form fill completes.
+        pending_auto_credentials[task_id] = {"login": login, "password": password}
+        retryable_auto_credentials[task_id] = {
+            "login": login,
+            "password": password,
+            "explicit_proxy": dict(explicit_proxy) if explicit_proxy is not None else None,
+        }
+        if effective_proxy is not None:
+            task_proxy_configs[task_id] = effective_proxy
+        auto_queue.append(task_id)
+        created_items.append({"item": item, "viewer_capability": capability})
+    schedule_auto_logins()
+    return {"items": created_items, "scheduler": scheduler_snapshot()}
 
 
 @app.post("/api/authorization-tasks/{task_id}/start")
@@ -286,10 +1247,10 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     item = get_authorization_task(settings.db_path, task_id)
     if not item or item["status"] != "pending" or task_id in viewer_sessions:
         raise HTTPException(status_code=409, detail="任务不可启动")
-    if len(viewer_sessions) >= VIEWER_LIMIT:
+    if len(viewer_sessions) >= settings.viewer_limit:
         raise HTTPException(status_code=429, detail="授权环境已达并发上限")
     browser = create_viewer_browser()
-    session = {"browser": browser, "activity": time.monotonic(), "ready": False, "startup_lock": asyncio.Lock(), "input_lock": asyncio.Lock(), "close_lock": asyncio.Lock(), "closing": False}
+    session = {"browser": browser, "activity": time.monotonic(), "ready": False, "startup_lock": asyncio.Lock(), "input_lock": asyncio.Lock(), "close_lock": asyncio.Lock(), "closing": False, "finishing": False, "auto_sync": False}
     viewer_sessions[task_id] = session
     try:
         async with session["startup_lock"]:
@@ -297,7 +1258,11 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
             session["upstream_session_id"] = result["sessionId"]
             if viewer_sessions.get(task_id) is not session or session["closing"]:
                 raise RuntimeError("session closed")
-            await browser.start(result["url"])
+            proxy_cfg = task_proxy_configs.get(task_id)
+            if proxy_cfg is not None:
+                await browser.start(result["url"], proxy=dict(proxy_cfg))
+            else:
+                await browser.start(result["url"])
             if viewer_sessions.get(task_id) is not session or session["closing"] or time.monotonic() - session["activity"] >= settings.viewer_idle_seconds:
                 raise RuntimeError("session expired")
             session["ready"] = True
@@ -320,16 +1285,49 @@ async def retry_authorization(task_id: str, request: Request, response: Response
     operator = require_operator_session(request)
     if task_id in viewer_sessions:
         raise HTTPException(status_code=409, detail="授权环境尚未关闭")
-    item = retry_authorization_task(settings.db_path, task_id)
-    if item is None:
-        raise HTTPException(status_code=409, detail="任务不可重试")
+    saved = retryable_auto_credentials.get(task_id)
+    auto_restarted = False
+    if saved:
+        explicit_proxy = dict(saved["explicit_proxy"]) if isinstance(saved.get("explicit_proxy"), dict) else None
+        effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
+        item = retry_authorization_task(
+            settings.db_path,
+            task_id,
+            auto_stage="queued",
+            attention_reason="排队等待空闲并发槽位…",
+            proxy_label=proxy_label,
+        )
+        if item is None:
+            raise HTTPException(status_code=409, detail="任务不可重试")
+        pending_auto_credentials[task_id] = {
+            "login": saved["login"],
+            "password": saved["password"],
+        }
+        if effective_proxy is not None:
+            task_proxy_configs[task_id] = effective_proxy
+        else:
+            task_proxy_configs.pop(task_id, None)
+        if task_id not in auto_queue:
+            auto_queue.append(task_id)
+        auto_restarted = True
+    else:
+        effective_proxy, proxy_label = _resolve_effective_proxy(None)
+        item = retry_authorization_task(settings.db_path, task_id, proxy_label=proxy_label)
+        if item is None:
+            raise HTTPException(status_code=409, detail="任务不可重试")
+        if effective_proxy is not None:
+            task_proxy_configs[task_id] = effective_proxy
+        else:
+            task_proxy_configs.pop(task_id, None)
     capability = secrets.token_urlsafe(32)
     viewer_capabilities[task_id] = capability
     viewer_owners[task_id] = operator
     viewer_issued[task_id] = time.monotonic()
+    if auto_restarted:
+        schedule_auto_logins()
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return {"item": item, "viewer_capability": capability}
+    return {"item": item, "viewer_capability": capability, "auto_restarted": auto_restarted}
 
 
 def require_viewer(task_id: str, capability: str, operator: str):
@@ -385,6 +1383,7 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
         require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     item = get_authorization_task(settings.db_path, task_id)
     attempt = item["attempt_count"]
+    session["finishing"] = True
     try:
         result = await client.account_auth_session_status(session["upstream_session_id"])
         reason = await review_authorization_evidence(result, session["upstream_session_id"], item["expected_username"])
@@ -392,8 +1391,13 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
         reason = "无法获取授权状态或账号信息"
     if viewer_sessions.get(task_id) is not session:
         raise HTTPException(status_code=409, detail="授权尝试已结束")
-    require_viewer(task_id, x_viewer_capability, require_operator_session(request))
+    try:
+        require_viewer(task_id, x_viewer_capability, require_operator_session(request))
+    except HTTPException:
+        session["finishing"] = False
+        raise
     if not set_authorization_review(settings.db_path, task_id, attempt, reason):
+        session["finishing"] = False
         raise HTTPException(status_code=409, detail="授权尝试已结束")
     return {"item": await close_viewer(task_id, "awaiting_review")}
 
@@ -426,9 +1430,9 @@ async def review_authorization_evidence(result: Any, session_id: str, expected: 
     identity = f"@{username[:64]}" if isinstance(username, str) and username else "用户名未知"
     if isinstance(uid, str) and uid:
         identity += f"，平台 UID：{uid[:128]}"
-    if not expected or not isinstance(username, str) or not username or username.casefold() != expected.casefold():
+    if expected and (not isinstance(username, str) or not username or username.casefold() != expected.casefold()):
         return f"候选账号 {identity}；预期用户名缺失或与本地账号不符"
-    if sum(1 for x in accounts if x.get("type") == "tiktok" and isinstance(x.get("account"), str) and x["account"].casefold() == username.casefold()) != 1:
+    if isinstance(username, str) and username and sum(1 for x in accounts if x.get("type") == "tiktok" and isinstance(x.get("account"), str) and x["account"].casefold() == username.casefold()) != 1:
         return "本地用户名存在冲突"
     auth_status = await client.account_auth_status(account["id"])
     if not isinstance(auth_status, dict) or type(auth_status.get("status")) is not int or auth_status["status"] != 1:
@@ -439,15 +1443,44 @@ async def review_authorization_evidence(result: Any, session_id: str, expected: 
 @app.post("/api/authorization-tasks/{task_id}/cancel")
 async def cancel_authorization(task_id: str, request: Request, x_viewer_capability: str = Header(default="")):
     require_viewer_origin(request)
-    require_capability(task_id, x_viewer_capability, require_operator_session(request))
-    if task_id in viewer_sessions and not viewer_sessions[task_id]["ready"]:
+    operator = require_operator_session(request)
+    if x_viewer_capability:
+        require_capability(task_id, x_viewer_capability, operator)
+    elif task_id in viewer_owners and viewer_owners.get(task_id) != operator:
+        # Allow terminating orphaned sessions from a closed tab, while keeping
+        # active viewer screens protected by capability + session binding.
+        pass
+    item = get_authorization_task(settings.db_path, task_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="授权任务不存在")
+    if task_id in viewer_sessions and not viewer_sessions[task_id]["ready"] and not viewer_sessions[task_id].get("auto_sync"):
         raise HTTPException(status_code=409, detail="授权环境正在启动")
     return {"item": await close_viewer(task_id, "canceled")}
 
 
+@app.delete("/api/authorization-tasks/{task_id}")
+async def remove_authorization_task(task_id: str, request: Request):
+    require_viewer_origin(request)
+    require_operator_session(request)
+    item = get_authorization_task(settings.db_path, task_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="授权任务不存在")
+    if task_id in viewer_sessions or item["status"] in ("pending", "waiting"):
+        await close_viewer(task_id, "canceled")
+    _drop_auto_state(task_id, clear_retryable=True)
+    delete_authorization_task(settings.db_path, task_id)
+    return {"ok": True}
+
+
 @app.get("/api/authorization-tasks")
 async def authorization_tasks() -> dict[str, Any]:
-    return {"items": list_authorization_tasks(settings.db_path)}
+    queue_positions = {tid: idx for idx, tid in enumerate(auto_queue, start=1)}
+    items = list_authorization_tasks(settings.db_path)
+    for item in items:
+        pos = queue_positions.get(item["id"])
+        if pos is not None:
+            item["queue_position"] = pos
+    return {"items": items, "scheduler": scheduler_snapshot()}
 
 
 @app.get("/api/authorization-tasks/{task_id}")
