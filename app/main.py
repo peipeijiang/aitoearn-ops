@@ -472,8 +472,11 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             try:
                 async with session["input_lock"]:
                     two_factor_secret = creds.get("two_factor_secret", "")
-                    outcome = await session["browser"].attempt_auto_login(
-                        creds["login"], creds["password"], two_factor_secret=two_factor_secret
+                    outcome = await asyncio.wait_for(
+                        session["browser"].attempt_auto_login(
+                            creds["login"], creds["password"], two_factor_secret=two_factor_secret
+                        ),
+                        timeout=120,
                     )
             except Exception as exc:
                 logger.warning("Auto login form fill interrupted for task %s: %s", task_id, type(exc).__name__)
@@ -1421,8 +1424,22 @@ async def auto_login_authorization(
 async def retry_authorization(task_id: str, request: Request, response: Response):
     require_viewer_origin(request)
     operator = require_operator_session(request)
+    # A previous attempt can leave a stuck viewer/worker behind.  For a task
+    # that is already expired/failed/canceled, retry should reclaim it instead
+    # of refusing with "授权环境尚未关闭".  An actively waiting viewer stays
+    # protected: the operator must close it first.
     if task_id in viewer_sessions:
-        raise HTTPException(status_code=409, detail="授权环境尚未关闭")
+        current = get_authorization_task(settings.db_path, task_id)
+        if current and (
+            current["status"] in ("expired", "failed", "canceled")
+            or current.get("attention_required")
+        ):
+            try:
+                await asyncio.wait_for(close_viewer(task_id, "canceled"), timeout=25)
+            except asyncio.TimeoutError:
+                raise HTTPException(status_code=409, detail="授权环境关闭超时，请稍后再试") from None
+        if task_id in viewer_sessions:
+            raise HTTPException(status_code=409, detail="授权环境尚未关闭")
     saved = retryable_auto_credentials.get(task_id) or _load_task_credentials(task_id)
     auto_restarted = False
     if saved:

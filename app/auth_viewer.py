@@ -4,6 +4,7 @@ import logging
 import os
 import random
 import re
+import time
 from urllib.parse import urlsplit
 
 from .browser_profile import BrowserProfile, build_profile
@@ -210,25 +211,26 @@ class ViewerBrowser:
     async def inspect_auth_state(self, *, check_code_challenge: bool = False) -> dict[str, str]:
         page = self.page()
         url = (page.url or '').lower()
+        try:
+            body_text = (await page.inner_text('body', timeout=1500) or '')[:3000]
+        except Exception:
+            body_text = ''
+        lowered = body_text.lower()
+        # Read the page text BEFORE looking for captcha iframes.  TikTok's
+        # consent page can keep a hidden verification iframe / stale
+        # "2-step verification" node in the DOM; checking it first pins a
+        # completed consent screen as needs_human.
+        if any(keyword in lowered for keyword in (
+            'wants to access your', 'would like to access', 'would like to:',
+            'access your tiktok account', '授权访问', '想要访问你的', '请求访问',
+        )):
+            return {'state': 'authorize', 'reason': '已进入授权确认页'}
         for selector in _CAPTCHA_SELECTORS:
             try:
                 if await page.locator(selector).first.is_visible(timeout=200):
                     return {'state': 'needs_human', 'reason': '检测到验证码或安全验证，请打开画面手动完成'}
             except Exception:
                 continue
-        try:
-            body_text = (await page.inner_text('body', timeout=1500) or '')[:3000]
-        except Exception:
-            body_text = ''
-        lowered = body_text.lower()
-        # TikTok's OAuth consent page embeds hidden navigation text such as
-        # "2-step verification".  Recognize the consent screen first, otherwise
-        # that hidden text is misread as a live challenge and the task is pinned.
-        if any(keyword in lowered for keyword in (
-            'wants to access your', 'would like to access', 'access your tiktok account',
-            'by continuing, you agree', '授权访问', '想要访问你的', '请求访问',
-        )):
-            return {'state': 'authorize', 'reason': '已进入授权确认页'}
         if any(keyword in lowered for keyword in _CAPTCHA_KEYWORDS):
             return {'state': 'needs_human', 'reason': '检测到验证码或二次验证，请打开画面手动完成'}
         if check_code_challenge and any(keyword in lowered for keyword in _POST_SUBMIT_CODE_KEYWORDS):
@@ -353,6 +355,22 @@ class ViewerBrowser:
         role=button variants exist.  Prefer an exact accessible name, then
         selector matching, then a trusted mouse click on the visible box.
         """
+        # Consent buttons can sit below the fold.  Scroll the exact button
+        # into view first; a trusted mouse click outside the viewport is a
+        # no-op and was the reason the page stayed on the consent screen.
+        try:
+            await page.evaluate("""() => {
+                const wanted = new Set(['continue', 'authorize', 'allow', 'agree', '授权', '同意', '确认']);
+                const nodes = Array.from(document.querySelectorAll('button, [role="button"]'));
+                for (const node of nodes) {
+                    if (!wanted.has((node.innerText || '').trim().toLowerCase())) continue;
+                    node.scrollIntoView({block: 'center', inline: 'center'});
+                    return;
+                }
+            }""")
+            await asyncio.sleep(0.35)
+        except Exception:
+            pass
         # The final OAuth button is "Continue"; try it first, then the older
         # Authorize/Allow labels some TikTok variants use.
         for label in ('Continue', 'Authorize', 'Allow', 'Agree', '授权', '同意', '确认'):
@@ -371,20 +389,20 @@ class ViewerBrowser:
             except Exception:
                 continue
         if await self._human_click_first_visible(page, (
-            'button:has-text("Continue")',
-            'button:has-text("Authorize and continue")',
-            'button:has-text("Authorize")',
-            'button:has-text("Allow")',
-            'button:has-text("Agree")',
-            'button:has-text("授权并继续")',
-            'button:has-text("授权")',
-            'button:has-text("同意")',
-            'button:has-text("确认")',
-            'button:has-text("继续")',
-            '[role="button"]:has-text("Authorize")',
-            '[role="button"]:has-text("Allow")',
-            '[role="button"]:has-text("Continue")',
-            '[role="button"]:has-text("允许")',
+            'button:text-is("Continue")',
+            'button:text-is("Authorize and continue")',
+            'button:text-is("Authorize")',
+            'button:text-is("Allow")',
+            'button:text-is("Agree")',
+            'button:text-is("授权并继续")',
+            'button:text-is("授权")',
+            'button:text-is("同意")',
+            'button:text-is("确认")',
+            'button:text-is("继续")',
+            '[role="button"]:text-is("Authorize")',
+            '[role="button"]:text-is("Allow")',
+            '[role="button"]:text-is("Continue")',
+            '[role="button"]:text-is("允许")',
         ), timeout=700):
             return True
         try:
@@ -394,6 +412,7 @@ class ViewerBrowser:
                 for (const node of nodes) {
                     const text = (node.innerText || node.value || '').trim().toLowerCase();
                     if (!wanted.has(text)) continue;
+                    node.scrollIntoView({block: 'center', inline: 'center'});
                     const rect = node.getBoundingClientRect();
                     if (rect.width < 20 || rect.height < 12) continue;
                     return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
@@ -591,6 +610,41 @@ class ViewerBrowser:
         except Exception:
             return False
 
+    async def _complete_authorize(self, page) -> dict[str, str]:
+        """Click the consent button and wait for the OAuth redirect."""
+        clicked = await self._click_authorize(page)
+        js_clicked = False
+        for _ in range(10):
+            await asyncio.sleep(1.0)
+            after = await self.inspect_auth_state(check_code_challenge=True)
+            if after['state'] in {'syncing', 'needs_human'}:
+                return after
+            if after['state'] != 'authorize':
+                break
+            # The first click can land before the button is wired; retry once
+            # while the consent screen is still visible.
+            if clicked:
+                clicked = False
+                await self._click_authorize(page)
+                continue
+            # Mouse clicks can be swallowed by a transparent consent overlay
+            # and by TikTok's own click handler.  A DOM click on the exact
+            # Continue button still goes through the React handler.
+            if not js_clicked:
+                js_clicked = True
+                try:
+                    await page.evaluate("""() => {
+                        const nodes = Array.from(document.querySelectorAll('button, [role="button"]'));
+                        const btn = nodes.find((n) => (n.innerText || '').trim().toLowerCase() === 'continue' && !n.disabled);
+                        if (!btn) return false;
+                        btn.scrollIntoView({block: 'center', inline: 'center'});
+                        btn.click();
+                        return true;
+                    }""")
+                except Exception:
+                    pass
+        return {'state': 'needs_human', 'reason': '已进入授权确认页，请打开画面完成确认'}
+
     async def attempt_auto_login(
         self,
         login: str,
@@ -611,12 +665,7 @@ class ViewerBrowser:
                 if state['state'] in {'needs_human', 'syncing'}:
                     return state
                 if state['state'] == 'authorize':
-                    await self._click_authorize(page)
-                    await asyncio.sleep(2.0)
-                    after = await self.inspect_auth_state()
-                    if after['state'] == 'syncing':
-                        return after
-                    return {'state': 'needs_human', 'reason': '已进入授权确认页，请打开画面完成确认'}
+                    return await self._complete_authorize(page)
                 pwd = await self._find_real_password_input(page, timeout=250)
                 if pwd is not None:
                     break
@@ -692,6 +741,7 @@ class ViewerBrowser:
 
         # Observe post-submit outcome without bypassing any verification.
         otp_attempts = 0
+        last_otp_code = ''
         for _ in range(12):
             await asyncio.sleep(1.0)
             state = await self.inspect_auth_state(check_code_challenge=True)
@@ -707,33 +757,29 @@ class ViewerBrowser:
                     and otp_attempts < 2
                     and await self._page_supports_totp(page)
                 ):
+                    # A rejected code is usually a code from the previous
+                    # 30-second window (or one TikTok has already consumed).
+                    # Wait for the next window and fill a genuinely new code;
+                    # retrying the same six digits only burns attempts.
+                    if last_otp_code:
+                        await asyncio.sleep(min(max(1.0, 30.0 - (time.time() % 30.0) + 1.2), 32.0))
                     try:
-                        await self._fill_otp(page, otp_input, two_factor_secret)
+                        last_otp_code = await self._fill_otp(page, otp_input, two_factor_secret)
                     except Exception:
-                        return {'state': 'needs_human', 'reason': '2FA 验证码自动填写失败，请打开画面手动输入'}
+                        # A click/timeout here often happens after TikTok has
+                        # already accepted the code and started navigating.
+                        # Keep observing instead of pinning the task; the next
+                        # iteration sees the consent screen if it advanced.
+                        await asyncio.sleep(2.0)
+                        continue
                     otp_attempts += 1
-                    await asyncio.sleep(2.0)
+                    await asyncio.sleep(2.5)
                     continue
                 return state
             if state['state'] == 'syncing':
                 return state
             if state['state'] == 'authorize':
-                clicked = await self._click_authorize(page)
-                for _ in range(10):
-                    await asyncio.sleep(1.0)
-                    after = await self.inspect_auth_state(check_code_challenge=True)
-                    if after['state'] == 'syncing':
-                        return after
-                    if after['state'] == 'needs_human':
-                        return after
-                    if after['state'] != 'authorize':
-                        break
-                    # The first click can land before the button is wired;
-                    # retry once while the consent screen is still visible.
-                    if clicked:
-                        clicked = False
-                        await self._click_authorize(page)
-                return {'state': 'needs_human', 'reason': '已通过登录，请打开画面点击确认授权'}
+                return await self._complete_authorize(page)
         return {'state': 'needs_human', 'reason': '已提交账号密码，请打开画面确认验证码或授权步骤'}
 
     async def screenshot(self):
