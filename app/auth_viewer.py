@@ -3,11 +3,13 @@ import asyncio
 import logging
 import os
 import random
+import re
 from urllib.parse import urlsplit
 
 from .browser_profile import BrowserProfile, build_profile
 from .egress import detect_egress
 from .proxy_bridge import LocalProxyBridge, needs_local_bridge, parse_proxy_config
+from .totp import generate_totp
 
 logger = logging.getLogger(__name__)
 
@@ -234,20 +236,257 @@ class ViewerBrowser:
                         return {'state': 'authorize', 'reason': '已进入授权确认页'}
                 except Exception:
                     continue
+            if any(keyword in lowered for keyword in (
+                'wants to access your', 'would like to access', 'access your tiktok account',
+                '授权访问', '想要访问你的', '请求访问',
+            )):
+                return {'state': 'authorize', 'reason': '已进入授权确认页'}
             if 'tiktok.com' not in url and ('relay' in url or 'callback' in url or 'aitoearn' in url):
                 return {'state': 'syncing', 'reason': '授权页面已跳转，正在同步状态…'}
         return {'state': 'login_form', 'reason': ''}
+
+    async def _click_locator(self, loc) -> bool:
+        try:
+            await loc.click(timeout=2500)
+            return True
+        except Exception:
+            try:
+                await loc.evaluate('el => el.click()')
+                return True
+            except Exception:
+                return False
 
     async def _click_first_visible(self, page, selectors: tuple[str, ...], timeout: int = 800) -> bool:
         for selector in selectors:
             try:
                 loc = page.locator(selector).first
                 if await loc.is_visible(timeout=timeout):
-                    await loc.click(timeout=2500)
-                    return True
+                    if await self._click_locator(loc):
+                        return True
             except Exception:
                 continue
         return False
+
+    async def _click_login_method(self, page) -> bool:
+        """Open TikTok's email/username form from its login-method chooser."""
+        selectors = (
+            'a[href*="login/phone-or-email/email"]',
+            'a[href*="phone-or-email"]',
+            '[role="link"]:has-text("Use phone / email / username")',
+            '[role="link"]:has-text("Phone / Email / Username")',
+            '[role="link"]:has-text("Use phone")',
+            'button:has-text("Use phone / email / username")',
+            'button:has-text("Use phone")',
+            'button:has-text("Phone / Email / Username")',
+            '[role="button"]:has-text("Use phone / email / username")',
+            '[role="button"]:has-text("Phone / Email / Username")',
+            'text=/Use phone.*email.*username/i',
+            r'text=/Phone \/ Email \/ Username/i',
+            'text=/Log in with email or username/i',
+            'text=/使用手机号.*邮箱.*用户名/',
+            'text=/使用邮箱或用户名登录/',
+        )
+        if await self._click_first_visible(page, selectors, timeout=600):
+            return True
+        for pattern in (
+            re.compile(r'use phone.*email.*username', re.I),
+            re.compile(r'phone.*email.*username', re.I),
+            re.compile(r'邮箱.*用户名', re.I),
+        ):
+            for role in ('link', 'button'):
+                try:
+                    loc = page.get_by_role(role, name=pattern).first
+                    if await loc.is_visible(timeout=400) and await self._click_locator(loc):
+                        return True
+                except Exception:
+                    continue
+        # Last resort: click the smallest visible element whose text matches
+        # the chooser label.  This also handles markup whose click handler is
+        # on a wrapper rather than the text node.
+        try:
+            return bool(await page.evaluate(r"""() => {
+                const groups = [
+                    ['use phone', 'email', 'username'],
+                    ['phone', 'email', 'username'],
+                    ['邮箱', '用户名'],
+                ];
+                const nodes = Array.from(document.querySelectorAll('button,[role="button"],a,div'));
+                let best = null;
+                let bestLen = Infinity;
+                for (const el of nodes) {
+                    const text = (el.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                    if (!text || text.length > 120) continue;
+                    if (groups.some(group => group.every(word => text.includes(word))) && text.length < bestLen) {
+                        best = el;
+                        bestLen = text.length;
+                    }
+                }
+                if (!best) return false;
+                best.click();
+                return true;
+            }"""))
+        except Exception:
+            return False
+
+    async def _open_password_form(self, page) -> bool:
+        """From TikTok's phone tab, switch to the email/username password form."""
+        return await self._click_first_visible(page, (
+            'text=/Log in with email or username/i',
+            'text=/使用邮箱或用户名登录/',
+            '[role="link"]:has-text("Log in with email or username")',
+            'text=/Log in with password/i',
+            'text=/使用密码登录/',
+        ), timeout=700)
+
+    async def _click_authorize(self, page) -> bool:
+        """Click the OAuth consent button, scrolling it into view if needed."""
+        return await self._human_click_first_visible(page, (
+            'button:has-text("Authorize and continue")',
+            'button:has-text("Authorize")',
+            'button:has-text("Allow")',
+            'button:has-text("Continue")',
+            'button:has-text("Agree")',
+            'button:has-text("授权并继续")',
+            'button:has-text("授权")',
+            'button:has-text("同意")',
+            'button:has-text("确认")',
+            'button:has-text("继续")',
+            '[role="button"]:has-text("Authorize")',
+            '[role="button"]:has-text("Allow")',
+            '[role="button"]:has-text("允许")',
+        ), timeout=900)
+
+    async def _find_otp_input(self, page):
+        """Find a visible one-time-code input, ignoring the login password."""
+        selectors = (
+            'input[autocomplete="one-time-code"]',
+            'input[name*="otp" i]',
+            'input[name*="code" i]',
+            'input[id*="otp" i]',
+            'input[id*="code" i]',
+            'input[placeholder*="6-digit" i]',
+            'input[placeholder*="code" i]',
+            'input[placeholder*="验证码"]',
+            'input[inputmode="numeric"]',
+            'input[maxlength="6"]',
+        )
+        for selector in selectors:
+            try:
+                loc = page.locator(selector).first
+                if not await loc.is_visible(timeout=180):
+                    continue
+                input_type = ((await loc.get_attribute('type')) or '').lower()
+                if input_type in {'password', 'hidden'}:
+                    continue
+                return loc
+            except Exception:
+                continue
+        return None
+
+    async def _page_supports_totp(self, page) -> bool:
+        """Only fill a 6-digit field when the page says it is authenticator-based.
+
+        Email/SMS code pages also use six digits; filling a TOTP there would
+        waste the code and confuse the user, so those stay manual.
+        """
+        try:
+            body = (await page.inner_text('body', timeout=1200) or '')[:4000].lower()
+        except Exception:
+            return False
+        return any(keyword in body for keyword in (
+            'authenticator', 'authentication app', '2-step verification',
+            'two-step verification', '2fa', '验证器', '身份验证器', '双重验证', '两步验证',
+        ))
+
+    async def _select_totp_method(self, page) -> bool:
+        """Pick the authenticator-app option when TikTok asks for a method."""
+        return await self._human_click_first_visible(page, (
+            'text=/Authenticator app/i',
+            'text=/Authentication app/i',
+            'text=/Use authenticator/i',
+            '[role="button"]:has-text("Authenticator")',
+            'button:has-text("Authenticator")',
+            'text=/身份验证器/',
+            'text=/验证器应用/',
+        ), timeout=700)
+
+    async def _fill_otp(self, page, loc, secret: str) -> str:
+        code = generate_totp(secret)
+        await loc.click(timeout=3000)
+        await loc.fill('', timeout=3000)
+        await loc.press_sequentially(code, delay=random.randint(55, 130))
+        await asyncio.sleep(random.uniform(0.25, 0.55))
+        clicked = await self._human_click_first_visible(page, (
+            'button:has-text("Next")',
+            'button:has-text("Verify")',
+            'button:has-text("Continue")',
+            'button:has-text("Submit")',
+            'button:has-text("下一步")',
+            'button:has-text("验证")',
+            'button:has-text("确认")',
+            'button:has-text("继续")',
+            'button[type="submit"]',
+        ), timeout=1000)
+        if not clicked:
+            try:
+                await page.keyboard.press('Enter')
+            except Exception:
+                pass
+        return code
+
+    async def _scroll_by(self, page, delta: float) -> None:
+        """Scroll the page under the viewport centre, with a DOM fallback.
+
+        Playwright's wheel is dispatched at the current mouse position; after a
+        click in a toolbar the pointer can sit outside the page, so move it to
+        the centre first.  Some TikTok consent pages use a nested scroll box,
+        hence the element-level fallback.
+        """
+        snapshot = """() => {
+            const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+            let node = el;
+            while (node && node !== document.body) {
+                if (node.scrollHeight > node.clientHeight + 20) return node.scrollTop;
+                node = node.parentElement;
+            }
+            return window.scrollY;
+        }"""
+        fallback = """(delta) => {
+            const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+            let node = el;
+            while (node && node !== document.body) {
+                if (node.scrollHeight > node.clientHeight + 20) {
+                    const before = node.scrollTop;
+                    node.scrollBy(0, delta);
+                    if (Math.abs(node.scrollTop - before) > 1) return;
+                }
+                node = node.parentElement;
+            }
+            window.scrollBy(0, delta);
+        }"""
+        await page.mouse.move(512, 384)
+        try:
+            before = await page.evaluate(snapshot)
+            await page.mouse.wheel(0, delta)
+            await asyncio.sleep(0.12)
+            after = await page.evaluate(snapshot)
+            if abs(float(after) - float(before)) > 1:
+                return
+        except Exception:
+            pass
+        try:
+            await page.evaluate(fallback, delta)
+        except Exception:
+            pass
+
+    async def _wait_for_password_input(self, page, timeout: float = 8.0):
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
+            pwd = await self._find_real_password_input(page, timeout=150)
+            if pwd is not None:
+                return pwd
+            await asyncio.sleep(0.35)
+        return None
 
     async def _find_first_visible(self, page, selectors: tuple[str, ...], timeout: int = 600):
         for selector in selectors:
@@ -270,8 +509,20 @@ class ViewerBrowser:
         if loc is None:
             return False
         try:
+            # A bounding box below the fold is still returned in page
+            # coordinates; clicking those coordinates would miss the element.
+            try:
+                await loc.scroll_into_view_if_needed(timeout=2500)
+            except Exception:
+                pass
             box = await loc.bounding_box()
-            if box and box.get('width') and box.get('height'):
+            if (
+                box
+                and box.get('width')
+                and box.get('height')
+                and 0 <= box['y'] < 768
+                and 0 <= box['x'] < 1024
+            ):
                 x = box['x'] + box['width'] * random.uniform(0.3, 0.7)
                 y = box['y'] + box['height'] * random.uniform(0.35, 0.65)
                 await page.mouse.move(
@@ -289,21 +540,27 @@ class ViewerBrowser:
         except Exception:
             return False
 
-    async def attempt_auto_login(self, login: str, password: str) -> dict[str, str]:
+    async def attempt_auto_login(
+        self,
+        login: str,
+        password: str,
+        *,
+        fill_credentials: bool = True,
+        two_factor_secret: str = "",
+    ) -> dict[str, str]:
         """Fill credentials on TikTok login page; never solve/bypass CAPTCHA."""
         page = self.page()
         try:
+            # TikTok binds the login chooser's click handlers only after the
+            # SPA hydrates; clicking sooner silently does nothing.
+            await asyncio.sleep(2.5)
             # Wait briefly for initial redirect / SPA hydration and navigate to email/username password form.
             for _ in range(10):
                 state = await self.inspect_auth_state()
                 if state['state'] in {'needs_human', 'syncing'}:
                     return state
                 if state['state'] == 'authorize':
-                    await self._click_first_visible(page, (
-                        'button:has-text("Authorize")',
-                        'button:has-text("Allow")',
-                        'button:has-text("授权")',
-                    ))
+                    await self._click_authorize(page)
                     await asyncio.sleep(2.0)
                     after = await self.inspect_auth_state()
                     if after['state'] == 'syncing':
@@ -312,17 +569,19 @@ class ViewerBrowser:
                 pwd = await self._find_real_password_input(page, timeout=250)
                 if pwd is not None:
                     break
-                # Navigate TikTok's multi-step login chooser if shown.
-                clicked = await self._click_first_visible(page, (
-                    'a[href*="login/phone-or-email/email"]',
-                    'text=/Log in with email or username/i',
-                    'text=/使用邮箱或用户名登录/',
-                    'text=/Use phone \\/ email \\/ username/i',
-                    'text=/Phone \\/ Email \\/ Username/i',
-                    'text=/使用手机号.*邮箱.*用户名/',
-                    'text=/Log in with password/i',
-                    'text=/使用密码登录/',
-                ), timeout=500)
+                # Navigate TikTok's multi-step login chooser if shown.  The
+                # first screen only offers QR/phone/log-in methods, so clicking
+                # the chooser is required before any password input exists.
+                clicked = await self._click_login_method(page)
+                if clicked:
+                    if await self._wait_for_password_input(page, timeout=2.0) is not None:
+                        break
+                # The chooser lands on TikTok's phone tab.  Switch to the
+                # email/username form, which is the only form that accepts the
+                # account identifiers used by this workbench.
+                if await self._open_password_form(page):
+                    if await self._wait_for_password_input(page, timeout=6.0) is not None:
+                        break
                 await asyncio.sleep(1.2 if clicked else 0.8)
 
             # Ensure email/username tab if password input still not visible.
@@ -355,6 +614,8 @@ class ViewerBrowser:
                     return state
                 return {'state': 'needs_human', 'reason': '未识别到常规账号密码输入框，请打开画面手动登录'}
 
+            if not fill_credentials:
+                return {'state': 'login_form', 'reason': '已切换到账号密码表单；该任务没有保存的密码，请输入后点登录'}
             await self._type_like_human(user_input, login)
             await asyncio.sleep(random.uniform(0.2, 0.5))
             await self._type_like_human(pwd_input, password)
@@ -379,19 +640,34 @@ class ViewerBrowser:
                 pass
 
         # Observe post-submit outcome without bypassing any verification.
-        for _ in range(8):
+        otp_attempts = 0
+        for _ in range(12):
             await asyncio.sleep(1.0)
             state = await self.inspect_auth_state(check_code_challenge=True)
             if state['state'] == 'needs_human':
+                otp_input = await self._find_otp_input(page)
+                if otp_input is None and two_factor_secret and await self._page_supports_totp(page):
+                    if await self._select_totp_method(page):
+                        await asyncio.sleep(1.5)
+                        continue
+                if (
+                    otp_input is not None
+                    and two_factor_secret
+                    and otp_attempts < 2
+                    and await self._page_supports_totp(page)
+                ):
+                    try:
+                        await self._fill_otp(page, otp_input, two_factor_secret)
+                    except Exception:
+                        return {'state': 'needs_human', 'reason': '2FA 验证码自动填写失败，请打开画面手动输入'}
+                    otp_attempts += 1
+                    await asyncio.sleep(2.0)
+                    continue
                 return state
             if state['state'] == 'syncing':
                 return state
             if state['state'] == 'authorize':
-                await self._click_first_visible(page, (
-                    'button:has-text("Authorize")',
-                    'button:has-text("Allow")',
-                    'button:has-text("授权")',
-                ), timeout=800)
+                await self._click_authorize(page)
                 await asyncio.sleep(2.0)
                 after = await self.inspect_auth_state(check_code_challenge=True)
                 if after['state'] == 'syncing':
@@ -436,8 +712,10 @@ class ViewerBrowser:
             await page.keyboard.insert_text(action['text'])
         elif kind == 'key' and action.get('key') in {'Enter', 'Tab', 'Backspace', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Delete'}:
             await page.keyboard.press(action['key'])
-        elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1000:
-            await page.mouse.wheel(0, action['delta'])
+        elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1200:
+            await self._scroll_by(page, action['delta'])
+        elif kind == 'reload':
+            await page.reload(wait_until='domcontentloaded', timeout=30000)
         else:
             raise ValueError('invalid input')
 

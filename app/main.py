@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field
 
 from .aitoearn import AiToEarnClient, AiToEarnError, normalize_tags
 from .config import settings
+from .credential_vault import CredentialVault
+from .totp import parse_totp_secret
 from .db import (
     create_authorization_task,
     delete_authorization_task,
@@ -312,6 +314,40 @@ def scheduler_snapshot() -> dict[str, Any]:
     return info
 
 
+def _credential_vault() -> CredentialVault:
+    """Resolve the vault from current settings so tests can isolate data_dir."""
+    return CredentialVault(settings.data_dir)
+
+
+def _save_task_credentials(
+    task_id: str,
+    login: str,
+    password: str,
+    explicit_proxy: dict[str, str] | None,
+    two_factor_secret: str = "",
+) -> None:
+    try:
+        _credential_vault().put(task_id, login, password, explicit_proxy, two_factor_secret)
+    except Exception as exc:
+        # Never log the credential itself; a disk problem must not block the task.
+        logger.warning("Could not persist credentials for task %s: %s", task_id, type(exc).__name__)
+
+
+def _load_task_credentials(task_id: str) -> dict[str, Any] | None:
+    try:
+        return _credential_vault().get(task_id)
+    except Exception as exc:
+        logger.warning("Could not read credentials for task %s: %s", task_id, type(exc).__name__)
+        return None
+
+
+def _forget_task_credentials(task_id: str) -> None:
+    try:
+        _credential_vault().delete(task_id)
+    except Exception as exc:
+        logger.warning("Could not delete credentials for task %s: %s", task_id, type(exc).__name__)
+
+
 def _drop_auto_state(task_id: str, *, clear_retryable: bool = False) -> None:
     creds = pending_auto_credentials.pop(task_id, None)
     if creds:
@@ -326,6 +362,7 @@ def _drop_auto_state(task_id: str, *, clear_retryable: bool = False) -> None:
             if isinstance(ep, dict):
                 ep.clear()
             saved.clear()
+        _forget_task_credentials(task_id)
     if task_id in auto_queue:
         auto_queue[:] = [tid for tid in auto_queue if tid != task_id]
 
@@ -434,7 +471,10 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         if hasattr(session["browser"], "attempt_auto_login"):
             try:
                 async with session["input_lock"]:
-                    outcome = await session["browser"].attempt_auto_login(creds["login"], creds["password"])
+                    two_factor_secret = creds.get("two_factor_secret", "")
+                    outcome = await session["browser"].attempt_auto_login(
+                        creds["login"], creds["password"], two_factor_secret=two_factor_secret
+                    )
             except Exception as exc:
                 logger.warning("Auto login form fill interrupted for task %s: %s", task_id, type(exc).__name__)
                 outcome = {"state": "needs_human", "reason": "自动填表遇到异常，已保留浏览器画面，请打开画面手动登录"}
@@ -673,6 +713,7 @@ class BatchAutoLoginEntry(BaseModel):
     password: str = Field(min_length=1, max_length=200)
     note: str = Field(default="", max_length=200)
     expected_username: str = Field(default="", max_length=24, pattern=r"^@?[A-Za-z0-9._]*$")
+    two_factor_secret: str = Field(default="", max_length=400)
     proxy: str = Field(default="", max_length=300)
     proxy_username: str = Field(default="", max_length=160)
     proxy_password: str = Field(default="", max_length=200)
@@ -1189,12 +1230,18 @@ async def batch_auto_authorization(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     created_items: list[dict[str, Any]] = []
-    parsed_entries: list[tuple[str, str, str, str, dict[str, str] | None]] = []
+    parsed_entries: list[tuple[str, str, str, str, dict[str, str] | None, str]] = []
     for idx, entry in enumerate(payload.entries, start=1):
         login = entry.login.strip()
         password = entry.password
         if not login or not password:
             continue
+        two_factor_secret = entry.two_factor_secret.strip()
+        if two_factor_secret:
+            try:
+                parse_totp_secret(two_factor_secret)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"第 {idx} 行 2FA 密钥无效：{exc}") from exc
         try:
             explicit_proxy = parse_proxy_config(
                 entry.proxy,
@@ -1206,10 +1253,10 @@ async def batch_auto_authorization(
             raise HTTPException(status_code=422, detail=f"第 {idx} 行代理配置无效：{exc}") from exc
         note = entry.note.strip() or login[:200]
         expected = entry.expected_username.strip().lstrip("@")
-        parsed_entries.append((login, password, note, expected, explicit_proxy))
+        parsed_entries.append((login, password, note, expected, explicit_proxy, two_factor_secret))
     if not parsed_entries:
         raise HTTPException(status_code=422, detail="请至少填写一行有效的账号和密码")
-    for login, password, note, expected, explicit_proxy in parsed_entries:
+    for login, password, note, expected, explicit_proxy, two_factor_secret in parsed_entries:
         effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
         task_id = str(uuid4())
         item = create_authorization_task(
@@ -1226,12 +1273,18 @@ async def batch_auto_authorization(
         viewer_owners[task_id] = operator
         viewer_issued[task_id] = time.monotonic()
         # Keep credentials strictly in volatile RAM until form fill completes.
-        pending_auto_credentials[task_id] = {"login": login, "password": password}
+        pending_auto_credentials[task_id] = {
+            "login": login,
+            "password": password,
+            "two_factor_secret": two_factor_secret,
+        }
         retryable_auto_credentials[task_id] = {
             "login": login,
             "password": password,
             "explicit_proxy": dict(explicit_proxy) if explicit_proxy is not None else None,
+            "two_factor_secret": two_factor_secret,
         }
+        _save_task_credentials(task_id, login, password, explicit_proxy, two_factor_secret)
         if effective_proxy is not None:
             task_proxy_configs[task_id] = effective_proxy
         auto_queue.append(task_id)
@@ -1284,15 +1337,103 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     return {"item": item}
 
 
+@app.post("/api/authorization-tasks/{task_id}/auto-login")
+async def auto_login_authorization(
+    task_id: str,
+    request: Request,
+    x_viewer_capability: str = Header(default=""),
+) -> dict[str, Any]:
+    """Run the auto-login pass against an already-open viewer session.
+
+    This is the button in the remote viewer.  It reuses the same credential
+    store and the same non-bypassing login routine as the batch worker.
+    """
+    require_viewer_origin(request)
+    session = require_viewer(task_id, x_viewer_capability, require_operator_session(request))
+    item = get_authorization_task(settings.db_path, task_id)
+    if item is None or item["status"] != "waiting":
+        raise HTTPException(status_code=409, detail="任务当前不在等待授权状态")
+    if session.get("auto_login_running"):
+        raise HTTPException(status_code=409, detail="自动登录正在执行")
+    saved = pending_auto_credentials.get(task_id) or _load_task_credentials(task_id)
+    session["auto_login_running"] = True
+    try:
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="logging_in",
+            attention_required=False,
+            attention_reason="正在检测当前页面并自动登录…",
+        )
+        async with session["input_lock"]:
+            require_viewer(task_id, x_viewer_capability, require_operator_session(request))
+            if viewer_sessions.get(task_id) is not session or session["closing"]:
+                raise HTTPException(status_code=409, detail="授权环境已关闭")
+            if saved:
+                outcome = await session["browser"].attempt_auto_login(
+                    saved["login"], saved["password"],
+                    two_factor_secret=saved.get("two_factor_secret", ""),
+                )
+            else:
+                outcome = await session["browser"].attempt_auto_login("", "", fill_credentials=False)
+        if viewer_sessions.get(task_id) is not session or session["closing"]:
+            raise HTTPException(status_code=409, detail="授权环境已关闭")
+        session["activity"] = time.monotonic()
+        if await finalize_auto_session_if_completed(task_id, session):
+            return {"outcome": outcome, "item": get_authorization_task(settings.db_path, task_id)}
+        if outcome.get("state") == "syncing":
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="syncing",
+                attention_required=False,
+                attention_reason=outcome.get("reason") or "已提交登录并跳转，正在自动同步状态…",
+            )
+        else:
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="needs_human",
+                attention_required=True,
+                attention_reason=outcome.get("reason") or "需要人工处理验证码或确认授权",
+            )
+        return {"outcome": outcome, "item": get_authorization_task(settings.db_path, task_id)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Manual auto-login failed for task %s: %s", task_id, type(exc).__name__)
+        if viewer_sessions.get(task_id) is session and not session["closing"]:
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="needs_human",
+                attention_required=True,
+                attention_reason="自动登录执行异常，请打开画面手动操作",
+            )
+        raise HTTPException(status_code=502, detail="自动登录执行异常，请查看授权画面") from None
+    finally:
+        session["auto_login_running"] = False
+        if saved:
+            saved.clear()
+
+
 @app.post("/api/authorization-tasks/{task_id}/retry")
 async def retry_authorization(task_id: str, request: Request, response: Response):
     require_viewer_origin(request)
     operator = require_operator_session(request)
     if task_id in viewer_sessions:
         raise HTTPException(status_code=409, detail="授权环境尚未关闭")
-    saved = retryable_auto_credentials.get(task_id)
+    saved = retryable_auto_credentials.get(task_id) or _load_task_credentials(task_id)
     auto_restarted = False
     if saved:
+        # Rehydrate the in-memory cache so repeated retries avoid another
+        # decrypt, while the encrypted vault remains the source of truth.
+        retryable_auto_credentials[task_id] = {
+            "login": saved["login"],
+            "password": saved["password"],
+            "explicit_proxy": dict(saved["explicit_proxy"]) if isinstance(saved.get("explicit_proxy"), dict) else None,
+            "two_factor_secret": saved.get("two_factor_secret", ""),
+        }
         explicit_proxy = dict(saved["explicit_proxy"]) if isinstance(saved.get("explicit_proxy"), dict) else None
         effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
         item = retry_authorization_task(
@@ -1307,6 +1448,7 @@ async def retry_authorization(task_id: str, request: Request, response: Response
         pending_auto_credentials[task_id] = {
             "login": saved["login"],
             "password": saved["password"],
+            "two_factor_secret": saved.get("two_factor_secret", ""),
         }
         if effective_proxy is not None:
             task_proxy_configs[task_id] = effective_proxy

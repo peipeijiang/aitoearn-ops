@@ -113,7 +113,7 @@ def test_online_sheet_submits_batch_auto_and_pins_human_takeover(tmp_path, monke
 
     class Browser:
         async def start(self, url): pass
-        async def attempt_auto_login(self, login, password):
+        async def attempt_auto_login(self, login, password, **kwargs):
             if 'captcha' in login:
                 return {'state': 'needs_human', 'reason': '检测到验证码，请打开画面手动完成'}
             return {'state': 'syncing', 'reason': '已提交登录，正在同步状态…'}

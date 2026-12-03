@@ -79,7 +79,7 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
             self.login = ''
         async def start(self, url):
             await asyncio.sleep(0.02)
-        async def attempt_auto_login(self, login, password):
+        async def attempt_auto_login(self, login, password, **kwargs):
             self.login = login
             seen_logins.append((login, password))
             await asyncio.sleep(0.02)
@@ -254,12 +254,86 @@ def test_auto_login_skips_passkey_hack_input_and_fills_email_form():
     assert '验证码' in outcome['reason']
 
 
+def test_viewer_reload_input_reloads_remote_page():
+    from app.auth_viewer import ViewerBrowser
+
+    class FakePage:
+        def __init__(self):
+            self.calls = []
+
+        async def reload(self, **kwargs):
+            self.calls.append(kwargs)
+
+    class FakeContext:
+        def __init__(self, page):
+            self.pages = [page]
+
+    page = FakePage()
+    vb = ViewerBrowser()
+    vb.context = FakeContext(page)
+    asyncio.run(vb.input({'type': 'reload'}))
+    assert page.calls == [{'wait_until': 'domcontentloaded', 'timeout': 30000}]
+
+
+def test_auto_login_clicks_login_method_chooser_before_filling_form():
+    from pathlib import Path
+    from playwright.sync_api import sync_playwright
+    from app.auth_viewer import ViewerBrowser
+
+    html = """<!doctype html><html><body>
+    <div id="chooser">
+      <button type="button" id="choose-email">Use phone / email / username</button>
+      <button type="button">Use QR code</button>
+    </div>
+    <div id="email-form" style="display:none">
+      <input type="text" name="username" placeholder="Email or username" style="width:300px;height:40px" />
+      <input type="password" placeholder="Password" style="width:300px;height:40px" />
+      <button type="submit" data-e2e="login-button" disabled>Log in</button>
+    </div>
+    <div id="captcha" style="display:none">Drag the slider to verify to continue</div>
+    <script>
+      document.getElementById('choose-email').onclick = () => {
+        document.getElementById('chooser').style.display = 'none';
+        document.getElementById('email-form').style.display = 'block';
+      };
+      const u = document.querySelector('input[name="username"]');
+      const p = document.querySelector('#email-form input[type="password"]');
+      const btn = document.querySelector('button[data-e2e="login-button"]');
+      const update = () => { btn.disabled = !(u.value && p.value); };
+      u.oninput = update; p.oninput = update;
+      btn.onclick = () => {
+        window.__submitted = {user: u.value, pwdLen: p.value.length};
+        document.getElementById('captcha').style.display = 'block';
+      };
+    </script></body></html>"""
+
+    async def run():
+        from playwright.async_api import async_playwright
+        async with async_playwright() as pw:
+            exe = Path(pw.chromium.executable_path)
+            browser = await pw.chromium.launch(headless=True, **({} if exe.exists() else {'channel': 'chrome'}))
+            ctx = await browser.new_context(viewport={'width': 1024, 'height': 768})
+            page = await ctx.new_page()
+            await page.set_content(html)
+            vb = ViewerBrowser()
+            vb.context = ctx
+            outcome = await vb.attempt_auto_login('demo_user_02', 'SecretPass456!')
+            submitted = await page.evaluate('() => window.__submitted || null')
+            await browser.close()
+            return outcome, submitted
+
+    outcome, submitted = asyncio.run(run())
+    assert submitted == {'user': 'demo_user_02', 'pwdLen': 14}
+    assert outcome['state'] == 'needs_human'
+    assert '验证码' in outcome['reason']
+
+
 def test_post_ready_auto_login_error_keeps_browser_alive_and_pins_task(tmp_path, monkeypatch):
     closed = []
 
     class Browser:
         async def start(self, url): pass
-        async def attempt_auto_login(self, login, password):
+        async def attempt_auto_login(self, login, password, **kwargs):
             raise RuntimeError('unexpected dom error')
         async def screenshot(self): return b'frame'
         async def close(self): closed.append(1)
@@ -298,7 +372,7 @@ def test_retry_replays_auto_login_in_memory_and_clears_on_delete(tmp_path, monke
 
     class Browser:
         async def start(self, url, proxy=None): pass
-        async def attempt_auto_login(self, login, password):
+        async def attempt_auto_login(self, login, password, **kwargs):
             seen_logins.append((login, password))
             return {'state': 'needs_human', 'reason': '检测到验证码'}
         async def screenshot(self): return b'frame'
@@ -357,7 +431,7 @@ def test_queued_tasks_report_position_do_not_expire_and_resume_when_slots_open(t
     class Browser:
         async def start(self, url, proxy=None):
             await asyncio.sleep(0.01)
-        async def attempt_auto_login(self, login, password):
+        async def attempt_auto_login(self, login, password, **kwargs):
             seen_logins.append(login)
             return {'state': 'needs_human', 'reason': '检测到验证码'}
         async def screenshot(self): return b'frame'
@@ -441,3 +515,121 @@ def test_queued_tasks_report_position_do_not_expire_and_resume_when_slots_open(t
             json={},
         )
         assert cancel_q3.status_code == 200
+
+
+def test_retry_after_restart_rehydrates_encrypted_vault(tmp_path, monkeypatch):
+    seen_logins = []
+
+    class Browser:
+        async def start(self, url, proxy=None): pass
+        async def attempt_auto_login(self, login, password, **kwargs):
+            seen_logins.append((login, password))
+            return {'state': 'needs_human', 'reason': '检测到验证码'}
+        async def screenshot(self): return b'frame'
+        async def close(self): pass
+
+    seq = 0
+    async def upstream():
+        nonlocal seq
+        seq += 1
+        return {'url': f'https://auth.example/vault-{seq}', 'sessionId': f'vs-{seq}'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post('/api/authorization-tasks/batch-auto', json={'entries': [{'login': 'vault_user', 'password': 'VaultPassword77!'}]})
+        assert resp.status_code == 201
+        task_id = resp.json()['items'][0]['item']['id']
+        cap = resp.json()['items'][0]['viewer_capability']
+
+        deadline = time.time() + 5
+        while time.time() < deadline and len(seen_logins) < 1:
+            time.sleep(0.05)
+        assert seen_logins == [('vault_user', 'VaultPassword77!')]
+
+        assert client.post(f'/api/authorization-tasks/{task_id}/cancel', headers={'X-Viewer-Capability': cap}, json={}).status_code == 200
+        # Simulate a process restart: the in-memory cache is empty, the
+        # encrypted vault survives on disk.
+        main.retryable_auto_credentials.clear()
+        assert main._credential_vault().get(task_id)['password'] == 'VaultPassword77!'
+
+        retry = client.post(f'/api/authorization-tasks/{task_id}/retry', json={})
+        assert retry.status_code == 200
+        assert retry.json()['auto_restarted'] is True
+
+        deadline = time.time() + 5
+        while time.time() < deadline and len(seen_logins) < 2:
+            time.sleep(0.05)
+        assert len(seen_logins) == 2
+
+        assert client.delete(f'/api/authorization-tasks/{task_id}').status_code == 200
+        assert main._credential_vault().get(task_id) is None
+
+
+def test_viewer_auto_login_button_reuses_saved_credentials(tmp_path, monkeypatch):
+    seen_logins = []
+
+    class Browser:
+        async def start(self, url, proxy=None): pass
+        async def attempt_auto_login(self, login, password, **kwargs):
+            seen_logins.append((login, password, kwargs.get("fill_credentials", True), kwargs.get("two_factor_secret", "")))
+            return {'state': 'needs_human', 'reason': '检测到 2FA 验证码，请打开画面完成'}
+        async def screenshot(self): return b'frame'
+        async def close(self): pass
+
+    async def upstream():
+        return {'url': 'https://auth.example/button', 'sessionId': 'button-session'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post('/api/authorization-tasks/batch-auto', json={'entries': [{'login': 'button_user', 'password': 'ButtonPassword66!', 'two_factor_secret': 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'}]})
+        assert resp.status_code == 201
+        task_id = resp.json()['items'][0]['item']['id']
+        cap = resp.json()['items'][0]['viewer_capability']
+
+        deadline = time.time() + 5
+        while time.time() < deadline and len(seen_logins) < 1:
+            time.sleep(0.05)
+        assert seen_logins[0] == ('button_user', 'ButtonPassword66!', True, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
+        assert client.get('/api/authorization-tasks').json()['items'][0]['status'] == 'waiting'
+
+        button = client.post(
+            f'/api/authorization-tasks/{task_id}/auto-login',
+            headers={'X-Viewer-Capability': cap},
+            json={},
+        )
+        assert button.status_code == 200
+        assert button.json()['outcome']['state'] == 'needs_human'
+        assert '2FA' in button.json()['outcome']['reason']
+        assert seen_logins[-1] == ('button_user', 'ButtonPassword66!', True, 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ')
+        item = client.get('/api/authorization-tasks').json()['items'][0]
+        assert item['attention_required'] == 1
+        assert '2FA' in item['attention_reason']
+
+
+def test_parse_account_document_supports_two_factor_column():
+    secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+    csv_bytes = f'账号,密码,2FA密钥,预期用户名\nmfa@example.com,Pass123!,{secret},@mfa_user\n'.encode('utf-8-sig')
+    rows = parse_account_document('accounts.csv', csv_bytes)
+    assert rows[0]['two_factor_secret'] == secret
+    assert rows[0]['expected_username'] == 'mfa_user'
+
+    # Positional five-column form: account, password, proxy, expected, 2FA secret.
+    tsv_bytes = f'pos@example.com\tPass456\t\tpos_user\t{secret}\n'.encode('utf-8')
+    positional = parse_account_document('accounts.tsv', tsv_bytes)
+    assert positional[0]['two_factor_secret'] == secret

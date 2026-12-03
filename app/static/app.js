@@ -585,6 +585,7 @@ let authTimer = null;
 let authPollTimer = null;
 let authLoadSeq = 0;
 let lastReviewCount = null;
+let lastAttentionIds = null;
 let frameUrl = null;
 const authDialog = $("#auth-viewer");
 const authSheetDialog = $("#auth-sheet-dialog");
@@ -594,7 +595,7 @@ let pendingConfirmResolver = null;
 let sheetShowPasswords = false;
 let defaultProxyInfo = null;
 let defaultProxyUiMode = "subscription";
-const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-finish", "#auth-cancel"];
+const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-clear", "#auth-scroll-up", "#auth-scroll-down", "#auth-reload", "#auth-auto-login", "#auth-finish", "#auth-cancel"];
 
 function setAuthViewerLoading(loading, message = "") {
   const loadingBox = $("#auth-loading");
@@ -751,6 +752,16 @@ async function loadAuthorizationTasks() {
       loadAccounts();
     }
     lastReviewCount = reviewCount;
+    const attentionIds = new Set(items.filter(item => item.attention_required).map(item => item.id));
+    if (lastAttentionIds) {
+      for (const item of items) {
+        if (!item.attention_required || lastAttentionIds.has(item.id)) continue;
+        const message = `「${item.note || "TikTok 授权"}」需要人工处理：${item.attention_reason || "验证码、2FA 或授权确认"}`;
+        toast(message, "error");
+        if (activeAuth && activeAuth.id === item.id) $("#auth-viewer-status").textContent = message;
+      }
+    }
+    lastAttentionIds = attentionIds;
     const pinnedCount = items.filter(item => item.attention_required && item.status === "waiting").length;
     const bar = $("#auth-scheduler-bar");
     if (bar && scheduler) {
@@ -907,10 +918,16 @@ async function loadAuthorizationTasks() {
             const result = await api(`api/authorization-tasks/${encodeURIComponent(item.id)}/retry`, {method: "POST", body: "{}", cache: "no-store"});
             authSecrets.set(item.id, result.viewer_capability);
             try { sessionStorage.setItem(`auth:${item.id}`, result.viewer_capability); } catch {}
+            const refreshed = result.item || item;
             if (result.auto_restarted) {
               toast(`「${item.note || "TikTok 授权"}」已按当前代理重新开始自动登录`);
+              await loadAuthorizationTasks();
+            } else {
+              // Retried after a restart, so the in-memory password is gone.
+              // Open the viewer immediately instead of asking for a second click.
+              await loadAuthorizationTasks();
+              await openAuth(refreshed.id, result.viewer_capability, refreshed.status);
             }
-            await loadAuthorizationTasks();
           } catch (error) { toast(error.message, "error"); button.disabled = false; }
         };
         actions.append(button);
@@ -1182,6 +1199,7 @@ function createSheetRow(data = {}) {
     {key: "login", type: "text", placeholder: "邮箱或用户名", autocomplete: "off"},
     {key: "password", type: sheetShowPasswords ? "text" : "password", placeholder: "登录密码", autocomplete: "new-password"},
     {key: "proxy", type: "text", placeholder: "留空走默认，或填 socks5://user:pass@ip:port", autocomplete: "off"},
+    {key: "two_factor_secret", type: "text", placeholder: "Base32 或 otpauth://（可选）", autocomplete: "off"},
     {key: "expected_username", type: "text", placeholder: "@handle（可选）", autocomplete: "off"},
   ];
   for (const field of fields) {
@@ -1229,12 +1247,21 @@ function collectSheetRows(onlyNonEmpty = true) {
     const login = (tr.querySelector('[data-field="login"]')?.value || "").trim();
     const password = tr.querySelector('[data-field="password"]')?.value || "";
     const proxy = (tr.querySelector('[data-field="proxy"]')?.value || "").trim();
+    const two_factor_secret = (tr.querySelector('[data-field="two_factor_secret"]')?.value || "").trim();
     const expected_username = (tr.querySelector('[data-field="expected_username"]')?.value || "").trim();
-    if (!onlyNonEmpty || login || password || proxy || expected_username) {
-      rows.push({login, password, note: "", proxy, expected_username});
+    if (!onlyNonEmpty || login || password || proxy || two_factor_secret || expected_username) {
+      rows.push({login, password, note: "", proxy, two_factor_secret, expected_username});
     }
   }
   return rows;
+}
+
+function looksLikeTotpSecret(value) {
+  const text = (value || "").trim();
+  if (!text) return false;
+  if (text.toLowerCase().startsWith("otpauth://")) return true;
+  const compact = text.replace(/[\s-]+/g, "").toUpperCase().replace(/=+$/, "");
+  return compact.length >= 16 && /^[A-Z2-7]+$/.test(compact);
 }
 
 function looksLikeProxyString(value) {
@@ -1255,11 +1282,13 @@ function handleSheetPaste(event) {
     const parts = line.includes("\t") ? line.split("\t") : line.split(",");
     const col2 = (parts[2] || "").trim();
     const col3 = (parts[3] || "").trim();
+    const col4 = (parts[4] || "").trim();
     const isProxyCol2 = looksLikeProxyString(col2);
     return {
       login: (parts[0] || "").trim(),
       password: (parts[1] || "").trim(),
       proxy: isProxyCol2 ? col2 : (looksLikeProxyString(col3) ? col3 : ""),
+      two_factor_secret: looksLikeTotpSecret(col4) ? col4 : "",
       expected_username: isProxyCol2 ? col3 : (looksLikeProxyString(col3) ? col2 : col2),
     };
   });
@@ -1297,11 +1326,11 @@ $("#auth-sheet-toggle-pwd").onclick = () => {
 };
 $("#auth-doc-template").onclick = () => {
   const csv = [
-    "账号,密码,代理,预期用户名",
-    "example1@mail.com,YourPassword1,http://user:pass@1.2.3.4:8080,@handle1",
-    "example2@mail.com,YourPassword2,socks5://user:pass@5.6.7.8:1080,@handle2",
-    "example3@mail.com,YourPassword3,9.10.11.12:8080:user:pass,@handle3",
-    "example4@mail.com,YourPassword4,,@handle4",
+    "账号,密码,代理,2FA密钥,预期用户名",
+    "example1@mail.com,YourPassword1,http://user:pass@1.2.3.4:8080,,@handle1",
+    "example2@mail.com,YourPassword2,socks5://user:pass@5.6.7.8:1080,GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ,@handle2",
+    "example3@mail.com,YourPassword3,9.10.11.12:8080:user:pass,,@handle3",
+    "example4@mail.com,YourPassword4,,,@handle4",
   ].join("\n") + "\n";
   const blob = new Blob(["\ufeff" + csv], {type: "text/csv;charset=utf-8"});
   const url = URL.createObjectURL(blob);
@@ -1463,6 +1492,7 @@ function authInput(action) {
 }
 const authFrame = $("#auth-frame");
 let dragPoints = null;
+let dragScrolls = false;
 function framePoint(event) {
   const rect = authFrame.getBoundingClientRect();
   return [Math.max(0, Math.min(1023, Math.floor((event.clientX - rect.left) * 1024 / rect.width))),
@@ -1472,6 +1502,7 @@ authFrame.addEventListener("pointerdown", event => {
   if (event.button !== 0) return;
   event.preventDefault();
   authFrame.setPointerCapture(event.pointerId);
+  dragScrolls = event.pointerType !== "mouse";
   dragPoints = [framePoint(event)];
 });
 authFrame.addEventListener("pointermove", event => {
@@ -1481,13 +1512,60 @@ authFrame.addEventListener("pointerup", event => {
   if (!dragPoints) return;
   const end = framePoint(event), start = dragPoints[0];
   dragPoints.push(end);
-  if (Math.hypot(end[0] - start[0], end[1] - start[1]) < 4) authInput({type: "click", x: end[0], y: end[1]});
-  else authInput({type: "drag", points: dragPoints});
+  const distance = Math.hypot(end[0] - start[0], end[1] - start[1]);
+  if (distance < 4) {
+    authInput({type: "click", x: end[0], y: end[1]});
+  } else if (dragScrolls) {
+    const delta = Math.max(-1200, Math.min(1200, (start[1] - end[1]) * 4));
+    if (Math.abs(delta) > 2) authInput({type: "scroll", delta});
+  } else {
+    authInput({type: "drag", points: dragPoints});
+  }
   dragPoints = null;
+  dragScrolls = false;
 });
-authFrame.addEventListener("pointercancel", () => { dragPoints = null; });
-$("#auth-frame").addEventListener("wheel", (event) => { event.preventDefault(); authInput({type: "scroll", delta: Math.max(-1000, Math.min(1000, event.deltaY))}); }, {passive: false});
+authFrame.addEventListener("pointercancel", () => { dragPoints = null; dragScrolls = false; });
+$("#auth-frame").addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const raw = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+  if (Math.abs(raw) < 1) return;
+  authInput({type: "scroll", delta: Math.max(-1200, Math.min(1200, raw))});
+}, {passive: false});
 $("#auth-send").onclick = () => { const input = $("#auth-text"); const text = input.value; input.value = ""; authInput({type: "text", text}); };
+$("#auth-clear").onclick = () => {
+  const input = $("#auth-text");
+  input.value = "";
+  input.focus();
+};
+$("#auth-scroll-up").onclick = () => authInput({type: "scroll", delta: -600});
+$("#auth-scroll-down").onclick = () => authInput({type: "scroll", delta: 600});
+$("#auth-reload").onclick = () => {
+  if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
+  $("#auth-viewer-status").textContent = "正在刷新远程浏览器页面…";
+  authInput({type: "reload"});
+};
+$("#auth-auto-login").onclick = async () => {
+  if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
+  const current = activeAuth;
+  const button = $("#auth-auto-login");
+  button.disabled = true;
+  $("#auth-viewer-status").textContent = "正在检测当前页面并自动登录…";
+  try {
+    const result = await api(`api/authorization-tasks/${encodeURIComponent(current.id)}/auto-login`, {method: "POST", body: "{}", cache: "no-store"});
+    if (activeAuth !== current) return;
+    const outcome = result.outcome || {};
+    const message = outcome.reason || (outcome.state === "syncing" ? "已提交登录，正在自动同步…" : "自动登录已执行");
+    $("#auth-viewer-status").textContent = message;
+    if (["needs_human", "login_form"].includes(outcome.state)) toast(message, "error");
+    await loadAuthorizationTasks();
+    if (activeAuth === current && !current.ending) await refreshFrame().catch(() => {});
+  } catch (error) {
+    $("#auth-viewer-status").textContent = error.message;
+    toast(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+};
 for (const [id, key] of [["auth-enter", "Enter"], ["auth-tab", "Tab"], ["auth-backspace", "Backspace"]]) $("#" + id).onclick = () => authInput({type: "key", key});
 async function endAuth(action) {
   if (!activeAuth) return;

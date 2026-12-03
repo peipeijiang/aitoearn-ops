@@ -23,7 +23,22 @@ _HEADER_ALIASES = {
     "proxy_username": {"proxy_username", "proxy_user", "代理用户名", "代理账号"},
     "proxy_password": {"proxy_password", "proxy_pass", "proxy_pwd", "代理密码"},
     "proxy_domain": {"domain_pattern", "proxy_domain", "域名规则", "代理域名"},
+    "two_factor_secret": {
+        "two_factor_secret", "2fa", "2fa_secret", "totp", "totp_secret", "otp_secret",
+        "twofactor", "authenticator", "2fa密钥", "二步验证密钥", "双重验证密钥", "验证器密钥",
+    },
 }
+
+
+def _looks_like_totp_secret(value: str) -> bool:
+    """True for a Base32 TOTP secret or an otpauth provisioning URI."""
+    text = (value or "").strip()
+    if not text:
+        return False
+    if text.lower().startswith("otpauth://"):
+        return True
+    compact = re.sub(r"[\s-]+", "", text).upper().rstrip("=")
+    return len(compact) >= 16 and bool(re.fullmatch(r"[A-Z2-7]+", compact))
 
 
 def _normalize_header(cell: str) -> str:
@@ -153,6 +168,7 @@ def parse_account_document(filename: str, content: bytes) -> list[dict[str, str]
         proxy_username = ""
         proxy_password = ""
         proxy_domain = ""
+        two_factor_secret = ""
         if has_header:
             login = row[header_map["login"]].strip() if "login" in header_map and header_map["login"] < len(row) else ""
             password = row[header_map["password"]].strip() if "password" in header_map and header_map["password"] < len(row) else ""
@@ -162,14 +178,20 @@ def parse_account_document(filename: str, content: bytes) -> list[dict[str, str]
             proxy_username = row[header_map["proxy_username"]].strip() if "proxy_username" in header_map and header_map["proxy_username"] < len(row) else ""
             proxy_password = row[header_map["proxy_password"]].strip() if "proxy_password" in header_map and header_map["proxy_password"] < len(row) else ""
             proxy_domain = row[header_map["proxy_domain"]].strip() if "proxy_domain" in header_map and header_map["proxy_domain"] < len(row) else ""
+            two_factor_secret = row[header_map["two_factor_secret"]].strip() if "two_factor_secret" in header_map and header_map["two_factor_secret"] < len(row) else ""
         else:
             login = row[0].strip() if len(row) > 0 else ""
             password = row[1].strip() if len(row) > 1 else ""
             col2 = row[2].strip() if len(row) > 2 else ""
             col3 = row[3].strip() if len(row) > 3 else ""
             col4 = row[4].strip() if len(row) > 4 else ""
+            col5 = row[5].strip() if len(row) > 5 else ""
             note = ""
             expected = ""
+            if _looks_like_totp_secret(col4):
+                two_factor_secret = col4
+            elif _looks_like_totp_secret(col5):
+                two_factor_secret = col5
             if looks_like_proxy(col2):
                 proxy = col2
                 expected = col3
@@ -197,6 +219,8 @@ def parse_account_document(filename: str, content: bytes) -> list[dict[str, str]
             item["proxy_username"] = proxy_username[:160]
             item["proxy_password"] = proxy_password[:200]
             item["proxy_domain"] = proxy_domain[:200]
+        if two_factor_secret:
+            item["two_factor_secret"] = two_factor_secret[:400]
         parsed.append(item)
         if len(parsed) >= MAX_BATCH_ROWS:
             break

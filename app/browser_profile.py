@@ -369,13 +369,8 @@ _INIT_SCRIPT = r"""
   defineGetter(Navigator.prototype, 'cookieEnabled', true);
   defineGetter(Navigator.prototype, 'onLine', true);
   defineGetter(Navigator.prototype, 'doNotTrack', null);
-  defineGetter(Navigator.prototype, 'connection', Object.freeze({
-    effectiveType: '4g',
-    rtt: 50,
-    downlink: 10,
-    saveData: false,
-    onchange: null,
-  }));
+  // Leave navigator.connection native: TikTok assigns to its onchange
+  // handler, and a frozen stand-in breaks the login page's JS.
 
   // --- plugins / mimeTypes ------------------------------------------------
   const makeMime = (plugin) => ({

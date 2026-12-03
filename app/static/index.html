@@ -309,7 +309,7 @@
             <span>代理商四段式（自动转 HTTP）</span>
           </div>
         </div>
-        <p class="auth-sheet-guide-note">上传 CSV / XLSX 时，既可用单列 <code>代理</code>，也可分列写 <code>代理地址</code>、<code>代理用户名</code>、<code>代理密码</code>、<code>域名规则</code>。</p>
+        <p class="auth-sheet-guide-note">上传 CSV / XLSX 时，既可用单列 <code>代理</code>，也可分列写 <code>代理地址</code>、<code>代理用户名</code>、<code>代理密码</code>、<code>域名规则</code>。可选的 <code>2FA 密钥</code> 填 Base32 或 <code>otpauth://totp/...</code>，系统会在验证器页面自动生成并填写验证码。</p>
       </div>
       <div class="auth-sheet-wrap">
         <table class="auth-sheet-table" id="auth-sheet-table">
@@ -319,6 +319,7 @@
               <th>账号（邮箱 / 用户名）</th>
               <th>密码</th>
               <th>代理（可选）</th>
+              <th>2FA 密钥（可选）</th>
               <th>预期用户名（可选）</th>
               <th class="col-act">操作</th>
             </tr>
@@ -357,6 +358,11 @@
         <button type="button" class="ghost-button" id="auth-enter">回车</button>
         <button type="button" class="ghost-button" id="auth-tab">Tab</button>
         <button type="button" class="ghost-button" id="auth-backspace">退格</button>
+        <button type="button" class="ghost-button" id="auth-clear" title="清空上面的输入框">清空</button>
+        <button type="button" class="ghost-button" id="auth-scroll-up" title="画面向上滚动">上滚</button>
+        <button type="button" class="ghost-button" id="auth-scroll-down" title="画面向下滚动">下滚</button>
+        <button type="button" class="ghost-button" id="auth-reload" title="重新加载远程浏览器当前页面">刷新页面</button>
+        <button type="button" class="secondary-button" id="auth-auto-login" title="检测当前页面并自动填入账号密码；遇到验证码或 2FA 会提示">自动登录</button>
       </div>
       <div class="auth-actions-row">
         <button type="button" class="primary-button" id="auth-finish">完成操作，等待核对</button>
@@ -464,7 +470,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261202-slate-v20" defer></script>
+    <script src="static/app.js?v=20261203-scroll-2fa" defer></script>
   </body>
 </html>
 
