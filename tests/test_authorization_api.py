@@ -382,6 +382,7 @@ def test_authorization_browser_uses_optional_shared_proxy(monkeypatch):
 
     monkeypatch.setattr(playwright.async_api, 'async_playwright', lambda: Manager())
     monkeypatch.setenv('OPS_AUTH_PROXY_SERVER', 'http://proxy.example:8080')
+    monkeypatch.setenv('OPS_BROWSER_EGRESS', 'off')
     monkeypatch.setenv('OPS_AUTH_PROXY_USERNAME', 'synthetic-user')
     monkeypatch.setenv('OPS_AUTH_PROXY_PASSWORD', 'synthetic-password')
     asyncio.run(ViewerBrowser().start('https://auth.example/'))

@@ -1,9 +1,15 @@
 """Ephemeral, in-memory browser environments for manual authorization."""
 import asyncio
+import logging
 import os
+import random
 from urllib.parse import urlsplit
 
-from .proxy_bridge import LocalProxyBridge, needs_local_bridge
+from .browser_profile import BrowserProfile, build_profile
+from .egress import detect_egress
+from .proxy_bridge import LocalProxyBridge, needs_local_bridge, parse_proxy_config
+
+logger = logging.getLogger(__name__)
 
 _CAPTCHA_SELECTORS = (
     'iframe[src*="captcha"]',
@@ -54,44 +60,127 @@ _ERROR_KEYWORDS = (
 class ViewerBrowser:
     def __init__(self):
         self.playwright = self.browser = self.context = None
+        self.profile: BrowserProfile | None = None
         self._proxy_bridge: LocalProxyBridge | None = None
+
+    def _resolve_proxy(self, proxy: dict[str, str] | None) -> dict[str, str] | None:
+        """Normalize a task proxy or the unified proxy into one shape.
+
+        Task proxies come from a sheet row or the manual form; the unified
+        proxy comes from the environment.  Egress detection needs the same
+        host/port/credentials for all of them.
+        """
+        if proxy is not None:
+            if proxy.get('scheme') and proxy.get('host') and proxy.get('port'):
+                return dict(proxy)
+            return parse_proxy_config(
+                proxy.get('server', ''),
+                proxy.get('username', ''),
+                proxy.get('password', ''),
+                proxy.get('domain_pattern', ''),
+            )
+        proxy_server = os.getenv('OPS_AUTH_PROXY_SERVER', '').strip()
+        if not proxy_server:
+            return None
+        parsed = urlsplit(proxy_server)
+        if (parsed.scheme not in {'http', 'https', 'socks5'} or not parsed.hostname or
+            parsed.username is not None or parsed.password is not None or
+            parsed.path not in {'', '/'} or parsed.query or parsed.fragment):
+            raise ValueError('invalid authorization proxy configuration')
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError('invalid authorization proxy configuration') from exc
+        if port is None:
+            raise ValueError('invalid authorization proxy configuration')
+        username = os.getenv('OPS_AUTH_PROXY_USERNAME', '')
+        password = os.getenv('OPS_AUTH_PROXY_PASSWORD', '')
+        return {
+            'scheme': parsed.scheme,
+            'host': parsed.hostname,
+            'port': str(port),
+            'server': proxy_server,
+            'username': username,
+            'password': password,
+            'domain_pattern': '',
+        }
 
     async def start(self, url: str, proxy: dict[str, str] | None = None):
         if urlsplit(url).scheme != 'https' or not urlsplit(url).hostname:
             raise ValueError('invalid authorization destination')
+        proxy_spec = self._resolve_proxy(proxy)
+        # The browser's timezone and language must agree with the exit IP.
+        # Detection covers the unified proxy, a sheet row, and a manually
+        # entered proxy because all three are normalized above.
+        egress = None
+        egress_mode = os.getenv('OPS_BROWSER_EGRESS', 'auto').strip().lower()
+        if egress_mode not in {'off', '0', 'false', 'manual'}:
+            try:
+                egress = await detect_egress(proxy_spec)
+            except Exception:  # noqa: BLE001 - never block authorization on a probe
+                logger.debug('egress detection failed', exc_info=True)
         from playwright.async_api import async_playwright
         self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(headless=True)
-        context_options = {'viewport': {'width': 1024, 'height': 768}}
-        if proxy is not None:
-            if needs_local_bridge(proxy):
-                self._proxy_bridge = LocalProxyBridge(proxy)
+        # Launch arguments do not depend on the exact Chrome build, so a
+        # provisional profile is enough here; the real version is read back
+        # from the browser below and used for UA / Client Hints.
+        launch_profile = build_profile('', egress=egress)
+        self.browser = await self._launch_browser(launch_profile)
+        self.profile = build_profile(self._browser_version(), egress=egress)
+        context_options = self.profile.context_options()
+        if proxy_spec is not None:
+            if needs_local_bridge(proxy_spec):
+                self._proxy_bridge = LocalProxyBridge(proxy_spec)
                 local_url = await self._proxy_bridge.start()
                 context_options['proxy'] = {'server': local_url}
             else:
-                pw_proxy = {'server': proxy['server']}
-                if proxy.get('username') or proxy.get('password'):
-                    pw_proxy.update(username=proxy.get('username', ''), password=proxy.get('password', ''))
-                context_options['proxy'] = pw_proxy
-        else:
-            proxy_server = os.getenv('OPS_AUTH_PROXY_SERVER', '').strip()
-            if proxy_server:
-                parsed = urlsplit(proxy_server)
-                if (parsed.scheme not in {'http', 'https', 'socks5'} or not parsed.hostname or
-                    parsed.username is not None or parsed.password is not None or
-                    parsed.path not in {'', '/'} or parsed.query or parsed.fragment):
-                    raise ValueError('invalid authorization proxy configuration')
-                pw_proxy = {'server': proxy_server}
-                username = os.getenv('OPS_AUTH_PROXY_USERNAME', '')
-                password = os.getenv('OPS_AUTH_PROXY_PASSWORD', '')
-                if username or password:
-                    if parsed.scheme == 'socks5':
-                        raise ValueError('authenticated SOCKS proxies are not supported by Chromium')
-                    pw_proxy.update(username=username, password=password)
+                pw_proxy = {'server': proxy_spec['server']}
+                if proxy_spec.get('username') or proxy_spec.get('password'):
+                    pw_proxy.update(
+                        username=proxy_spec.get('username', ''),
+                        password=proxy_spec.get('password', ''),
+                    )
                 context_options['proxy'] = pw_proxy
         self.context = await self.browser.new_context(**context_options)
+        add_init_script = getattr(self.context, 'add_init_script', None)
+        if add_init_script is not None:
+            await add_init_script(self.profile.init_script)
         page = await self.context.new_page()
+        await self._apply_profile(page, self.profile)
         await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+
+    async def _launch_browser(self, profile: BrowserProfile):
+        options = {'headless': True, 'args': profile.launch_args()}
+        executable = (os.getenv('OPS_BROWSER_EXECUTABLE_PATH') or '').strip()
+        if executable:
+            # Local development can point at an already installed Chrome
+            # build instead of downloading Playwright's pinned revision.
+            return await self.playwright.chromium.launch(executable_path=executable, **options)
+        try:
+            # The full Chromium build (new headless) exposes the same surface
+            # as a desktop browser.  headless_shell, the default target, is
+            # missing APIs and is easier to fingerprint.
+            return await self.playwright.chromium.launch(channel='chromium', **options)
+        except Exception:
+            logger.info('full chromium channel unavailable; using the default headless build')
+            return await self.playwright.chromium.launch(**options)
+
+    def _browser_version(self) -> str:
+        try:
+            return str(self.browser.version or '')
+        except Exception:
+            return ''
+
+    async def _apply_profile(self, page, profile: BrowserProfile) -> None:
+        """Let Chromium generate UA-CH headers itself when CDP is available."""
+        new_cdp_session = getattr(self.context, 'new_cdp_session', None)
+        if new_cdp_session is None:
+            return
+        try:
+            session = await new_cdp_session(page)
+            await session.send('Emulation.setUserAgentOverride', profile.cdp_metadata())
+        except Exception:
+            logger.debug('CDP user-agent override unavailable')
 
     def page(self):
         return self.context.pages[-1]
@@ -170,6 +259,36 @@ class ViewerBrowser:
                 continue
         return None
 
+    async def _type_like_human(self, loc, text: str) -> None:
+        """Clear and type with per-key delays instead of setting .value at once."""
+        await loc.click(timeout=4000)
+        await loc.fill('', timeout=4000)
+        await loc.press_sequentially(text, delay=random.randint(35, 95))
+
+    async def _human_click_first_visible(self, page, selectors: tuple[str, ...], timeout: int = 800) -> bool:
+        loc = await self._find_first_visible(page, selectors, timeout=timeout)
+        if loc is None:
+            return False
+        try:
+            box = await loc.bounding_box()
+            if box and box.get('width') and box.get('height'):
+                x = box['x'] + box['width'] * random.uniform(0.3, 0.7)
+                y = box['y'] + box['height'] * random.uniform(0.35, 0.65)
+                await page.mouse.move(
+                    max(0.0, x - random.uniform(20, 70)),
+                    max(0.0, y - random.uniform(10, 40)),
+                    steps=random.randint(4, 9),
+                )
+                await asyncio.sleep(random.uniform(0.04, 0.12))
+                await page.mouse.move(x, y, steps=random.randint(4, 9))
+                await asyncio.sleep(random.uniform(0.05, 0.14))
+                await page.mouse.click(x, y)
+                return True
+            await loc.click(timeout=2500)
+            return True
+        except Exception:
+            return False
+
     async def attempt_auto_login(self, login: str, password: str) -> dict[str, str]:
         """Fill credentials on TikTok login page; never solve/bypass CAPTCHA."""
         page = self.page()
@@ -236,17 +355,16 @@ class ViewerBrowser:
                     return state
                 return {'state': 'needs_human', 'reason': '未识别到常规账号密码输入框，请打开画面手动登录'}
 
-            await user_input.click(timeout=4000)
-            await user_input.fill(login, timeout=4000)
-            await pwd_input.click(timeout=4000)
-            await pwd_input.fill(password, timeout=4000)
-            await asyncio.sleep(0.4)
+            await self._type_like_human(user_input, login)
+            await asyncio.sleep(random.uniform(0.2, 0.5))
+            await self._type_like_human(pwd_input, password)
+            await asyncio.sleep(random.uniform(0.3, 0.7))
         except Exception:
             return {'state': 'needs_human', 'reason': '自动填表未完成（页面元素变更或加载较慢），请打开画面手动登录'}
         finally:
             password = ''
 
-        submitted = await self._click_first_visible(page, (
+        submitted = await self._human_click_first_visible(page, (
             'button[data-e2e="login-button"]:not([disabled])',
             'button[type="submit"]:not([disabled])',
             'button:has-text("Log in"):not([disabled])',
@@ -291,6 +409,12 @@ class ViewerBrowser:
             x, y = action.get('x'), action.get('y')
             if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not (0 <= x < 1024 and 0 <= y < 768):
                 raise ValueError('invalid coordinates')
+            await page.mouse.move(
+                max(0.0, x - random.uniform(8, 26)),
+                max(0.0, y - random.uniform(4, 14)),
+                steps=random.randint(3, 6),
+            )
+            await asyncio.sleep(random.uniform(0.02, 0.08))
             await page.mouse.click(x, y)
         elif kind == 'drag':
             points = action.get('points')
