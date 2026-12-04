@@ -672,6 +672,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .auth-status-tag.is-waiting { background: var(--accent-soft); border-color: #bfdbfe; color: var(--accent-dark); }
 .auth-status-tag.is-awaiting_review { background: var(--amber-soft); border-color: #fde68a; color: var(--amber); }
+.auth-status-tag.is-completed { background: var(--green-soft); border-color: #a7f3d0; color: var(--green); }
 .auth-status-tag.is-failed { background: var(--red-soft); border-color: #fecaca; color: var(--red); }
 .auth-task-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .auth-task-actions button { min-height: 32px; padding: 0 11px; font-size: 12px; }
@@ -707,6 +708,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background: var(--surface-raised);
   border-color: var(--border);
   color: var(--muted);
+}
+.auth-stage-badge.is-syncing {
+  background: var(--amber-soft);
+  border-color: #fde68a;
+  color: var(--amber);
+}
+.auth-stage-badge.is-binding {
+  background: var(--green-soft);
+  border-color: #a7f3d0;
+  color: var(--green);
 }
 
 /* Dialogs */

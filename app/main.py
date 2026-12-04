@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import json
 import asyncio
+from difflib import SequenceMatcher
 import os
+import re
 import time
 import logging
 import secrets
+import unicodedata
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import uuid4
@@ -29,6 +32,7 @@ from .db import (
     get_authorization_task,
     list_authorization_tasks,
     set_authorization_status,
+    set_authorization_completed,
     recover_authorization_tasks,
     retry_authorization_task,
     set_authorization_review,
@@ -79,6 +83,10 @@ default_proxy_state: dict[str, Any] = {
 }
 auto_queue: list[str] = []
 auto_worker_tasks: dict[str, asyncio.Task] = {}
+_publish_sync_locks: dict[int, asyncio.Lock] = {}
+publish_sync_last_run: float = 0.0
+PUBLISH_SYNC_COOLDOWN_SECONDS = 8.0
+PUBLISH_SYNC_INTERVAL_SECONDS = 15.0
 OPERATOR_COOKIE = "ops_operator_session"
 VIEWER_LIMIT = 10
 
@@ -348,6 +356,20 @@ def _forget_task_credentials(task_id: str) -> None:
         logger.warning("Could not delete credentials for task %s: %s", task_id, type(exc).__name__)
 
 
+def _stage_reporter(task_id: str, session: dict[str, Any]):
+    async def report(stage: str, message: str) -> None:
+        if viewer_sessions.get(task_id) is not session or session.get("closing"):
+            return
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage=stage,
+            attention_required=False,
+            attention_reason=message,
+        )
+    return report
+
+
 def _drop_auto_state(task_id: str, *, clear_retryable: bool = False) -> None:
     creds = pending_auto_credentials.pop(task_id, None)
     if creds:
@@ -418,16 +440,30 @@ async def finalize_auto_session_if_completed(task_id: str, session: dict[str, An
     if not item or item["status"] != "waiting":
         return False
     session["finishing"] = True
+    update_authorization_attention(
+        settings.db_path,
+        task_id,
+        auto_stage="binding",
+        attention_required=False,
+        attention_reason="已收到授权完成信号，正在核对并绑定账号…",
+    )
+    account = None
     try:
         reason = await review_authorization_evidence(result, upstream_id, item["expected_username"])
     except Exception:
         reason = "已收到授权完成信号，但无法获取完整账号信息，请人工核对"
+    try:
+        account = await _match_completed_account(item["expected_username"], item["note"])
+    except Exception:
+        account = None
+    if account:
+        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
     if viewer_sessions.get(task_id) is not session or session.get("closing"):
         return False
     if not set_authorization_review(settings.db_path, task_id, item["attempt_count"], reason):
         session["finishing"] = False
         return False
-    await close_viewer(task_id, "awaiting_review")
+    await close_viewer(task_id, "completed" if account else "awaiting_review")
     return True
 
 
@@ -441,9 +477,9 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         update_authorization_attention(
             settings.db_path,
             task_id,
-            auto_stage="logging_in",
+            auto_stage="starting_browser",
             attention_required=False,
-            attention_reason="正在启动隔离浏览器并加载 TikTok 登录页…",
+            attention_reason="正在启动隔离浏览器…",
         )
         async with session["startup_lock"]:
             result = await client.start_account_auth()
@@ -463,9 +499,9 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         update_authorization_attention(
             settings.db_path,
             task_id,
-            auto_stage="logging_in",
+            auto_stage="loading_login",
             attention_required=False,
-            attention_reason="正在自动填入账号密码并提交登录…",
+            attention_reason="登录页已打开，正在识别登录表单…",
         )
         outcome: dict[str, str]
         if hasattr(session["browser"], "attempt_auto_login"):
@@ -474,7 +510,8 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
                     two_factor_secret = creds.get("two_factor_secret", "")
                     outcome = await asyncio.wait_for(
                         session["browser"].attempt_auto_login(
-                            creds["login"], creds["password"], two_factor_secret=two_factor_secret
+                            creds["login"], creds["password"], two_factor_secret=two_factor_secret,
+                            on_stage=_stage_reporter(task_id, session),
                         ),
                         timeout=120,
                     )
@@ -664,13 +701,18 @@ async def lifespan(_: FastAPI):
     default_proxy_state["delays"] = {}
     auto_queue.clear()
     auto_worker_tasks.clear()
+    _publish_sync_locks.clear()
+    global publish_sync_last_run
+    publish_sync_last_run = 0.0
     cleanup = asyncio.create_task(expire_viewers())
     syncer = asyncio.create_task(sync_active_viewers())
+    publish_syncer = asyncio.create_task(sync_publish_status_loop())
     try:
         yield
     finally:
         cleanup.cancel()
         syncer.cancel()
+        publish_syncer.cancel()
         for worker in list(auto_worker_tasks.values()):
             worker.cancel()
         auto_worker_tasks.clear()
@@ -826,6 +868,313 @@ def aggregate_flow_status(tasks: list[dict[str, Any]]) -> str:
     if any(status in {2, 4, 7, 8} for status in statuses):
         return "publishing"
     return "queued"
+
+
+def _get_publish_sync_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _publish_sync_locks.get(id(loop))
+    if lock is None:
+        lock = asyncio.Lock()
+        _publish_sync_locks[id(loop)] = lock
+    return lock
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = f"{raw[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _normalize_match_text(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    decomposed = unicodedata.normalize("NFKD", value)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff#]+", " ", stripped.lower())
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _build_draft_update_from_tasks(
+    draft: dict[str, Any], flow_id: str, tasks: list[dict[str, Any]]
+) -> dict[str, Any]:
+    status = aggregate_flow_status(tasks)
+    record_ids = [str(task["id"]) for task in tasks if task.get("id")]
+    account_ids = list(
+        dict.fromkeys(
+            str(task["accountId"]) for task in tasks if task.get("accountId")
+        )
+    )
+    work_links = [str(task["workLink"]) for task in tasks if task.get("workLink")]
+    errors = [str(task["errorMsg"]) for task in tasks if task.get("errorMsg")]
+    publish_times = [
+        str(task["publishTime"]) for task in tasks if task.get("publishTime")
+    ]
+    titles = [
+        str(task.get("title") or "").strip()
+        for task in tasks
+        if str(task.get("title") or "").strip()
+    ]
+    patch: dict[str, Any] = {
+        "status": status,
+        "publish_flow_id": flow_id,
+        "work_link": work_links[0] if work_links else draft.get("work_link"),
+        "publish_error": None if status == "published" else (errors[0] if errors else None),
+    }
+    if record_ids:
+        patch["publish_record_id"] = record_ids[0]
+    if account_ids and not draft.get("publish_account_ids"):
+        patch["publish_account_ids_json"] = json.dumps(account_ids, ensure_ascii=False)
+    if publish_times and (not draft.get("publish_at") or status == "published"):
+        patch["publish_at"] = publish_times[0]
+    if not (draft.get("title") or "").strip() and titles:
+        patch["title"] = titles[0]
+    return patch
+
+
+def _draft_patch_has_changes(draft: dict[str, Any], patch: dict[str, Any]) -> bool:
+    for key, value in patch.items():
+        if key == "publish_account_ids_json":
+            current = json.dumps(draft.get("publish_account_ids") or [], ensure_ascii=False)
+            if current != value:
+                return True
+        elif draft.get(key) != value:
+            return True
+    return False
+
+
+def _match_unlinked_flow_to_draft(
+    flow_id: str,
+    flow_records: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not flow_records or not candidates:
+        return None
+    if all(int(record.get("status", 0) or 0) == 9 for record in flow_records):
+        return None
+    primary = flow_records[0]
+    flow_type = "image" if primary.get("type") == "image" else "video"
+    record_times = [
+        dt
+        for record in flow_records
+        for field in ("createdAt", "publishTime")
+        if (dt := _parse_iso_datetime(record.get(field))) is not None
+    ]
+    record_time = min(record_times) if record_times else None
+
+    eligible: list[dict[str, Any]] = []
+    for draft in candidates:
+        if draft.get("media_type") != flow_type:
+            continue
+        draft_time = _parse_iso_datetime(draft.get("created_at"))
+        if record_time and draft_time and record_time < draft_time - timedelta(minutes=5):
+            continue
+        eligible.append(draft)
+    if not eligible:
+        return None
+
+    record_urls: set[str] = set()
+    for record in flow_records:
+        for field in ("videoUrl", "coverUrl"):
+            url = str(record.get(field) or "").strip()
+            if url:
+                record_urls.add(url)
+        for img_url in record.get("imgUrlList") or []:
+            if isinstance(img_url, str) and img_url.strip():
+                record_urls.add(img_url.strip())
+
+    base = settings.public_base_url.rstrip("/")
+    tier1: list[dict[str, Any]] = []
+    for draft in eligible:
+        draft_urls = {
+            str(draft.get("publish_asset_url") or "").strip(),
+            f"{base}/media/{draft['stored_filename']}",
+        }
+        draft_urls.discard("")
+        stored_stem = Path(str(draft.get("stored_filename") or "")).stem
+        draft_id_prefix = str(draft.get("id") or "")[:10]
+        if (
+            (draft_urls & record_urls)
+            or (len(draft_id_prefix) >= 10 and draft_id_prefix in flow_id)
+            or (len(stored_stem) >= 12 and stored_stem[:12] in flow_id)
+        ):
+            tier1.append(draft)
+    if len(tier1) == 1:
+        return tier1[0]
+    if len(tier1) > 1:
+        return None
+
+    record_title = _normalize_match_text(primary.get("title"))
+    record_desc = _normalize_match_text(primary.get("desc"))
+    record_combined = f"{record_title} {record_desc}".strip()
+
+    tier2: list[dict[str, Any]] = []
+    for draft in eligible:
+        draft_title = _normalize_match_text(draft.get("title"))
+        draft_body = _normalize_match_text(draft.get("body"))
+        title_exact = len(draft_title) >= 8 and bool(record_title) and draft_title == record_title
+        body_exact = (
+            len(draft_body) >= 20
+            and bool(record_desc)
+            and (draft_body in record_desc or (len(record_desc) >= 20 and record_desc in draft_body))
+        )
+        if title_exact or body_exact:
+            tier2.append(draft)
+    if len(tier2) == 1:
+        return tier2[0]
+    if len(tier2) > 1:
+        return None
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for draft in eligible:
+        draft_time = _parse_iso_datetime(draft.get("created_at"))
+        if record_time and draft_time and abs((record_time - draft_time).total_seconds()) > 86400:
+            continue
+        draft_title = _normalize_match_text(draft.get("title"))
+        draft_body = _normalize_match_text(draft.get("body"))
+        draft_tags = _normalize_match_text(" ".join(draft.get("tags") or []))
+        draft_combined = " ".join(part for part in (draft_title, draft_body, draft_tags) if part).strip()
+        title_sim = (
+            SequenceMatcher(None, draft_title, record_title).ratio()
+            if len(draft_title) >= 8 and len(record_title) >= 8
+            else 0.0
+        )
+        combined_sim = (
+            SequenceMatcher(None, draft_combined, record_combined).ratio()
+            if len(draft_combined) >= 20 and len(record_combined) >= 20
+            else 0.0
+        )
+        if combined_sim < 0.65:
+            continue
+        score = max(title_sim, combined_sim)
+        if score >= 0.72:
+            scored.append((score, draft))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if len(scored) == 1 or scored[0][0] - scored[1][0] >= 0.12:
+        return scored[0][1]
+    return None
+
+
+def _list_all_drafts() -> list[dict[str, Any]]:
+    all_items: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        items, total = list_drafts(settings.db_path, limit=200, offset=offset)
+        all_items.extend(items)
+        offset += len(items)
+        if not items or offset >= total:
+            break
+    return all_items
+
+
+async def sync_draft_publish_statuses(*, force: bool = False) -> int:
+    """Sync in-flight draft flows and reconcile MCP-initiated publish records."""
+    global publish_sync_last_run
+    lock = _get_publish_sync_lock()
+    async with lock:
+        now = time.monotonic()
+        if not force and publish_sync_last_run > 0 and (now - publish_sync_last_run) < PUBLISH_SYNC_COOLDOWN_SECONDS:
+            return 0
+        all_drafts = _list_all_drafts()
+        in_flight = [
+            draft
+            for draft in all_drafts
+            if draft.get("publish_flow_id") and draft.get("status") in {"queued", "publishing"}
+        ]
+        unlinked = [
+            draft
+            for draft in all_drafts
+            if draft.get("status") == "draft" and not draft.get("publish_flow_id")
+        ]
+        if not in_flight and not unlinked:
+            publish_sync_last_run = time.monotonic()
+            return 0
+
+        records: list[dict[str, Any]] = []
+        try:
+            records = await client.list_publish_records()
+        except AiToEarnError as exc:
+            logger.warning("Failed to list publish records during sync: %s", exc)
+
+        records_by_flow: dict[str, list[dict[str, Any]]] = {}
+        for record in records:
+            flow_id = str(record.get("flowId") or "").strip()
+            if flow_id:
+                records_by_flow.setdefault(flow_id, []).append(record)
+
+        updated_count = 0
+        for draft in in_flight:
+            flow_id = str(draft["publish_flow_id"])
+            tasks: list[dict[str, Any]] = []
+            try:
+                result = await client.get_publish_flow(flow_id)
+                tasks = result.get("tasks", [])
+            except AiToEarnError:
+                tasks = records_by_flow.get(flow_id, [])
+            if not tasks:
+                tasks = records_by_flow.get(flow_id, [])
+            if not tasks:
+                continue
+            patch = _build_draft_update_from_tasks(draft, flow_id, tasks)
+            if _draft_patch_has_changes(draft, patch):
+                update_draft(settings.db_path, draft["id"], patch)
+                updated_count += 1
+
+        if unlinked and records_by_flow:
+            claimed_flows = {
+                str(draft["publish_flow_id"])
+                for draft in all_drafts
+                if draft.get("publish_flow_id")
+            }
+            claimed_records = {
+                str(draft["publish_record_id"])
+                for draft in all_drafts
+                if draft.get("publish_record_id")
+            }
+            remaining_unlinked = list(unlinked)
+            for flow_id, flow_records in records_by_flow.items():
+                if not remaining_unlinked:
+                    break
+                if flow_id in claimed_flows:
+                    continue
+                if any(str(rec.get("id") or "") in claimed_records for rec in flow_records):
+                    continue
+                matched = _match_unlinked_flow_to_draft(flow_id, flow_records, remaining_unlinked)
+                if matched is None:
+                    continue
+                patch = _build_draft_update_from_tasks(matched, flow_id, flow_records)
+                if _draft_patch_has_changes(matched, patch):
+                    update_draft(settings.db_path, matched["id"], patch)
+                    updated_count += 1
+                remaining_unlinked = [d for d in remaining_unlinked if d["id"] != matched["id"]]
+                claimed_flows.add(flow_id)
+                for rec in flow_records:
+                    if rec.get("id"):
+                        claimed_records.add(str(rec["id"]))
+
+        publish_sync_last_run = time.monotonic()
+        return updated_count
+
+
+async def sync_publish_status_loop() -> None:
+    """Refresh known in-flight flows and reconcile MCP publishes in background."""
+    await asyncio.sleep(2)
+    while True:
+        try:
+            await sync_draft_publish_statuses(force=True)
+        except Exception as exc:
+            logger.warning("Publish sync cycle failed: %s", type(exc).__name__)
+        await asyncio.sleep(PUBLISH_SYNC_INTERVAL_SECONDS)
 
 
 @app.get("/")
@@ -1364,9 +1713,9 @@ async def auto_login_authorization(
         update_authorization_attention(
             settings.db_path,
             task_id,
-            auto_stage="logging_in",
+            auto_stage="opening_login_form",
             attention_required=False,
-            attention_reason="正在检测当前页面并自动登录…",
+            attention_reason="正在检测当前页面并打开登录表单…",
         )
         async with session["input_lock"]:
             require_viewer(task_id, x_viewer_capability, require_operator_session(request))
@@ -1376,9 +1725,12 @@ async def auto_login_authorization(
                 outcome = await session["browser"].attempt_auto_login(
                     saved["login"], saved["password"],
                     two_factor_secret=saved.get("two_factor_secret", ""),
+                    on_stage=_stage_reporter(task_id, session),
                 )
             else:
-                outcome = await session["browser"].attempt_auto_login("", "", fill_credentials=False)
+                outcome = await session["browser"].attempt_auto_login(
+                    "", "", fill_credentials=False, on_stage=_stage_reporter(task_id, session)
+                )
         if viewer_sessions.get(task_id) is not session or session["closing"]:
             raise HTTPException(status_code=409, detail="授权环境已关闭")
         session["activity"] = time.monotonic()
@@ -1548,11 +1900,18 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
     item = get_authorization_task(settings.db_path, task_id)
     attempt = item["attempt_count"]
     session["finishing"] = True
+    account = None
     try:
         result = await client.account_auth_session_status(session["upstream_session_id"])
         reason = await review_authorization_evidence(result, session["upstream_session_id"], item["expected_username"])
     except Exception:
         reason = "无法获取授权状态或账号信息"
+    try:
+        account = await _match_completed_account(item["expected_username"], item["note"])
+    except Exception:
+        account = None
+    if account:
+        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
     if viewer_sessions.get(task_id) is not session:
         raise HTTPException(status_code=409, detail="授权尝试已结束")
     try:
@@ -1563,7 +1922,82 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
     if not set_authorization_review(settings.db_path, task_id, attempt, reason):
         session["finishing"] = False
         raise HTTPException(status_code=409, detail="授权尝试已结束")
-    return {"item": await close_viewer(task_id, "awaiting_review")}
+    return {"item": await close_viewer(task_id, "completed" if account else "awaiting_review")}
+
+
+def _account_identity(account: dict[str, Any]) -> str:
+    username = account.get("account")
+    identity = f"@{username[:64]}" if isinstance(username, str) and username else "用户名未知"
+    uid = account.get("uid")
+    if isinstance(uid, str) and uid:
+        identity += f"，平台 UID：{uid[:128]}"
+    return identity
+
+
+async def _match_completed_account(
+    expected: str,
+    note: str,
+    accounts: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Return the one local TikTok account that proves this task succeeded.
+
+    Older tasks predate expected_username, so their note is the only username
+    hint; only use it when it is shaped like a TikTok handle. This keeps loose
+    notes such as "测试" from ever turning into a false success.
+    """
+    candidate = (expected or "").strip().lstrip("@")
+    if not candidate:
+        note_candidate = (note or "").strip().lstrip("@")
+        if re.fullmatch(r"[A-Za-z0-9._]{1,24}", note_candidate):
+            candidate = note_candidate
+    if not candidate:
+        return None
+    if accounts is None:
+        try:
+            accounts = await client.list_accounts()
+        except Exception:
+            return None
+    matches = [
+        account for account in accounts
+        if account.get("type") == "tiktok"
+        and isinstance(account.get("account"), str)
+        and account["account"].casefold() == candidate.casefold()
+    ]
+    if len(matches) != 1:
+        return None
+    account = matches[0]
+    if account.get("status") != 1 or not isinstance(account.get("id"), str):
+        return None
+    try:
+        auth_status = await client.account_auth_status(account["id"])
+    except Exception:
+        return None
+    if not isinstance(auth_status, dict) or auth_status.get("status") != 1:
+        return None
+    return account
+
+
+async def reconcile_authorization_tasks() -> None:
+    """Promote awaiting_review tasks whose account has since been synced."""
+    pending = [
+        item for item in list_authorization_tasks(settings.db_path)
+        if item.get("status") == "awaiting_review"
+    ]
+    if not pending:
+        return
+    try:
+        accounts = await client.list_accounts()
+    except Exception:
+        return
+    for item in pending:
+        account = await _match_completed_account(
+            item.get("expected_username") or "", item.get("note") or "", accounts
+        )
+        if not account:
+            continue
+        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
+        if set_authorization_completed(settings.db_path, item["id"], reason):
+            logger.info("Authorization task %s completed by account reconciliation", item["id"])
 
 
 async def review_authorization_evidence(result: Any, session_id: str, expected: str) -> str:
@@ -1638,6 +2072,7 @@ async def remove_authorization_task(task_id: str, request: Request):
 
 @app.get("/api/authorization-tasks")
 async def authorization_tasks() -> dict[str, Any]:
+    await reconcile_authorization_tasks()
     queue_positions = {tid: idx for idx, tid in enumerate(auto_queue, start=1)}
     items = list_authorization_tasks(settings.db_path)
     for item in items:
@@ -1649,6 +2084,7 @@ async def authorization_tasks() -> dict[str, Any]:
 
 @app.get("/api/authorization-tasks/{task_id}")
 async def authorization_task(task_id: str) -> dict[str, Any]:
+    await reconcile_authorization_tasks()
     item = get_authorization_task(settings.db_path, task_id)
     if item is None:
         raise HTTPException(status_code=404, detail="授权任务不存在")
@@ -1677,6 +2113,10 @@ async def drafts(
     limit: int = Query(default=60, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
+    try:
+        await sync_draft_publish_statuses(force=False)
+    except Exception as exc:
+        logger.warning("On-read draft publish sync failed: %s", type(exc).__name__)
     items, total = list_drafts(
         settings.db_path,
         query=q.strip(),
@@ -1690,7 +2130,16 @@ async def drafts(
 
 @app.get("/api/drafts/{draft_id}")
 async def draft_detail(draft_id: str) -> dict[str, Any]:
-    return public_draft(require_draft(draft_id))
+    draft = require_draft(draft_id)
+    if draft.get("status") in {"queued", "publishing"} or (
+        draft.get("status") == "draft" and not draft.get("publish_flow_id")
+    ):
+        try:
+            await sync_draft_publish_statuses(force=False)
+            draft = require_draft(draft_id)
+        except Exception as exc:
+            logger.warning("On-read draft detail sync failed: %s", type(exc).__name__)
+    return public_draft(draft)
 
 
 @app.post("/api/drafts", status_code=201)
@@ -1975,6 +2424,13 @@ async def refresh_publish_status(draft_id: str) -> dict[str, Any]:
     draft = require_draft(draft_id)
     flow_id = draft.get("publish_flow_id")
     if not flow_id:
+        try:
+            await sync_draft_publish_statuses(force=True)
+        except Exception as exc:
+            logger.warning("Forced reconcile during refresh failed: %s", type(exc).__name__)
+        draft = require_draft(draft_id)
+        flow_id = draft.get("publish_flow_id")
+    if not flow_id:
         raise HTTPException(status_code=409, detail="该素材还没有发布任务")
     try:
         result = await client.get_publish_flow(flow_id)
@@ -1996,16 +2452,11 @@ async def refresh_publish_status(draft_id: str) -> dict[str, Any]:
             ) from flow_error
         result = {"tasks": matching_records, "records": matching_records}
     tasks = result.get("tasks", [])
-    work_links = [task.get("workLink") for task in tasks if task.get("workLink")]
-    errors = [task.get("errorMsg") for task in tasks if task.get("errorMsg")]
+    patch = _build_draft_update_from_tasks(draft, str(flow_id), tasks)
     item = update_draft(
         settings.db_path,
         draft_id,
-        {
-            "status": aggregate_flow_status(tasks),
-            "work_link": work_links[0] if work_links else None,
-            "publish_error": errors[0] if errors else None,
-        },
+        patch,
     )
     assert item is not None
     return {"item": public_draft(item), "flow": result}

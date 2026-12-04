@@ -144,16 +144,52 @@ function apiFilter() {
   return {};
 }
 
-async function loadDrafts() {
+let draftLoadSeq = 0;
+let draftPollTimer = null;
+
+function scheduleDraftPoll() {
+  if (draftPollTimer) window.clearTimeout(draftPollTimer);
+  const hasInFlight = state.drafts.some((item) => item.status === "queued" || item.status === "publishing");
+  const delay = hasInFlight ? 5000 : 15000;
+  draftPollTimer = window.setTimeout(() => {
+    if (!document.hidden) {
+      loadDrafts({ silent: true });
+    } else {
+      scheduleDraftPoll();
+    }
+  }, delay);
+}
+
+async function loadDrafts({ silent = false } = {}) {
+  const seq = ++draftLoadSeq;
   const params = new URLSearchParams({ limit: "80" });
   if (state.query) params.set("q", state.query);
   Object.entries(apiFilter()).forEach(([key, value]) => params.set(key, value));
   try {
     const payload = await api(`api/drafts?${params}`);
+    if (seq !== draftLoadSeq) return;
     state.drafts = payload.items;
     renderDrafts();
+    if (elements.dialog.open && state.selected) {
+      const updated = payload.items.find((item) => item.id === state.selected.id);
+      if (updated) {
+        const prevStatus = state.selected.status;
+        state.selected = updated;
+        elements.status.dataset.status = updated.status;
+        elements.status.textContent = statusLabels[updated.status] || updated.status;
+        elements.refresh.hidden = !updated.publish_flow_id && !updated.work_link;
+        if (updated.work_link) {
+          elements.refresh.dataset.workLink = updated.work_link;
+        }
+        if (prevStatus !== "published" && updated.status === "published") {
+          toast(updated.work_link ? `作品已发布：${updated.work_link}` : "作品已发布");
+        }
+      }
+    }
   } catch (error) {
-    toast(error.message, "error");
+    if (!silent) toast(error.message, "error");
+  } finally {
+    if (seq === draftLoadSeq) scheduleDraftPoll();
   }
 }
 
@@ -571,10 +607,29 @@ elements.scheduleMode.addEventListener("change", () => {
 });
 
 Promise.all([loadMeta(), loadDrafts(), loadAccounts()]);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) loadDrafts({ silent: true });
+});
 
 
 
-const authStatus = {pending: "待开始", waiting: "等待授权", awaiting_review: "待核对", canceled: "已取消", expired: "已过期", failed: "失败"};
+const authStatus = {pending: "待开始", waiting: "等待授权", awaiting_review: "待核对", completed: "绑定成功", canceled: "已取消", expired: "已过期", failed: "失败"};
+const autoStageLabels = {
+  queued: "排队中",
+  starting_browser: "启动浏览器",
+  loading_login: "加载登录页",
+  opening_login_form: "打开登录表单",
+  filling_credentials: "填入账号",
+  submitting: "提交登录",
+  two_factor: "填写 2FA",
+  waiting_verification: "等待验证/授权",
+  authorize: "确认授权",
+  syncing: "同步账号",
+  binding: "绑定账号",
+  logging_in: "自动登录中",
+  needs_human: "需人工",
+  done: "已结束",
+};
 const authSecrets = new Map();
 const authInputQueues = new Map();
 const authStartRequests = new Map();
@@ -586,6 +641,7 @@ let authPollTimer = null;
 let authLoadSeq = 0;
 let lastReviewCount = null;
 let lastAttentionIds = null;
+let lastAuthStatuses = new Map();
 let frameUrl = null;
 const authDialog = $("#auth-viewer");
 const authSheetDialog = $("#auth-sheet-dialog");
@@ -752,6 +808,11 @@ async function loadAuthorizationTasks() {
       loadAccounts();
     }
     lastReviewCount = reviewCount;
+    const completedNow = items.filter(item => item.status === "completed" && lastAuthStatuses.has(item.id) && lastAuthStatuses.get(item.id) !== "completed");
+    for (const item of items) lastAuthStatuses.set(item.id, item.status);
+    for (const item of completedNow) {
+      toast(`「${item.note || "TikTok 授权"}」绑定成功`);
+    }
     const attentionIds = new Set(items.filter(item => item.attention_required).map(item => item.id));
     if (lastAttentionIds) {
       for (const item of items) {
@@ -796,8 +857,10 @@ async function loadAuthorizationTasks() {
     for (const item of items) {
       const isPinned = Boolean(item.attention_required) && item.status === "waiting";
       const isAutoTask = Boolean(item.auto_stage) && item.auto_stage !== "manual";
+      const autoStageLabel = isAutoTask ? autoStageLabels[item.auto_stage] : "";
       const isAutoRunning = ["pending", "waiting"].includes(item.status)
-        && (item.auto_stage === "logging_in" || item.auto_stage === "syncing");
+        && Boolean(autoStageLabel)
+        && !["queued", "needs_human", "done"].includes(item.auto_stage);
       const isQueued = item.status === "pending" && item.auto_stage === "queued";
       const isStarting = item.status === "pending" && !isAutoTask && authStartRequests.has(item.id);
       const isSelected = selectedAuthTasks.has(item.id);
@@ -835,8 +898,8 @@ async function loadAuthorizationTasks() {
         head.append(badge);
       } else if (isAutoRunning) {
         const badge = document.createElement("span");
-        badge.className = "auth-stage-badge";
-        badge.textContent = item.auto_stage === "syncing" ? "自动同步中" : "自动登录中";
+        badge.className = `auth-stage-badge${item.auto_stage === "syncing" ? " is-syncing" : ""}${item.auto_stage === "binding" ? " is-binding" : ""}`;
+        badge.textContent = autoStageLabel;
         head.append(badge);
       } else if (isQueued) {
         const badge = document.createElement("span");
@@ -857,6 +920,7 @@ async function loadAuthorizationTasks() {
       info.append(head);
       const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
       if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
+      if (item.status === "completed" && item.review_reason) reasons.completed = item.review_reason;
       if (item.status === "failed" && item.attention_reason) reasons.failed = item.attention_reason;
       const detailParts = [];
       if (isPinned) detailParts.push(authStatus[item.status] || item.status);
@@ -959,12 +1023,20 @@ async function loadAuthorizationTasks() {
     }
     updateBulkControls();
     if (!items.length) list.textContent = "暂无授权任务。";
+    const hasActiveAuto = items.some(item =>
+      ["pending", "waiting"].includes(item.status)
+      && Boolean(item.auto_stage)
+      && !["manual", "queued", "needs_human", "done"].includes(item.auto_stage)
+    );
     const shouldPoll =
       authStartRequests.size > 0 ||
-      items.some(item => item.status === "waiting" || item.status === "pending") ||
+      items.some(item => item.status === "waiting" || item.status === "pending" || item.status === "awaiting_review") ||
       (scheduler && (scheduler.active_browsers > 0 || scheduler.queued_auto_tasks > 0));
     if (shouldPoll) {
-      authPollTimer = setTimeout(loadAuthorizationTasks, authStartRequests.size > 0 ? 1500 : 3000);
+      authPollTimer = setTimeout(
+        loadAuthorizationTasks,
+        hasActiveAuto ? 1000 : authStartRequests.size > 0 ? 1500 : 3000,
+      );
     }
   } catch (error) {
     if (seq !== authLoadSeq) return;

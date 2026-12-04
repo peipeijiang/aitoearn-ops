@@ -243,15 +243,21 @@ def test_auto_login_skips_passkey_hack_input_and_fills_email_form():
             await page.set_content(html)
             vb = ViewerBrowser()
             vb.context = ctx
-            outcome = await vb.attempt_auto_login('demo_user_01', 'SecretPass123!')
+            stages = []
+
+            async def on_stage(stage, message):
+                stages.append(stage)
+
+            outcome = await vb.attempt_auto_login('demo_user_01', 'SecretPass123!', on_stage=on_stage)
             submitted = await page.evaluate('() => window.__submitted || null')
             await browser.close()
-            return outcome, submitted
+            return outcome, submitted, stages
 
-    outcome, submitted = asyncio.run(run())
+    outcome, submitted, stages = asyncio.run(run())
     assert submitted == {'user': 'demo_user_01', 'pwdLen': 14}
     assert outcome['state'] == 'needs_human'
     assert '验证码' in outcome['reason']
+    assert stages[:4] == ['opening_login_form', 'filling_credentials', 'submitting', 'waiting_verification']
 
 
 def test_viewer_reload_input_reloads_remote_page():

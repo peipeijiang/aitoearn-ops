@@ -12,6 +12,23 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+AUTHORIZATION_TASK_SCHEMA = """
+CREATE TABLE authorization_tasks (
+    id TEXT PRIMARY KEY,
+    note TEXT NOT NULL,
+    expected_username TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'completed', 'canceled', 'expired', 'failed')),
+    created_at TEXT NOT NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 1,
+    review_reason TEXT,
+    attention_required INTEGER NOT NULL DEFAULT 0,
+    attention_reason TEXT,
+    auto_stage TEXT NOT NULL DEFAULT 'manual',
+    proxy_label TEXT NOT NULL DEFAULT ''
+)
+"""
+
+
 @contextmanager
 def connect(path: Path) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(path, timeout=30)
@@ -32,25 +49,39 @@ def init_db(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
         existing = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='authorization_tasks'").fetchone()
-        if existing and "status = 'pending'" in existing[0]:
-            conn.executescript("""
-                ALTER TABLE authorization_tasks RENAME TO authorization_tasks_legacy;
-                CREATE TABLE authorization_tasks (
-                    id TEXT PRIMARY KEY, note TEXT NOT NULL, expected_username TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'canceled', 'expired', 'failed')),
-                    created_at TEXT NOT NULL
-                );
-                INSERT INTO authorization_tasks SELECT * FROM authorization_tasks_legacy;
-                DROP TABLE authorization_tasks_legacy;
-            """)
+        if existing and "'completed'" not in existing[0]:
+            legacy_rows = [dict(row) for row in conn.execute("SELECT * FROM authorization_tasks")]
+            conn.execute("ALTER TABLE authorization_tasks RENAME TO authorization_tasks_legacy")
+            conn.execute(AUTHORIZATION_TASK_SCHEMA)
+            for row in legacy_rows:
+                conn.execute(
+                    """
+                    INSERT INTO authorization_tasks
+                        (id, note, expected_username, status, created_at, attempt_count,
+                         review_reason, attention_required, attention_reason, auto_stage, proxy_label)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        row["id"], row["note"], row["expected_username"], row["status"], row["created_at"],
+                        row.get("attempt_count") or 1, row.get("review_reason"), row.get("attention_required") or 0,
+                        row.get("attention_reason"), row.get("auto_stage") or "manual", row.get("proxy_label") or "",
+                    ),
+                )
+            conn.execute("DROP TABLE authorization_tasks_legacy")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS authorization_tasks (
                 id TEXT PRIMARY KEY,
                 note TEXT NOT NULL,
                 expected_username TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'canceled', 'expired', 'failed')),
-                created_at TEXT NOT NULL
+                status TEXT NOT NULL CHECK (status IN ('pending', 'waiting', 'awaiting_review', 'completed', 'canceled', 'expired', 'failed')),
+                created_at TEXT NOT NULL,
+                attempt_count INTEGER NOT NULL DEFAULT 1,
+                review_reason TEXT,
+                attention_required INTEGER NOT NULL DEFAULT 0,
+                attention_reason TEXT,
+                auto_stage TEXT NOT NULL DEFAULT 'manual',
+                proxy_label TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS drafts (
                 id TEXT PRIMARY KEY,
@@ -319,7 +350,7 @@ def list_authorization_tasks(path: Path) -> list[dict[str, Any]]:
 
 def set_authorization_status(path: Path, task_id: str, status: str) -> dict[str, Any] | None:
     with connect(path) as conn:
-        if status in ("canceled", "expired", "failed", "awaiting_review"):
+        if status in ("canceled", "expired", "failed", "awaiting_review", "completed"):
             conn.execute(
                 "UPDATE authorization_tasks SET status = ?, attention_required = 0, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE id = ?",
                 (status, task_id),
@@ -377,6 +408,14 @@ def retry_authorization_task(
                 (attention_reason, auto_stage, task_id),
             ).rowcount
     return get_authorization_task(path, task_id) if updated else None
+
+
+def set_authorization_completed(path: Path, task_id: str, reason: str) -> bool:
+    with connect(path) as conn:
+        return bool(conn.execute(
+            "UPDATE authorization_tasks SET status = 'completed', review_reason = ?, attention_required = 0, attention_reason = NULL, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE id = ? AND status = 'awaiting_review'",
+            (reason, task_id),
+        ).rowcount)
 
 
 def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str) -> bool:

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 import app.main as main
 
 
-def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, monkeypatch):
+def test_session_identity_completes_when_local_account_matches(tmp_path, monkeypatch):
     class Browser:
         async def start(self, url): pass
         async def close(self): pass
@@ -15,7 +15,7 @@ def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, mo
         assert session == 's1'
         return {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a', 'accountIds': ['relay-a'], 'accounts': [{'accountId': 'relay-a'}]}
     async def accounts():
-        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'platform-uid-a', 'account': 'Alice', 'relayAccountRef': 'relay-a'}]
+        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'platform-uid-a', 'account': 'Alice', 'relayAccountRef': 'relay-a', 'status': 1}]
     async def auth(account_id):
         assert account_id == 'local-a'
         return {'status': 1}
@@ -34,12 +34,44 @@ def test_session_identity_is_only_evidence_and_remains_under_review(tmp_path, mo
         headers = {'X-Viewer-Capability': task['viewer_capability']}
         assert http.post(path + '/start', headers=headers).status_code == 200
         item = http.post(path + '/finish', headers=headers).json()['item']
-        assert item['status'] == 'awaiting_review'
-        assert '本地授权状态正常' in item['review_reason']
-        assert 'Relay' in item['review_reason']
+        assert item['status'] == 'completed'
+        assert '绑定成功' in item['review_reason']
         assert '@Alice' in item['review_reason']
         assert 'platform-uid-a' in item['review_reason']
         assert http.get(path).json()['item'] == item
+
+
+@pytest.mark.anyio
+async def test_note_is_used_as_username_when_expected_is_empty(monkeypatch):
+    async def auth(account_id):
+        assert account_id == 'local-a'
+        return {'status': 1}
+    monkeypatch.setattr(main.client, 'account_auth_status', auth)
+    accounts = [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'mrmarpvf6k1', 'status': 1}]
+    assert (await main._match_completed_account('', 'mrmarpvf6k1', accounts))['id'] == 'local-a'
+    assert await main._match_completed_account('', 'mrmarpvf6k1', [*accounts, *accounts]) is None
+    assert await main._match_completed_account('', '测试', accounts) is None
+
+
+@pytest.mark.anyio
+async def test_reconcile_promotes_task_when_account_was_synced_later(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path))
+    path = main.settings.db_path
+    main.init_db(path)
+    task = main.create_authorization_task(path, 'task-1', 'mrmarpvf6k1', '')
+    main.set_authorization_status(path, 'task-1', 'awaiting_review')
+    async def accounts():
+        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'mrmarpvf6k1', 'status': 1}]
+    async def auth(account_id):
+        assert account_id == 'local-a'
+        return {'status': 1}
+    monkeypatch.setattr(main.client, 'list_accounts', accounts)
+    monkeypatch.setattr(main.client, 'account_auth_status', auth)
+    await main.reconcile_authorization_tasks()
+    item = main.get_authorization_task(path, 'task-1')
+    assert item['status'] == 'completed'
+    assert '绑定成功' in item['review_reason']
+    assert '@mrmarpvf6k1' in item['review_reason']
 
 
 @pytest.mark.parametrize('result,accounts,expected,auth_status,reason', [

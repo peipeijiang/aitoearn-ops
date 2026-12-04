@@ -1,0 +1,2069 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AiToEarn × TikTok 运营与工程周报 · 2026 W49</title>
+  <style>
+    :root {
+      --bg: #eef2f8;
+      --bg-subtle: #e5ecf5;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --ink: #0f172a;
+      --ink-secondary: #334155;
+      --muted: #64748b;
+      --border: rgba(15, 23, 42, 0.08);
+      --border-strong: rgba(15, 23, 42, 0.14);
+      --cobalt: #2563eb;
+      --cobalt-deep: #1d4ed8;
+      --cobalt-soft: rgba(37, 99, 235, 0.1);
+      --indigo: #6366f1;
+      --indigo-soft: rgba(99, 102, 241, 0.11);
+      --emerald: #059669;
+      --emerald-soft: rgba(16, 185, 129, 0.12);
+      --amber: #d97706;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --rose: #e11d48;
+      --rose-soft: rgba(225, 29, 72, 0.11);
+      --cyan: #0891b2;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 10px 28px -12px rgba(15, 23, 42, 0.16), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+      --shadow-lg: 0 24px 48px -20px rgba(11, 18, 32, 0.45);
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 22px;
+      --sans: "Inter", "PingFang SC", "SF Pro Display", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+      --mono: "SFMono-Regular", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(920px 420px at 8% -4%, rgba(37, 99, 235, 0.09), transparent 65%),
+        radial-gradient(760px 380px at 92% 4%, rgba(99, 102, 241, 0.08), transparent 60%),
+        var(--bg);
+      min-height: 100vh;
+    }
+
+    a {
+      color: var(--cobalt);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .shell {
+      width: min(1320px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 24px 0 64px;
+    }
+
+    /* Hero Command Banner */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: var(--radius-lg);
+      padding: 34px 36px 32px;
+      color: #f8fafc;
+      background:
+        radial-gradient(640px 320px at 88% 12%, rgba(56, 189, 248, 0.24), transparent 62%),
+        radial-gradient(520px 320px at 14% 100%, rgba(99, 102, 241, 0.28), transparent 64%),
+        linear-gradient(135deg, #0b1220 0%, #12203b 52%, #172554 100%);
+      box-shadow: var(--shadow-lg);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+      background-size: 22px 22px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.7), transparent 85%);
+      pointer-events: none;
+    }
+
+    .hero-top {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+    }
+
+    .badge-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(8px);
+      color: #e2e8f0;
+    }
+
+    .hero-badge.is-live {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(52, 211, 153, 0.36);
+      color: #a7f3d0;
+    }
+
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.22);
+    }
+
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .hero-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .hero-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.34);
+      transform: translateY(-1px);
+      text-decoration: none;
+    }
+
+    .hero-main {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+      gap: 28px;
+      align-items: end;
+    }
+
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: clamp(28px, 3.2vw, 40px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      color: #ffffff;
+    }
+
+    .hero h1 span {
+      background: linear-gradient(90deg, #93c5fd 0%, #67e8f9 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .hero-lead {
+      margin: 0;
+      max-width: 660px;
+      color: #cbd5e1;
+      font-size: 15px;
+      line-height: 1.7;
+    }
+
+    .hero-lead strong {
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .hero-glass-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin: 0;
+    }
+
+    .hero-meta-card {
+      padding: 13px 15px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(10px);
+    }
+
+    .hero-meta-card dt {
+      margin: 0 0 4px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      font-family: var(--mono);
+    }
+
+    .hero-meta-card dd {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #f8fafc;
+      font-family: var(--mono);
+    }
+
+    /* Sticky Subnav */
+    .nav-bar {
+      position: sticky;
+      top: 12px;
+      z-index: 30;
+      margin: 18px 0 22px;
+      padding: 8px 10px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .nav-pill {
+      padding: 7px 13px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-pill:hover,
+    .nav-pill.is-active {
+      background: var(--cobalt-soft);
+      color: var(--cobalt-deep);
+      text-decoration: none;
+    }
+
+    .nav-meta {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      padding-right: 6px;
+    }
+
+    /* KPI Cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+      scroll-margin-top: 78px;
+    }
+
+    .kpi-card {
+      position: relative;
+      background: var(--surface);
+      border-radius: var(--radius-md);
+      padding: 20px 22px 18px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      right: 0;
+      height: 3px;
+      background: var(--accent-line, var(--cobalt));
+    }
+
+    .kpi-card.tone-cobalt { --accent-line: linear-gradient(90deg, #2563eb, #38bdf8); }
+    .kpi-card.tone-emerald { --accent-line: linear-gradient(90deg, #059669, #34d399); }
+    .kpi-card.tone-indigo { --accent-line: linear-gradient(90deg, #4f46e5, #a78bfa); }
+    .kpi-card.tone-amber { --accent-line: linear-gradient(90deg, #d97706, #fbbf24); }
+
+    .kpi-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .kpi-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .kpi-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+
+    .chip-emerald { background: var(--emerald-soft); color: var(--emerald); }
+    .chip-cobalt { background: var(--cobalt-soft); color: var(--cobalt-deep); }
+    .chip-indigo { background: var(--indigo-soft); color: #4338ca; }
+    .chip-amber { background: var(--amber-soft); color: #b45309; }
+    .chip-rose { background: var(--rose-soft); color: #be123c; }
+    .chip-slate { background: #f1f5f9; color: #475569; }
+
+    .kpi-value {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .kpi-number {
+      font-family: var(--mono);
+      font-size: 34px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-unit {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .kpi-foot {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.5;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    /* Section Panels */
+    .section {
+      margin-bottom: 22px;
+      scroll-margin-top: 78px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      padding: 24px 26px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .panel-kicker {
+      display: inline-block;
+      margin-bottom: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cobalt);
+    }
+
+    .panel-title {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .panel-sub {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .two-col-weighted {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 18px;
+    }
+
+    /* Key Takeaways Strip */
+    .insights-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .insight-card {
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .insight-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .insight-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--cobalt-soft);
+      color: var(--cobalt-deep);
+    }
+
+    .insight-card h3 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .insight-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      line-height: 1.6;
+    }
+
+    /* SVG Charts */
+    .chart-box {
+      border-radius: 14px;
+      background: linear-gradient(180deg, #fafcff 0%, #f4f7fc 100%);
+      border: 1px solid var(--border);
+      padding: 16px 16px 12px;
+      overflow-x: auto;
+    }
+
+    .chart-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+    }
+
+    /* 7-Account Matrix Cards */
+    .account-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .account-card {
+      position: relative;
+      border-radius: 14px;
+      padding: 16px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafd 100%);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+
+    .account-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+      border-color: rgba(37, 99, 235, 0.28);
+    }
+
+    .account-card.is-primary {
+      background: linear-gradient(180deg, #f8fbff 0%, #eef5ff 100%);
+      border-color: rgba(37, 99, 235, 0.26);
+    }
+
+    .acc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .acc-id-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .acc-avatar {
+      flex: 0 0 36px;
+      width: 36px;
+      height: 36px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 14px;
+      color: #ffffff;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+    }
+
+    .acc-avatar.t2 { background: linear-gradient(135deg, #0891b2, #2563eb); }
+    .acc-avatar.t3 { background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+    .acc-avatar.t4 { background: linear-gradient(135deg, #059669, #0d9488); }
+    .acc-avatar.t5 { background: linear-gradient(135deg, #0284c7, #6366f1); }
+    .acc-avatar.t6 { background: linear-gradient(135deg, #d97706, #ea580c); }
+    .acc-avatar.t7 { background: linear-gradient(135deg, #0f766e, #2563eb); }
+
+    .acc-name {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .acc-handle {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .acc-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 10px;
+      background: rgba(15, 23, 42, 0.03);
+      border: 1px solid rgba(15, 23, 42, 0.05);
+    }
+
+    .acc-stats span {
+      display: block;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    .acc-stats strong {
+      font-family: var(--mono);
+      font-size: 14px;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .acc-video {
+      font-size: 12.5px;
+      color: var(--ink-secondary);
+      line-height: 1.45;
+      min-height: 36px;
+    }
+
+    .acc-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border-strong);
+      font-size: 12px;
+    }
+
+    .acc-link {
+      font-weight: 600;
+      color: var(--cobalt);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* Interactive Filter Controls + Table */
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .filter-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface-muted);
+      color: var(--ink-secondary);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--cobalt);
+      color: var(--cobalt-deep);
+    }
+
+    .filter-btn.is-active {
+      background: var(--cobalt);
+      border-color: var(--cobalt);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 820px;
+    }
+
+    thead th {
+      background: #f8fafc;
+      padding: 11px 14px;
+      text-align: left;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    tbody td {
+      padding: 12px 14px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    tbody tr:hover {
+      background: #f8fbff;
+    }
+
+    .td-title {
+      font-weight: 600;
+      color: var(--ink);
+      display: block;
+      margin-bottom: 2px;
+    }
+
+    .td-sub {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .num {
+      font-family: var(--mono);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .rate-highlight {
+      font-weight: 700;
+      color: var(--emerald);
+    }
+
+    /* Engineering Timeline */
+    .timeline {
+      position: relative;
+      display: grid;
+      gap: 14px;
+    }
+
+    .tl-item {
+      display: grid;
+      grid-template-columns: 124px minmax(0, 1fr);
+      gap: 16px;
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+    }
+
+    .tl-date {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      border-right: 2px solid rgba(37, 99, 235, 0.22);
+      padding-right: 12px;
+    }
+
+    .tl-day {
+      font-family: var(--mono);
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .tl-stat {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--cobalt-deep);
+      font-weight: 600;
+    }
+
+    .tl-body h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .tl-body ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      display: grid;
+      gap: 4px;
+    }
+
+    /* MCP Capability Modules */
+    .mcp-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .mcp-item {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mcp-item strong {
+      display: block;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+
+    .mcp-item span {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .mcp-count {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--indigo);
+      flex-shrink: 0;
+    }
+
+    /* Risks & Actions */
+    .risk-list,
+    .action-list {
+      display: grid;
+      gap: 12px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .risk-card {
+      padding: 14px 16px;
+      border-radius: 13px;
+      background: #fffbeb;
+      border: 1px solid rgba(217, 119, 6, 0.24);
+    }
+
+    .risk-card.is-critical {
+      background: #fff1f2;
+      border-color: rgba(225, 29, 72, 0.22);
+    }
+
+    .risk-card.is-info {
+      background: #f8fafc;
+      border-color: var(--border-strong);
+    }
+
+    .risk-card h3 {
+      margin: 0 0 5px;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .risk-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      line-height: 1.55;
+    }
+
+    .action-card {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr);
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 13px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+      border: 1px solid rgba(37, 99, 235, 0.16);
+    }
+
+    .action-step {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--cobalt);
+      color: #ffffff;
+      box-shadow: 0 6px 14px rgba(37, 99, 235, 0.26);
+    }
+
+    .action-card h3 {
+      margin: 0 0 4px;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .action-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      line-height: 1.55;
+    }
+
+    .footer {
+      margin-top: 26px;
+      padding: 18px 22px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .footer code {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: #e2e8f0;
+      color: #1e293b;
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+
+    .is-hidden {
+      display: none !important;
+    }
+
+    @media (max-width: 1100px) {
+      .kpi-grid,
+      .account-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .hero-main,
+      .two-col,
+      .two-col-weighted {
+        grid-template-columns: 1fr;
+      }
+      .insights-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .shell {
+        width: calc(100% - 22px);
+        padding-top: 14px;
+      }
+      .hero {
+        padding: 22px 20px;
+      }
+      .panel {
+        padding: 18px 16px;
+      }
+      .kpi-grid,
+      .account-grid,
+      .hero-glass-grid,
+      .mcp-grid {
+        grid-template-columns: 1fr;
+      }
+      .tl-item {
+        grid-template-columns: 1fr;
+      }
+      .tl-date {
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        padding: 0 0 8px;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+    }
+
+    @media print {
+      body {
+        background: #ffffff;
+      }
+      .nav-bar,
+      .hero-actions,
+      .filter-group {
+        display: none !important;
+      }
+      .shell {
+        width: 100%;
+        padding: 0;
+      }
+      .hero,
+      .panel,
+      .kpi-card,
+      .account-card {
+        box-shadow: none;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Hero Command Header -->
+    <header class="hero">
+      <div class="hero-top">
+        <div class="badge-row">
+          <span class="hero-badge is-live"><span class="pulse-dot"></span>MCP 实时快照 · 35 工具在线</span>
+          <span class="hero-badge">2026 W49 周报 · 11-30 至 12-04</span>
+          <span class="hero-badge">peipeijiang/aitoearn-ops</span>
+        </div>
+        <div class="hero-actions">
+          <button class="hero-btn" type="button" onclick="window.print()">导出 PDF / 打印</button>
+        </div>
+      </div>
+
+      <div class="hero-main">
+        <div>
+          <h1>AiToEarn <span>TikTok 矩阵与工程周报</span></h1>
+          <p class="hero-lead">
+            本周完成从<strong>单号验证到 7 账号 TikTok 矩阵批量分发</strong>的跨越：全周共成功发布 <strong>11 条</strong>视频，满 24h 作品平均点赞率抬升至 <strong>4.69%</strong>（峰值 5.71%）；工程侧 <strong>41 次提交</strong>集中攻克 MCP Relay 补丁、批量自动登录与 2FA 授权、代理指纹匹配及 Tactile Slate 工作台重构。
+          </p>
+        </div>
+
+        <dl class="hero-glass-grid">
+          <div class="hero-meta-card">
+            <dt>统计周期</dt>
+            <dd>2026-11-30 → 12-04</dd>
+          </div>
+          <div class="hero-meta-card">
+            <dt>数据拉取时间</dt>
+            <dd>2026-12-04 20:38 CST</dd>
+          </div>
+          <div class="hero-meta-card">
+            <dt>数据来源</dt>
+            <dd>自建 MCP + /ops/ + Git</dd>
+          </div>
+          <div class="hero-meta-card">
+            <dt>自动化测试</dt>
+            <dd>101 Passed · 0 Failed</dd>
+          </div>
+        </dl>
+      </div>
+    </header>
+
+    <!-- Sticky Section Navigation -->
+    <nav class="nav-bar" aria-label="周报导航">
+      <div class="nav-links">
+        <a class="nav-pill is-active" href="#overview">核心指标</a>
+        <a class="nav-pill" href="#analytics">内容数据对比</a>
+        <a class="nav-pill" href="#accounts">7 账号矩阵</a>
+        <a class="nav-pill" href="#ledger">11 条发布明细</a>
+        <a class="nav-pill" href="#engineering">工程与 MCP 进展</a>
+        <a class="nav-pill" href="#next">风险与下周计划</a>
+      </div>
+      <span class="nav-meta">SNAPSHOT · 2026-W49 · 7 ACCOUNTS · 11 VIDEOS</span>
+    </nav>
+
+    <!-- 4 KPI Cards -->
+    <section id="overview" class="kpi-grid" aria-label="本周核心指标">
+      <article class="kpi-card tone-cobalt">
+        <div class="kpi-header">
+          <span class="kpi-label">本周成功发布</span>
+          <span class="kpi-chip chip-cobalt">/ops/ 9 · MCP 2</span>
+        </div>
+        <div class="kpi-value">
+          <span class="kpi-number">11</span>
+          <span class="kpi-unit">条 TikTok 视频</span>
+        </div>
+        <p class="kpi-foot">覆盖全部 7 个账号，12-04 单日完成 8 条发布（含 7 号矩阵首轮齐发）。</p>
+      </article>
+
+      <article class="kpi-card tone-emerald">
+        <div class="kpi-header">
+          <span class="kpi-label">TikTok 账号矩阵</span>
+          <span class="kpi-chip chip-emerald">100% 在线</span>
+        </div>
+        <div class="kpi-value">
+          <span class="kpi-number">7</span>
+          <span class="kpi-unit">个活跃账号</span>
+        </div>
+        <p class="kpi-foot">由 1 个主力号扩展至 7 号矩阵；<code>mrmarpvf6k1</code> 已跑通工作台自动授权闭环。</p>
+      </article>
+
+      <article class="kpi-card tone-indigo">
+        <div class="kpi-header">
+          <span class="kpi-label">本周 24h+ 点赞率</span>
+          <span class="kpi-chip chip-emerald">较上周 +1.91pp</span>
+        </div>
+        <div class="kpi-value">
+          <span class="kpi-number">4.69%</span>
+          <span class="kpi-unit">峰值 5.71%</span>
+        </div>
+        <p class="kpi-foot">满 24h 样本累计 895 播放 / 42 赞；黏土风 C100 刷新全账号点赞率新高。</p>
+      </article>
+
+      <article class="kpi-card tone-amber">
+        <div class="kpi-header">
+          <span class="kpi-label">项目代码交付</span>
+          <span class="kpi-chip chip-indigo">35 MCP 工具</span>
+        </div>
+        <div class="kpi-value">
+          <span class="kpi-number">41</span>
+          <span class="kpi-unit">次核心提交</span>
+        </div>
+        <p class="kpi-foot">本周净增 <strong>+15,492 / -1,529</strong> 行代码，本地 101 项测试全部通过。</p>
+      </article>
+    </section>
+
+    <!-- Executive Judgments -->
+    <section class="section">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Executive Takeaways</span>
+            <h2 class="panel-title">本周核心判断</h2>
+            <p class="panel-sub">综合 MCP 作品表现、7 账号矩阵首轮实发与工程系统状态得出的三项关键结论</p>
+          </div>
+          <span class="kpi-chip chip-slate">数据口径：已起量样本与 24h 冷启动分层统计</span>
+        </div>
+        <div class="insights-grid">
+          <div class="insight-card">
+            <div class="insight-top">
+              <span class="insight-num">01</span>
+              <span class="kpi-chip chip-emerald">互动效率新高</span>
+            </div>
+            <h3>黏土风格 Godox C100 跑出 5.71% 点赞率</h3>
+            <p>12-03 通过 MCP 发布的 65g 黏土风 C100 视频在 24 小时内获得 473 次播放、27 个赞（5.71%），不仅高于上周表现最好的 Afro（4.68%），也是目前「明确卖点 + 强风格化视觉」转化率最高的单条样本。</p>
+          </div>
+
+          <div class="insight-card">
+            <div class="insight-top">
+              <span class="insight-num">02</span>
+              <span class="kpi-chip chip-cobalt">矩阵首轮跑通</span>
+            </div>
+            <h3>7 账号差异化双语分发完成端到端验证</h3>
+            <p>12-04 针对 7 个账号各自匹配不同场景（通勤包、旧书摊、街拍、滑板、跳蚤市场、篮球场、日落站台）与定制西语文案，全部实发成功。仅 2 个账号首次遇到 Relay 瞬时 502，重试后恢复，验证了串行退避重试的必要性。</p>
+          </div>
+
+          <div class="insight-card">
+            <div class="insight-top">
+              <span class="insight-num">03</span>
+              <span class="kpi-chip chip-amber">上线最后一步</span>
+            </div>
+            <h3>状态自动同步与远端代码合并是当前唯一短板</h3>
+            <p>本地已完成草稿状态后台轮询与前端自动刷新（101 测试通过），但尚未与服务器现有改动合并部署；同时 MCP 直发记录与素材库草稿的自动关联仍待补齐，导致 2 条 MCP 发布视频在 <code>/ops/</code> 中仍显示「待发布」。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Visual Charts Row -->
+    <section id="analytics" class="section two-col-weighted">
+      <!-- Chart 1: Works Performance -->
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Content Performance · MCP Live</span>
+            <h2 class="panel-title">已起量作品播放与点赞率对比</h2>
+            <p class="panel-sub">主力号 @user2797522066056 全部 6 条有效播放样本（本周蓝/绿高亮，上周灰蓝对照）</p>
+          </div>
+          <span class="kpi-chip chip-emerald">累计 2,317 播放 · 81 赞</span>
+        </div>
+
+        <div class="chart-box">
+          <svg class="chart-svg" viewBox="0 0 680 315" role="img" aria-label="主力号作品播放量与点赞率对比图">
+            <defs>
+              <linearGradient id="barBest" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#059669" />
+                <stop offset="100%" stop-color="#10b981" />
+              </linearGradient>
+              <linearGradient id="barWeek" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#2563eb" />
+                <stop offset="100%" stop-color="#38bdf8" />
+              </linearGradient>
+              <linearGradient id="barPrev" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#94a3b8" />
+                <stop offset="100%" stop-color="#cbd5e1" />
+              </linearGradient>
+            </defs>
+
+            <!-- Vertical grid lines (0, 200, 400, 600 => x=205, 305, 405, 505; 0.5px per play) -->
+            <g stroke="#cbd5e1" stroke-dasharray="3 4" stroke-width="1">
+              <line x1="205" y1="18" x2="205" y2="278" stroke="#94a3b8" stroke-dasharray="none" />
+              <line x1="305" y1="18" x2="305" y2="278" />
+              <line x1="405" y1="18" x2="405" y2="278" />
+              <line x1="505" y1="18" x2="505" y2="278" />
+            </g>
+            <g fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" font-size="11">
+              <text x="205" y="298" text-anchor="middle">0</text>
+              <text x="305" y="298" text-anchor="middle">200</text>
+              <text x="405" y="298" text-anchor="middle">400</text>
+              <text x="505" y="298" text-anchor="middle">600 plays</text>
+            </g>
+
+            <!-- Row 1: 12-03 Clay C100 (473 -> 236.5px) -->
+            <g transform="translate(0, 26)">
+              <text x="194" y="13" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="700">Godox C100 65g 黏土风</text>
+              <text x="194" y="28" text-anchor="end" fill="#059669" font-size="10.5" font-weight="600">12-03 · MCP · 点赞率最高</text>
+              <rect x="205" y="4" width="236.5" height="22" rx="6" fill="url(#barBest)" />
+              <text x="449" y="19" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">473</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="rgba(16,185,129,0.14)" />
+              <text x="602" y="19" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">27赞 · 5.71%</text>
+            </g>
+
+            <!-- Row 2: 11-30 Cable nuevo (422 -> 211px) -->
+            <g transform="translate(0, 68)">
+              <text x="194" y="13" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="700">Cable nuevo, misma cámara</text>
+              <text x="194" y="28" text-anchor="end" fill="#2563eb" font-size="10.5" font-weight="600">11-30 · /ops/ · 本周已起量</text>
+              <rect x="205" y="4" width="211" height="22" rx="6" fill="url(#barWeek)" />
+              <text x="424" y="19" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">422</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="rgba(37,99,235,0.12)" />
+              <text x="602" y="19" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">15赞 · 3.55%</text>
+            </g>
+
+            <!-- Row 3: 12-04 video-01-bilingual (8 -> 10px min visible) -->
+            <g transform="translate(0, 110)">
+              <text x="194" y="13" text-anchor="end" fill="#0f172a" font-size="12.5" font-weight="700">Una cámara pequeñita (01)</text>
+              <text x="194" y="28" text-anchor="end" fill="#d97706" font-size="10.5" font-weight="600">12-04 18:06 · MCP · 刚发布</text>
+              <rect x="205" y="4" width="10" height="22" rx="4" fill="#f59e0b" />
+              <text x="223" y="19" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">8</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="rgba(245,158,11,0.16)" />
+              <text x="602" y="19" text-anchor="middle" fill="#b45309" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">1赞 · 起量中</text>
+            </g>
+
+            <!-- Row 4: 11-29 Christmas (538 -> 269px) -->
+            <g transform="translate(0, 152)">
+              <text x="194" y="13" text-anchor="end" fill="#334155" font-size="12.5" font-weight="600">La magia no se ve (圣诞)</text>
+              <text x="194" y="28" text-anchor="end" fill="#64748b" font-size="10.5">11-29 · 上周对照 · 最高播放</text>
+              <rect x="205" y="4" width="269" height="22" rx="6" fill="url(#barPrev)" />
+              <text x="482" y="19" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">538</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="#f1f5f9" />
+              <text x="602" y="19" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">6赞 · 1.12%</text>
+            </g>
+
+            <!-- Row 5: 11-27 Red Panda (449 -> 224.5px) -->
+            <g transform="translate(0, 194)">
+              <text x="194" y="13" text-anchor="end" fill="#334155" font-size="12.5" font-weight="600">红熊猫店员 × Godox C100</text>
+              <text x="194" y="28" text-anchor="end" fill="#64748b" font-size="10.5">11-27 · 上周对照</text>
+              <rect x="205" y="4" width="224.5" height="22" rx="6" fill="url(#barPrev)" />
+              <text x="437" y="19" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">449</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="#f1f5f9" />
+              <text x="602" y="19" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">12赞 · 2.67%</text>
+            </g>
+
+            <!-- Row 6: 11-29 Afro (427 -> 213.5px) -->
+            <g transform="translate(0, 236)">
+              <text x="194" y="13" text-anchor="end" fill="#334155" font-size="12.5" font-weight="600">Afro, bigote y calculadora</text>
+              <text x="194" y="28" text-anchor="end" fill="#64748b" font-size="10.5">11-29 · 上周对照 · 1 分享</text>
+              <rect x="205" y="4" width="213.5" height="22" rx="6" fill="url(#barPrev)" />
+              <text x="426" y="19" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">427</text>
+              <rect x="540" y="5" width="124" height="20" rx="10" fill="#f1f5f9" />
+              <text x="602" y="19" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">20赞 · 4.68%</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:#059669"></span>本周效率第一（5.71%）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#2563eb"></span>本周其他满 24h 作品</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#f59e0b"></span>今日刚发（起量初期）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#cbd5e1"></span>上周历史对照</span>
+        </div>
+      </div>
+
+      <!-- Chart 2: Daily Engineering vs Publishing Rhythm -->
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Weekly Tempo · Mon → Fri</span>
+            <h2 class="panel-title">本周开发交付与视频发布节奏</h2>
+            <p class="panel-sub">前四天集中完成基础设施与授权工作台，周五验证 7 账号矩阵集中放量</p>
+          </div>
+          <span class="kpi-chip chip-cobalt">41 Commits · 11 Videos</span>
+        </div>
+
+        <div class="chart-box">
+          <svg class="chart-svg" viewBox="0 0 500 315" role="img" aria-label="周一至周五开发提交与视频发布双轨柱状图">
+            <defs>
+              <linearGradient id="colCommit" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#3b82f6" />
+                <stop offset="100%" stop-color="#6366f1" />
+              </linearGradient>
+              <linearGradient id="colPub" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#10b981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+
+            <!-- Horizontal guides -->
+            <g stroke="#cbd5e1" stroke-dasharray="3 4" stroke-width="1">
+              <line x1="42" y1="44" x2="478" y2="44" />
+              <line x1="42" y1="112" x2="478" y2="112" />
+              <line x1="42" y1="180" x2="478" y2="180" />
+              <line x1="42" y1="248" x2="478" y2="248" stroke="#94a3b8" stroke-dasharray="none" />
+            </g>
+            <g fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5" text-anchor="end">
+              <text x="34" y="48">15</text>
+              <text x="34" y="116">10</text>
+              <text x="34" y="184">5</text>
+              <text x="34" y="252">0</text>
+            </g>
+
+            <!-- Scale: 15 units = 204px -> 13.6px per unit, baseline y=248 -->
+            <!-- Mon 11-30: 11 commits (149.6px), 2 videos (27.2px) -->
+            <g transform="translate(62, 0)">
+              <rect x="0" y="98.4" width="26" height="149.6" rx="6" fill="url(#colCommit)" />
+              <text x="13" y="91" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">11</text>
+              <rect x="30" y="220.8" width="26" height="27.2" rx="6" fill="url(#colPub)" />
+              <text x="43" y="213" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">2</text>
+              <text x="28" y="270" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">11-30</text>
+              <text x="28" y="286" text-anchor="middle" fill="#64748b" font-size="10.5">周一 · MCP</text>
+            </g>
+
+            <!-- Tue 12-01: 7 commits (95.2px), 0 videos -->
+            <g transform="translate(148, 0)">
+              <rect x="0" y="152.8" width="26" height="95.2" rx="6" fill="url(#colCommit)" />
+              <text x="13" y="145" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">7</text>
+              <rect x="30" y="244" width="26" height="4" rx="2" fill="#cbd5e1" />
+              <text x="43" y="238" text-anchor="middle" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">0</text>
+              <text x="28" y="270" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-01</text>
+              <text x="28" y="286" text-anchor="middle" fill="#64748b" font-size="10.5">周二 · Spec</text>
+            </g>
+
+            <!-- Wed 12-02: 14 commits (190.4px), 0 videos -->
+            <g transform="translate(234, 0)">
+              <rect x="0" y="57.6" width="26" height="190.4" rx="6" fill="url(#colCommit)" />
+              <text x="13" y="50" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">14</text>
+              <rect x="30" y="244" width="26" height="4" rx="2" fill="#cbd5e1" />
+              <text x="43" y="238" text-anchor="middle" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">0</text>
+              <text x="28" y="270" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-02</text>
+              <text x="28" y="286" text-anchor="middle" fill="#64748b" font-size="10.5">周三 · 安全</text>
+            </g>
+
+            <!-- Thu 12-03: 9 commits (122.4px), 1 video (13.6px) -->
+            <g transform="translate(320, 0)">
+              <rect x="0" y="125.6" width="26" height="122.4" rx="6" fill="url(#colCommit)" />
+              <text x="13" y="118" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">9</text>
+              <rect x="30" y="234.4" width="26" height="13.6" rx="5" fill="url(#colPub)" />
+              <text x="43" y="227" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">1</text>
+              <text x="28" y="270" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-03</text>
+              <text x="28" y="286" text-anchor="middle" fill="#64748b" font-size="10.5">周四 · 2FA/UI</text>
+            </g>
+
+            <!-- Fri 12-04: local WIP (dashed), 8 videos (108.8px) -->
+            <g transform="translate(406, 0)">
+              <rect x="0" y="220" width="26" height="28" rx="6" fill="rgba(99,102,241,0.16)" stroke="#6366f1" stroke-dasharray="3 2" />
+              <text x="13" y="213" text-anchor="middle" fill="#4f46e5" font-family="SFMono-Regular, Menlo, monospace" font-size="10" font-weight="700">WIP</text>
+              <rect x="30" y="139.2" width="26" height="108.8" rx="6" fill="url(#colPub)" />
+              <text x="43" y="131" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">8</text>
+              <text x="28" y="270" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-04</text>
+              <text x="28" y="286" text-anchor="middle" fill="#059669" font-size="10.5" font-weight="600">周五 · 矩阵放量</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch" style="background:#3b82f6"></span>Git 提交数（41 次）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#10b981"></span>TikTok 成功发布数（11 条）</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:rgba(99,102,241,0.22);border:1px dashed #6366f1"></span>12-04 本地状态同步补丁（待合入）</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7-Account Matrix Showcase -->
+    <section id="accounts" class="section">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">TikTok Account Matrix · 7 Active</span>
+            <h2 class="panel-title">7 账号矩阵实时快照</h2>
+            <p class="panel-sub">全部 7 个账号均处于正常授权状态（status = 1），均已完成本周至少 1 条公开视频实发验证</p>
+          </div>
+          <span class="kpi-chip chip-emerald">在线 7 / 7 · 覆盖率 100%</span>
+        </div>
+
+        <div class="account-grid">
+          <article class="account-card is-primary">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar">王</div>
+                <div style="min-width:0">
+                  <div class="acc-name">王小样</div>
+                  <div class="acc-handle">@user2797522066056</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-cobalt">主力号</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>5</strong></div>
+              <div><span>总作品</span><strong>7</strong></div>
+              <div><span>总获赞</span><strong>81</strong></div>
+            </div>
+            <div class="acc-video">最新：video-02（通勤包随身拍）· 另含本周 2 条 MCP 发布与 11-30 两支 CCD 复刻。</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-emerald">峰值 5.71%</span>
+              <a class="acc-link" href="https://www.tiktok.com/@user2797522066056/video/7715422040894901525" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t2">W</div>
+                <div style="min-width:0">
+                  <div class="acc-name">wibly</div>
+                  <div class="acc-handle">@wibly26</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-emerald">正常</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>30</strong></div>
+              <div><span>粉丝</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">video-12：旧书摊场景「Sin esperar una semana para revelar 📖」（重试后成功）</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@wibly26/video/7715422339076312340" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t3">M</div>
+                <div style="min-width:0">
+                  <div class="acc-name">melvinliu</div>
+                  <div class="acc-handle">@kileycuo0</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-emerald">正常</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>1</strong></div>
+              <div><span>粉丝</span><strong>2</strong></div>
+            </div>
+            <div class="acc-video">video-13：复古街拍「Cero edición, directo a tu galería 📲」（重试后成功）</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@kileycuo0/video/7715422525668265236" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t4">J</div>
+                <div style="min-width:0">
+                  <div class="acc-name">jasmivlji1q</div>
+                  <div class="acc-handle">@jasmivlji1q</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-emerald">正常</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>1</strong></div>
+              <div><span>粉丝</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">video-14：滑板公园「El look noventero del tamaño de unas llaves 🛹」</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@jasmivlji1q/video/7715422097056517396" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t5">T</div>
+                <div style="min-width:0">
+                  <div class="acc-name">taylonppdjl</div>
+                  <div class="acc-handle">@taylonppdjl</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-emerald">正常</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>1</strong></div>
+              <div><span>粉丝</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">video-21：复古跳蚤市场「Parece foto rescatada del álbum familiar 📸」</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@taylonppdjl/video/7715422133890862357" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t6">B</div>
+                <div style="min-width:0">
+                  <div class="acc-name">bevermfgs4q</div>
+                  <div class="acc-handle">@bevermfgs4q</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-emerald">正常</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>1</strong></div>
+              <div><span>粉丝</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">video-27：露天篮球场「Vibra retro de película deportiva 🏀」</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@bevermfgs4q/video/7715422176827936052" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card">
+            <div class="acc-head">
+              <div class="acc-id-wrap">
+                <div class="acc-avatar t7">M</div>
+                <div style="min-width:0">
+                  <div class="acc-name">mrmarpvf6k1</div>
+                  <div class="acc-handle">@mrmarpvf6k1</div>
+                </div>
+              </div>
+              <span class="kpi-chip chip-indigo">自动绑定</span>
+            </div>
+            <div class="acc-stats">
+              <div><span>本周发片</span><strong>1</strong></div>
+              <div><span>总作品</span><strong>2</strong></div>
+              <div><span>粉丝</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">video-30：日落站台「No la ves al momento, hasta que te enamora 🌇」</div>
+            <div class="acc-foot">
+              <span class="kpi-chip chip-amber">24h 回填中</span>
+              <a class="acc-link" href="https://www.tiktok.com/@mrmarpvf6k1/video/7715422211590458645" target="_blank" rel="noopener">查看作品 ↗</a>
+            </div>
+          </article>
+
+          <article class="account-card" style="background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%); border-style: dashed;">
+            <div class="acc-head">
+              <span class="kpi-chip chip-indigo">授权调度器</span>
+              <span class="kpi-chip chip-emerald">空闲就绪</span>
+            </div>
+            <div class="acc-stats" style="margin-top:4px">
+              <div><span>建议并发</span><strong>10</strong></div>
+              <div><span>可用内存</span><strong>88 GB</strong></div>
+              <div><span>活跃浏览器</span><strong>0</strong></div>
+            </div>
+            <div class="acc-video">服务器 CPU 22 核、1m 负载 0.22，支持下一轮 10 并发批量入号与 2FA 自动填表。</div>
+            <div class="acc-foot">
+              <span style="color:var(--muted);font-family:var(--mono)">统一 · 美国洛杉矶-2</span>
+              <span style="color:var(--indigo);font-weight:600">就绪</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Publishing Ledger with Interactive Filters -->
+    <section id="ledger" class="section">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Publishing Ledger · 2026-11-30 → 12-04</span>
+            <h2 class="panel-title">本周 11 条视频发布全明细</h2>
+            <p class="panel-sub">全部经由自建 AiToEarn Relay 通道发布成功，点击右侧按钮可按通道或数据成熟度筛选</p>
+          </div>
+          <div class="filter-group" id="ledger-filters">
+            <button class="filter-btn is-active" type="button" data-filter="all">全部 (11)</button>
+            <button class="filter-btn" type="button" data-filter="ops">/ops/ 发布 (9)</button>
+            <button class="filter-btn" type="button" data-filter="mcp">MCP 直发 (2)</button>
+            <button class="filter-btn" type="button" data-filter="matured">已起量样本 (3)</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table id="ledger-table">
+            <thead>
+              <tr>
+                <th>发布时间 (CST)</th>
+                <th>目标账号</th>
+                <th>视频标题 / Flow ID</th>
+                <th>发布通道</th>
+                <th class="num">播放</th>
+                <th class="num">赞 / 评 / 享</th>
+                <th class="num">点赞率</th>
+                <th>状态与链接</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:20</td>
+                <td><strong>melvinliu</strong><br><span class="td-sub">@kileycuo0</span></td>
+                <td><span class="td-title">Cero edición, directo a tu galería 📲</span><span class="td-sub">video-13 · ops-1c6393d2a2</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@kileycuo0/video/7715422525668265236" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:20</td>
+                <td><strong>wibly</strong><br><span class="td-sub">@wibly26</span></td>
+                <td><span class="td-title">Sin esperar una semana para revelar 📖</span><span class="td-sub">video-12 · ops-30ad1cee08</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@wibly26/video/7715422339076312340" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:19</td>
+                <td><strong>mrmarpvf6k1</strong><br><span class="td-sub">@mrmarpvf6k1</span></td>
+                <td><span class="td-title">No la ves al momento, hasta que te enamora 🌇</span><span class="td-sub">video-30 · ops-b17be2a410</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@mrmarpvf6k1/video/7715422211590458645" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:19</td>
+                <td><strong>taylonppdjl</strong><br><span class="td-sub">@taylonppdjl</span></td>
+                <td><span class="td-title">Parece foto rescatada del álbum familiar 📸</span><span class="td-sub">video-21 · ops-45d3e39e5f</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@taylonppdjl/video/7715422133890862357" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:19</td>
+                <td><strong>bevermfgs4q</strong><br><span class="td-sub">@bevermfgs4q</span></td>
+                <td><span class="td-title">Vibra retro de película deportiva 🏀</span><span class="td-sub">video-27 · ops-d50b33a2ec</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@bevermfgs4q/video/7715422176827936052" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:19</td>
+                <td><strong>jasmivlji1q</strong><br><span class="td-sub">@jasmivlji1q</span></td>
+                <td><span class="td-title">El look noventero del tamaño de unas llaves 🛹</span><span class="td-sub">video-14 · ops-a2ec94bc99</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@jasmivlji1q/video/7715422097056517396" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">12-04 20:18</td>
+                <td><strong>王小样</strong><br><span class="td-sub">@user2797522066056</span></td>
+                <td><span class="td-title">Mi cámara de antes nunca cabía en la bolsa 👜</span><span class="td-sub">video-02 · ops-4f5c3b3f5d</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-amber">刚发布</span> <a href="https://www.tiktok.com/@user2797522066056/video/7715422040894901525" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="mcp" data-matured="yes">
+                <td class="td-sub">12-04 18:06</td>
+                <td><strong>王小样</strong><br><span class="td-sub">@user2797522066056</span></td>
+                <td><span class="td-title">Una cámara pequeñita para grandes recuerdos 📸</span><span class="td-sub">video-01 · mcp-godox-bilingual-d35a175ad3c4</span></td>
+                <td><span class="kpi-chip chip-indigo">MCP</span></td>
+                <td class="num">8</td>
+                <td class="num">1 / 0 / 0</td>
+                <td class="num">12.50%*</td>
+                <td><span class="kpi-chip chip-emerald">起量初期</span> <a href="https://www.tiktok.com/@user2797522066056/video/7715388034719534356" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="mcp" data-matured="yes">
+                <td class="td-sub">12-03 23:39</td>
+                <td><strong>王小样</strong><br><span class="td-sub">@user2797522066056</span></td>
+                <td><span class="td-title">Mini cámara retro de bolsillo de 65g ✨ Godox C100</span><span class="td-sub">godox-c100-plan1-final · mcp-godox-c100-24fade06f3</span></td>
+                <td><span class="kpi-chip chip-indigo">MCP</span></td>
+                <td class="num"><strong>473</strong></td>
+                <td class="num"><strong>27</strong> / 0 / 0</td>
+                <td class="num rate-highlight">5.71%</td>
+                <td><span class="kpi-chip chip-emerald">本周最佳</span> <a href="https://www.tiktok.com/@user2797522066056/video/7715102608142241032" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="yes">
+                <td class="td-sub">11-30 17:49</td>
+                <td><strong>王小样</strong><br><span class="td-sub">@user2797522066056</span></td>
+                <td><span class="td-title">Cable nuevo, misma cámara</span><span class="td-sub">faithful-cable-replaced · ops-87658b89e7</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num"><strong>422</strong></td>
+                <td class="num"><strong>15</strong> / 0 / 0</td>
+                <td class="num rate-highlight">3.55%</td>
+                <td><span class="kpi-chip chip-emerald">稳定样本</span> <a href="https://www.tiktok.com/@user2797522066056/video/7713899303055543573" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+              <tr data-channel="ops" data-matured="no">
+                <td class="td-sub">11-30 10:20</td>
+                <td><strong>王小样</strong><br><span class="td-sub">@user2797522066056</span></td>
+                <td><span class="td-title">Fotos con cara de recuerdo 📷</span><span class="td-sub">merged-review-esmx · ops-b16fbca2d5</span></td>
+                <td><span class="kpi-chip chip-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0 / 0 / 0</td>
+                <td class="num">—</td>
+                <td><span class="kpi-chip chip-slate">列表未返</span> <a href="https://www.tiktok.com/@user2797522066056/video/7713783615083072789" target="_blank" rel="noopener">链接 ↗</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Engineering & MCP Capabilities -->
+    <section id="engineering" class="section two-col-weighted">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Engineering Sprint · aitoearn-ops</span>
+            <h2 class="panel-title">项目本周工程里程碑</h2>
+            <p class="panel-sub">覆盖 MCP 补丁、批量授权工作台、安全与代理架构、前端重构四大主线</p>
+          </div>
+          <span class="kpi-chip chip-cobalt">41 Commits · +15,492 行</span>
+        </div>
+
+        <div class="timeline">
+          <div class="tl-item">
+            <div class="tl-date">
+              <span class="tl-day">11-30 周一</span>
+              <span class="tl-stat">11 commits</span>
+              <span class="td-sub">+3,728 / -714</span>
+            </div>
+            <div class="tl-body">
+              <h3>MCP Relay 全量兼容 &amp; 免 SSH 本地发布 <span class="kpi-chip chip-indigo">MCP 补丁</span></h3>
+              <ul>
+                <li>将 MCP Relay 补丁扩展至发布任务控制、平台分类、作品读取与账号/作品分析全链路。</li>
+                <li>交付 <code>scripts/publish_local.py</code> 本地视频发布 CLI，持久化 AI 视觉文案并补全单测。</li>
+                <li>发布中英文双语 README、MCP 能力图谱 SVG 及首份 TikTok 账号分析简报。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tl-item">
+            <div class="tl-date">
+              <span class="tl-day">12-01 周二</span>
+              <span class="tl-stat">7 commits</span>
+              <span class="td-sub">+1,525 / -52</span>
+            </div>
+            <div class="tl-body">
+              <h3>批量授权规格立项 &amp; Relay 账号同步 <span class="kpi-chip chip-cobalt">批量授权</span></h3>
+              <ul>
+                <li>完成批量账号授权 Spec 与 6 个开发 Issues（#1–#6），建立持久化授权任务列表。</li>
+                <li>上线受保护的临时授权浏览器视图与手动重试机制，配套 Relay 账号同步维护脚本。</li>
+                <li>准备面向回调路径的日志脱敏构建方案，防止敏感票据写入日志。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tl-item">
+            <div class="tl-date">
+              <span class="tl-day">12-02 周三</span>
+              <span class="tl-stat">14 commits</span>
+              <span class="td-sub">+999 / -120</span>
+            </div>
+            <div class="tl-body">
+              <h3>HTTPS 默认化、会话绑定与代理通道 <span class="kpi-chip chip-emerald">安全与网络</span></h3>
+              <ul>
+                <li>全链路切换 HTTPS 默认地址，将授权画面凭据绑定至浏览器操作会话并保守校验账号身份。</li>
+                <li>完成 Nginx 回调错误日志精准脱敏补丁与隔离测试，支持共享代理启动授权浏览器。</li>
+                <li>优化 Dockerfile Debian 镜像源配置，加速线上构建。</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="tl-item">
+            <div class="tl-date">
+              <span class="tl-day">12-03 ~ 04</span>
+              <span class="tl-stat">9 commits + WIP</span>
+              <span class="td-sub">+9,240 / -643</span>
+            </div>
+            <div class="tl-body">
+              <h3>批量自动登录、2FA、多订阅代理与 Tactile Slate UI <span class="kpi-chip chip-amber">核心突破</span></h3>
+              <ul>
+                <li>落地在线表格批量自动登录、加密凭证库、TOTP 2FA 自动填码与 TikTok 同意页自动点击。</li>
+                <li>实现多代理配置与订阅管理（<code>aliyun</code> / <code>三毛机场</code> / <code>iflytek</code>）及浏览器指纹出口一致性匹配。</li>
+                <li>按 <strong>Tactile Slate Workbench</strong> 风格重构工作台；本地已新增草稿发布状态自动轮询（101 测试通过，待合并上线）。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MCP 35 Tools Overview + Repo Health -->
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">MCP Capability &amp; Health</span>
+            <h2 class="panel-title">自建 MCP 能力版图（35 工具）</h2>
+            <p class="panel-sub">端点 <code>/api/unified/mcp</code> 实测在线，覆盖发布、素材、作品与分析七大域</p>
+          </div>
+          <span class="kpi-chip chip-emerald">Verified</span>
+        </div>
+
+        <div class="mcp-grid">
+          <div class="mcp-item">
+            <div>
+              <strong>发布流与任务管理</strong>
+              <span>建流、立即发、改期、取消、查记录</span>
+            </div>
+            <span class="mcp-count">9</span>
+          </div>
+          <div class="mcp-item">
+            <div>
+              <strong>草稿与媒体素材</strong>
+              <span>草稿箱、媒体组、增删查管</span>
+            </div>
+            <span class="mcp-count">10</span>
+          </div>
+          <div class="mcp-item">
+            <div>
+              <strong>作品管理与归属校验</strong>
+              <span>作品列表、详情、链接与归属</span>
+            </div>
+            <span class="mcp-count">4</span>
+          </div>
+          <div class="mcp-item">
+            <div>
+              <strong>平台信息与分类</strong>
+              <span>支持平台、YouTube/B站分类</span>
+            </div>
+            <span class="mcp-count">4</span>
+          </div>
+          <div class="mcp-item">
+            <div>
+              <strong>AI 草稿生成</strong>
+              <span>视频/图文草稿生成与状态查询</span>
+            </div>
+            <span class="mcp-count">3</span>
+          </div>
+          <div class="mcp-item">
+            <div>
+              <strong>评论与互动操作</strong>
+              <span>拉评论、发评论与互动函数</span>
+            </div>
+            <span class="mcp-count">3</span>
+          </div>
+          <div class="mcp-item" style="grid-column: 1 / -1; background: linear-gradient(90deg, rgba(37,99,235,0.06), rgba(16,185,129,0.08)); border-color: rgba(37,99,235,0.2);">
+            <div>
+              <strong>账号分析 &amp; 单条作品分析（本周报核心数据源）</strong>
+              <span><code>getChannelAccountAnalytics</code> · <code>getChannelWorkAnalytics</code> 均已在 7 个 Relay 账号实测可用</span>
+            </div>
+            <span class="mcp-count" style="color:var(--emerald)">2</span>
+          </div>
+        </div>
+
+        <div style="margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
+          <span class="panel-kicker">GitHub Backlog</span>
+          <p style="margin: 4px 0 10px; font-size: 13px; color: var(--ink-secondary);">
+            仓库当前有 <strong>6 个 Open Issues（#1–#6）</strong>，功能代码主体已落地，待双账号真实并发验收与线上代码合并后统一关单：
+          </p>
+          <div class="badge-row">
+            <span class="kpi-chip chip-slate">#1 批量授权规格</span>
+            <span class="kpi-chip chip-slate">#2 单账号闭环</span>
+            <span class="kpi-chip chip-slate">#3 临时画面与清理</span>
+            <span class="kpi-chip chip-slate">#4 批量与双号并行</span>
+            <span class="kpi-chip chip-slate">#5 失败恢复</span>
+            <span class="kpi-chip chip-slate">#6 发布集成交付</span>
+          </div>
+        </div>
+
+        <div style="margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border);">
+          <span class="panel-kicker">Repo &amp; Runtime Status</span>
+          <div class="mcp-grid" style="margin-top: 10px;">
+            <div class="mcp-item">
+              <div>
+                <strong>本地测试套件</strong>
+                <span><code>pytest -q</code> 全量回归</span>
+              </div>
+              <span class="kpi-chip chip-emerald">101 通过</span>
+            </div>
+            <div class="mcp-item">
+              <div>
+                <strong>线上容器健康</strong>
+                <span><code>aitoearn-ops</code> + Nginx HTTPS</span>
+              </div>
+              <span class="kpi-chip chip-emerald">Healthy</span>
+            </div>
+            <div class="mcp-item">
+              <div>
+                <strong>本地未提交改动</strong>
+                <span>状态自动同步补丁 + 同步脚本</span>
+              </div>
+              <span class="kpi-chip chip-amber">15 项 WIP</span>
+            </div>
+            <div class="mcp-item">
+              <div>
+                <strong>主分支最新提交</strong>
+                <span><code>main @ d55e226</code></span>
+              </div>
+              <span class="kpi-chip chip-cobalt">41 次/周</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Risks & Next Week Plan -->
+    <section id="next" class="section two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Risks &amp; Data Boundaries</span>
+            <h2 class="panel-title">当前风险与数据边界</h2>
+            <p class="panel-sub">明确标注未闭环项与口径限制，不做过度外推</p>
+          </div>
+          <span class="kpi-chip chip-rose">3 项待收敛</span>
+        </div>
+
+        <ul class="risk-list">
+          <li class="risk-card is-critical">
+            <h3>本地与服务器代码存在分叉，自动状态同步尚未上线 <span class="kpi-chip chip-rose">高优先级</span></h3>
+            <p>本地 <code>app/main.py</code>、<code>app/static/app.js</code> 已实现草稿后台轮询与前端自动刷新，但服务器上存在未提交改动且文件哈希不一致；同时 2 条 MCP 直发视频在 <code>/ops/</code> 仍显示「待发布」，需合并并补齐 MCP 记录回写关联。</p>
+          </li>
+          <li class="risk-card">
+            <h3>Relay 并发发布偶发 502（Relay server unavailable） <span class="kpi-chip chip-amber">中优先级</span></h3>
+            <p>12-04 连续发布 7 个账号时，<code>wibly</code> 与 <code>melvinliu</code> 首次返回 HTTP 502，间隔重试后成功。批量发布脚本与后端应内置指数退避重试，避免偶发失败中断队列。</p>
+          </li>
+          <li class="risk-card is-info">
+            <h3>统计口径与冷启动边界 <span class="kpi-chip chip-slate">数据说明</span></h3>
+            <p>TikTok 开放接口当前仅返回播放、点赞、评论、分享，<strong>无完播率、停留时长、CTR、CVR、GMV</strong>；12-04 晚发布的 7 条矩阵视频尚处冷启动期（&lt;30 分钟），须满 24 小时后再做横向对比；<code>video-01</code> 仅 8 播放（12.50%*），小样本不代表稳定均值。</p>
+          </li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <span class="panel-kicker">Next Week Roadmap · W50</span>
+            <h2 class="panel-title">下周重点行动项</h2>
+            <p class="panel-sub">聚焦「补齐闭环、沉淀数据、放量复制」三条执行路径</p>
+          </div>
+          <span class="kpi-chip chip-cobalt">4 项可执行</span>
+        </div>
+
+        <ol class="action-list">
+          <li class="action-card">
+            <span class="action-step">01</span>
+            <div>
+              <h3>合并本地与服务器版本，正式上线自动状态同步与 MCP 回写</h3>
+              <p>先比对服务器未提交改动并安全合并，部署 <code>sync_publish_status_loop</code> 及 MCP 发布记录自动关联逻辑，解决 <code>godox-c100-plan1-final.mp4</code> 与 <code>video-01-bilingual.mp4</code> 状态滞后问题，并把提交推送至 GitHub。</p>
+            </div>
+          </li>
+          <li class="action-card">
+            <span class="action-step">02</span>
+            <div>
+              <h3>24 小时后复盘 7 账号矩阵首轮数据，筛选高互动场景模板</h3>
+              <p>12-05 晚通过 MCP 统一拉取 7 条 30s 双语视频的播放与互动表现，对照本周跑出的 <strong>65g 黏土风（5.71%）</strong>，锁定 Top 2 场景（如复古街拍、滑板、旧书摊）继续批量扩产。</p>
+            </div>
+          </li>
+          <li class="action-card">
+            <span class="action-step">03</span>
+            <div>
+              <h3>为批量发布增加自动重试机制与队列进度提示</h3>
+              <p>在 <code>/ops/</code> 与 CLI 发布链路加入针对 <code>Relay server unavailable</code>（502）的自动退避重试（最多 3 次）和幂等防重保护，降低多号批量发片的人工干预成本。</p>
+            </div>
+          </li>
+          <li class="action-card">
+            <span class="action-step">04</span>
+            <div>
+              <h3>完成双账号并行授权真实验收并关闭 Issues #1–#6</h3>
+              <p>补齐 30 账号大队列的防误过期与空位回填优化，实测双账号并行授权归属无串号后，同步更新交付文档并关闭 6 个遗留 Issue。</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div>
+        数据来源：自建 AiToEarn MCP（<code>listChannelPublishRecords</code> / <code>getChannelAccountAnalytics</code> / <code>listChannelWorks</code>）· <code>/ops/api/*</code> · <code>peipeijiang/aitoearn-ops</code>
+      </div>
+      <div>
+        生成时间：<code>2026-12-04 CST</code> · 周期：<code>2026-11-30 ~ 2026-12-04</code>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const filterButtons = document.querySelectorAll("#ledger-filters .filter-btn");
+      const rows = document.querySelectorAll("#ledger-table tbody tr");
+      filterButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          filterButtons.forEach((b) => b.classList.remove("is-active"));
+          btn.classList.add("is-active");
+          const mode = btn.dataset.filter;
+          rows.forEach((row) => {
+            const match =
+              mode === "all" ||
+              (mode === "ops" && row.dataset.channel === "ops") ||
+              (mode === "mcp" && row.dataset.channel === "mcp") ||
+              (mode === "matured" && row.dataset.matured === "yes");
+            row.classList.toggle("is-hidden", !match);
+          });
+        });
+      });
+
+      const navLinks = document.querySelectorAll(".nav-pill");
+      navLinks.forEach((link) => {
+        link.addEventListener("click", () => {
+          navLinks.forEach((item) => item.classList.remove("is-active"));
+          link.classList.add("is-active");
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

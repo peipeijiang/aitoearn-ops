@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1680, initial-scale=1" />
+  <title>AiToEarn × TikTok 运营与工程周报 · 2026 W49 一图版</title>
+  <style>
+    :root {
+      --bg: #e8eef6;
+      --surface: #ffffff;
+      --surface-muted: #f8fafd;
+      --ink: #0f172a;
+      --ink-secondary: #334155;
+      --muted: #64748b;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.15);
+      --cobalt: #2563eb;
+      --cobalt-deep: #1d4ed8;
+      --cobalt-soft: rgba(37, 99, 235, 0.1);
+      --indigo: #4f46e5;
+      --indigo-soft: rgba(79, 70, 229, 0.11);
+      --emerald: #059669;
+      --emerald-soft: rgba(16, 185, 129, 0.13);
+      --amber: #d97706;
+      --amber-soft: rgba(245, 158, 11, 0.15);
+      --rose: #e11d48;
+      --rose-soft: rgba(225, 29, 72, 0.12);
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 22px -10px rgba(15, 23, 42, 0.15), 0 2px 5px -1px rgba(15, 23, 42, 0.05);
+      --shadow-hero: 0 18px 38px -18px rgba(11, 18, 32, 0.5);
+      --sans: "Inter", "PingFang SC", "SF Pro Display", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+      --mono: "SFMono-Regular", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1680px;
+      background:
+        radial-gradient(960px 420px at 6% -2%, rgba(37, 99, 235, 0.1), transparent 64%),
+        radial-gradient(840px 420px at 94% 2%, rgba(99, 102, 241, 0.09), transparent 62%),
+        var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .poster {
+      width: 1680px;
+      padding: 18px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.92em;
+      background: #eef2f7;
+      color: #0f172a;
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      font-family: var(--mono);
+      white-space: nowrap;
+      line-height: 1.35;
+    }
+    .c-emerald { background: var(--emerald-soft); color: #047857; }
+    .c-cobalt { background: var(--cobalt-soft); color: var(--cobalt-deep); }
+    .c-indigo { background: var(--indigo-soft); color: #4338ca; }
+    .c-amber { background: var(--amber-soft); color: #b45309; }
+    .c-rose { background: var(--rose-soft); color: #be123c; }
+    .c-slate { background: #eef2f6; color: #475569; }
+
+    .hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: 16px;
+      padding: 18px 22px 17px;
+      color: #f8fafc;
+      background:
+        radial-gradient(560px 260px at 88% 10%, rgba(56, 189, 248, 0.24), transparent 62%),
+        radial-gradient(460px 260px at 14% 100%, rgba(99, 102, 241, 0.3), transparent 64%),
+        linear-gradient(135deg, #0b1220 0%, #12203b 52%, #172554 100%);
+      box-shadow: var(--shadow-hero);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(440px, 1fr);
+      gap: 20px;
+      align-items: center;
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+      background-size: 18px 18px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65), transparent 90%);
+      pointer-events: none;
+    }
+
+    .hero-left, .hero-right { position: relative; z-index: 1; }
+
+    .hero-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .h-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #e2e8f0;
+      font-family: var(--mono);
+    }
+    .h-badge.live {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(52, 211, 153, 0.36);
+      color: #a7f3d0;
+    }
+    .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25);
+    }
+
+    .hero h1 {
+      margin: 0 0 6px;
+      font-size: 27px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      color: #ffffff;
+    }
+    .hero h1 span {
+      background: linear-gradient(90deg, #93c5fd 0%, #67e8f9 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-lead {
+      margin: 0;
+      font-size: 12.8px;
+      color: #cbd5e1;
+      line-height: 1.55;
+    }
+    .hero-lead strong { color: #ffffff; }
+
+    .hero-meta {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 0;
+    }
+    .meta-tile {
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .meta-tile dt {
+      margin: 0 0 2px;
+      font-size: 10px;
+      font-family: var(--mono);
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      text-transform: uppercase;
+    }
+    .meta-tile dd {
+      margin: 0;
+      font-size: 12.2px;
+      font-weight: 700;
+      font-family: var(--mono);
+      color: #f8fafc;
+    }
+
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 11px;
+    }
+    .kpi {
+      position: relative;
+      background: var(--surface);
+      border-radius: 13px;
+      padding: 12px 15px 11px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .kpi::before {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; top: 0; height: 3px;
+      background: var(--bar, var(--cobalt));
+    }
+    .kpi.t-cobalt { --bar: linear-gradient(90deg, #2563eb, #38bdf8); }
+    .kpi.t-emerald { --bar: linear-gradient(90deg, #059669, #34d399); }
+    .kpi.t-indigo { --bar: linear-gradient(90deg, #4f46e5, #a78bfa); }
+    .kpi.t-amber { --bar: linear-gradient(90deg, #d97706, #fbbf24); }
+
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+    .kpi-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .kpi-val { display: flex; align-items: baseline; gap: 7px; margin-bottom: 4px; }
+    .kpi-num {
+      font-family: var(--mono);
+      font-size: 27px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      line-height: 1;
+      color: var(--ink);
+    }
+    .kpi-unit { font-size: 12px; font-weight: 600; color: var(--muted); }
+    .kpi-desc { margin: 0; font-size: 11.5px; color: var(--ink-secondary); line-height: 1.4; }
+
+    .panel {
+      background: var(--surface);
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-md);
+      padding: 13px 16px;
+    }
+    .p-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .p-head-left {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .p-kicker {
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cobalt);
+    }
+    .p-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+    .p-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .takeaways {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .tk {
+      padding: 10px 13px;
+      border-radius: 11px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+    }
+    .tk-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 5px;
+    }
+    .tk-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .tk-idx {
+      flex: 0 0 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 800;
+      background: var(--cobalt-soft);
+      color: var(--cobalt-deep);
+    }
+    .tk h3 { margin: 0; font-size: 13px; font-weight: 700; color: var(--ink); }
+    .tk p { margin: 0; font-size: 11.8px; color: var(--ink-secondary); line-height: 1.48; }
+
+    .charts-row {
+      display: grid;
+      grid-template-columns: 1.32fr 1fr;
+      gap: 11px;
+    }
+    .chart-box {
+      border-radius: 11px;
+      background: linear-gradient(180deg, #fafcff 0%, #f3f7fc 100%);
+      border: 1px solid var(--border);
+      padding: 8px 10px 6px;
+    }
+    .chart-svg { display: block; width: 100%; height: auto; }
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 7px;
+      font-size: 11px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+    .lg-i { display: inline-flex; align-items: center; gap: 5px; }
+    .lg-dot { width: 9px; height: 9px; border-radius: 2px; }
+
+    .acc-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .acc {
+      border-radius: 11px;
+      padding: 10px 10px 9px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafd 100%);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .acc.primary {
+      background: linear-gradient(180deg, #f8fbff 0%, #edf4ff 100%);
+      border-color: rgba(37, 99, 235, 0.28);
+    }
+    .acc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .acc-id {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .av {
+      flex: 0 0 28px;
+      width: 28px; height: 28px;
+      border-radius: 8px;
+      display: grid; place-items: center;
+      font-size: 12px; font-weight: 800; color: #fff;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+    }
+    .av.a2 { background: linear-gradient(135deg, #0891b2, #2563eb); }
+    .av.a3 { background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+    .av.a4 { background: linear-gradient(135deg, #059669, #0d9488); }
+    .av.a5 { background: linear-gradient(135deg, #0284c7, #6366f1); }
+    .av.a6 { background: linear-gradient(135deg, #d97706, #ea580c); }
+    .av.a7 { background: linear-gradient(135deg, #0f766e, #2563eb); }
+
+    .acc-name { font-size: 12.5px; font-weight: 700; color: var(--ink); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .acc-handle { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .acc-nums {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 5px 6px;
+      border-radius: 7px;
+      background: rgba(15, 23, 42, 0.035);
+      text-align: center;
+    }
+    .acc-nums span { display: block; font-size: 9.5px; color: var(--muted); line-height: 1.2; }
+    .acc-nums strong { font-family: var(--mono); font-size: 12.5px; color: var(--ink); }
+    .acc-note { font-size: 11px; color: var(--ink-secondary); line-height: 1.38; min-height: 30px; }
+    .acc-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      margin-top: auto; padding-top: 5px;
+      border-top: 1px dashed var(--border-strong);
+      font-family: var(--mono); font-size: 10px; color: var(--muted);
+    }
+
+    .mid-split {
+      display: grid;
+      grid-template-columns: 1.08fr 1fr;
+      gap: 11px;
+      align-items: stretch;
+    }
+
+    .table-wrap {
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    thead th {
+      background: #f5f8fc;
+      padding: 7px 8px;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--muted);
+      text-align: left;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 6px 8px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:nth-child(even) { background: #fbfdff; }
+    tbody tr.is-best { background: rgba(16, 185, 129, 0.06); }
+    .t-main { font-weight: 700; color: var(--ink); display: block; line-height: 1.25; }
+    .t-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); display: block; line-height: 1.25; }
+    .num { font-family: var(--mono); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .rate-hi { font-weight: 800; color: var(--emerald); }
+
+    .right-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .tl-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .tl-card {
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--cobalt);
+    }
+    .tl-card.c2 { border-left-color: #6366f1; }
+    .tl-card.c3 { border-left-color: #059669; }
+    .tl-card.c4 { border-left-color: #d97706; }
+    .tl-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      margin-bottom: 4px;
+    }
+    .tl-day { font-family: var(--mono); font-size: 11.5px; font-weight: 800; color: var(--ink); }
+    .tl-meta { font-family: var(--mono); font-size: 10px; color: var(--cobalt-deep); font-weight: 700; }
+    .tl-card h4 { margin: 0 0 4px; font-size: 12.2px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+    .tl-card p { margin: 0; font-size: 11.2px; color: var(--ink-secondary); line-height: 1.42; }
+
+    .mcp-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 7px;
+    }
+    .mcp-box {
+      padding: 7px 9px;
+      border-radius: 9px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .mcp-box.highlight {
+      grid-column: span 2;
+      background: linear-gradient(90deg, rgba(37, 99, 235, 0.06), rgba(16, 185, 129, 0.09));
+      border-color: rgba(37, 99, 235, 0.22);
+    }
+    .mcp-box strong { display: block; font-size: 11.5px; color: var(--ink); line-height: 1.25; }
+    .mcp-box span { display: block; font-size: 10px; color: var(--muted); line-height: 1.25; }
+    .mcp-n { font-family: var(--mono); font-size: 16px; font-weight: 800; color: var(--indigo); }
+    .mcp-box.highlight .mcp-n { color: var(--emerald); }
+
+    .repo-bar {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--ink-secondary);
+    }
+    .repo-tags { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+
+    .bottom-split {
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 11px;
+    }
+    .risk-stack {
+      display: grid;
+      gap: 7px;
+    }
+    .risk {
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: #fffbeb;
+      border: 1px solid rgba(217, 119, 6, 0.24);
+    }
+    .risk.crit { background: #fff1f2; border-color: rgba(225, 29, 72, 0.24); }
+    .risk.info { background: #f8fafc; border-color: var(--border-strong); }
+    .risk-h {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 3px;
+    }
+    .risk-h strong { font-size: 12.2px; color: var(--ink); }
+    .risk p { margin: 0; font-size: 11.3px; color: var(--ink-secondary); line-height: 1.42; }
+
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .plan {
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #ffffff 0%, #f7faff 100%);
+      border: 1px solid rgba(37, 99, 235, 0.18);
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1fr);
+      gap: 9px;
+      align-items: start;
+    }
+    .plan-n {
+      width: 26px; height: 26px;
+      border-radius: 7px;
+      display: grid; place-items: center;
+      font-family: var(--mono); font-size: 11px; font-weight: 800;
+      background: var(--cobalt); color: #fff;
+    }
+    .plan h4 { margin: 0 0 3px; font-size: 12.2px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+    .plan p { margin: 0; font-size: 11.2px; color: var(--ink-secondary); line-height: 1.42; }
+
+    .foot {
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="poster">
+    <header class="hero">
+      <div class="hero-left">
+        <div class="hero-badges">
+          <span class="h-badge live"><span class="dot"></span>MCP 实时快照 · 35 工具在线</span>
+          <span class="h-badge">2026 W49 周报 · 11-30 至 12-04</span>
+          <span class="h-badge">peipeijiang/aitoearn-ops</span>
+          <span class="h-badge">pytest 101 Passed</span>
+        </div>
+        <h1>AiToEarn <span>TikTok 矩阵与工程周报</span></h1>
+        <p class="hero-lead">
+          本周完成从<strong>单号验证到 7 账号 TikTok 矩阵批量分发</strong>的跨越：全周成功发布 <strong>11 条</strong>视频，满 24h 样本平均点赞率升至 <strong>4.69%</strong>（峰值 5.71%）；工程侧 <strong>41 次提交（+15,492/-1,529）</strong>集中落地 MCP Relay 补丁、批量自动登录与 2FA、多订阅代理指纹匹配及 Tactile Slate 工作台重构。
+        </p>
+      </div>
+      <dl class="hero-meta">
+        <div class="meta-tile">
+          <dt>统计周期</dt>
+          <dd>2026-11-30 → 12-04</dd>
+        </div>
+        <div class="meta-tile">
+          <dt>MCP 拉取时间</dt>
+          <dd>2026-12-04 20:38 CST</dd>
+        </div>
+        <div class="meta-tile">
+          <dt>数据来源</dt>
+          <dd>自建 MCP + /ops/ + Git</dd>
+        </div>
+        <div class="meta-tile">
+          <dt>授权调度器</dt>
+          <dd>10 并发 · 88GB · 0 活跃</dd>
+        </div>
+      </dl>
+    </header>
+
+    <section class="kpi-row">
+      <article class="kpi t-cobalt">
+        <div class="kpi-top"><span class="kpi-label">本周成功发布</span><span class="chip c-cobalt">/ops/ 9 · MCP 2</span></div>
+        <div class="kpi-val"><span class="kpi-num">11</span><span class="kpi-unit">条 TikTok 视频</span></div>
+        <p class="kpi-desc">覆盖全部 7 个账号，12-04 单日实发 8 条（含 7 号矩阵首轮齐发）。</p>
+      </article>
+      <article class="kpi t-emerald">
+        <div class="kpi-top"><span class="kpi-label">TikTok 账号矩阵</span><span class="chip c-emerald">7 / 7 在线</span></div>
+        <div class="kpi-val"><span class="kpi-num">7</span><span class="kpi-unit">个活跃账号</span></div>
+        <p class="kpi-desc">由 1 个主力号扩至 7 号矩阵；<code>mrmarpvf6k1</code> 已跑通自动授权闭环。</p>
+      </article>
+      <article class="kpi t-indigo">
+        <div class="kpi-top"><span class="kpi-label">本周 24h+ 点赞率</span><span class="chip c-emerald">较上周 +1.91pp</span></div>
+        <div class="kpi-val"><span class="kpi-num">4.69%</span><span class="kpi-unit">峰值 5.71%</span></div>
+        <p class="kpi-desc">满 24h 样本 895 播 / 42 赞；65g 黏土风 C100 刷新全账号转化新高。</p>
+      </article>
+      <article class="kpi t-amber">
+        <div class="kpi-top"><span class="kpi-label">项目代码交付</span><span class="chip c-indigo">35 MCP 工具</span></div>
+        <div class="kpi-val"><span class="kpi-num">41</span><span class="kpi-unit">次核心提交</span></div>
+        <p class="kpi-desc">净增 <strong>+15,492 / -1,529</strong> 行，本地 101 项测试全过，线上容器 Healthy。</p>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="p-head">
+        <div class="p-head-left">
+          <span class="p-kicker">Executive Takeaways</span>
+          <h2 class="p-title">本周核心判断</h2>
+          <span class="p-sub">已起量样本与 24h 冷启动分层统计 · 覆盖内容、矩阵与工程三条主线</span>
+        </div>
+        <span class="chip c-slate">3 项关键结论</span>
+      </div>
+      <div class="takeaways">
+        <div class="tk">
+          <div class="tk-head">
+            <div class="tk-title-wrap"><span class="tk-idx">01</span><h3>黏土风格 Godox C100 跑出 5.71% 点赞率</h3></div>
+            <span class="chip c-emerald">效率新高</span>
+          </div>
+          <p>12-03 通过 MCP 发布的 65g 黏土风 C100 视频 24h 内获 <strong>473 播 / 27 赞（5.71%）</strong>，高于上周最佳 Afro（4.68%），验证「明确产品卖点 + 强风格化视觉」高互动转化。</p>
+        </div>
+        <div class="tk">
+          <div class="tk-head">
+            <div class="tk-title-wrap"><span class="tk-idx">02</span><h3>7 账号差异化双语分发端到端跑通</h3></div>
+            <span class="chip c-cobalt">矩阵首轮</span>
+          </div>
+          <p>12-04 针对 7 号分别匹配通勤包、旧书摊、街拍、滑板、跳蚤市场、篮球场、日落站台场景与西语文案全数公开实发；仅 2 号遇 Relay 瞬时 502，重试后成功。</p>
+        </div>
+        <div class="tk">
+          <div class="tk-head">
+            <div class="tk-title-wrap"><span class="tk-idx">03</span><h3>状态自动同步与远端合并为当前唯一短板</h3></div>
+            <span class="chip c-amber">待合入上线</span>
+          </div>
+          <p>本地已完成草稿状态后台轮询与前端自动刷新（101 测试通过），但尚未与服务器未提交改动合并部署；MCP 直发记录自动回写 <code>/ops/</code> 仍待补齐。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="charts-row">
+      <div class="panel">
+        <div class="p-head">
+          <div class="p-head-left">
+            <span class="p-kicker">Content Performance · MCP Live</span>
+            <h2 class="p-title">已起量作品播放与点赞率对比</h2>
+            <span class="p-sub">主力号 @user2797522066056 全部 6 条有效播放样本</span>
+          </div>
+          <span class="chip c-emerald">累计 2,317 播放 · 81 赞</span>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" viewBox="0 0 820 232" role="img" aria-label="作品播放量与点赞率对比图">
+            <defs>
+              <linearGradient id="gBest" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#059669"/><stop offset="100%" stop-color="#10b981"/></linearGradient>
+              <linearGradient id="gWeek" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#2563eb"/><stop offset="100%" stop-color="#38bdf8"/></linearGradient>
+              <linearGradient id="gPrev" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#cbd5e1"/></linearGradient>
+            </defs>
+            <g stroke="#cbd5e1" stroke-dasharray="3 4" stroke-width="1">
+              <line x1="240" y1="6" x2="240" y2="210" stroke="#94a3b8" stroke-dasharray="none"/>
+              <line x1="380" y1="6" x2="380" y2="210"/>
+              <line x1="520" y1="6" x2="520" y2="210"/>
+              <line x1="660" y1="6" x2="660" y2="210"/>
+            </g>
+            <g fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">
+              <text x="240" y="226" text-anchor="middle">0</text>
+              <text x="380" y="226" text-anchor="middle">200</text>
+              <text x="520" y="226" text-anchor="middle">400</text>
+              <text x="660" y="226" text-anchor="middle">600 plays</text>
+            </g>
+
+            <g transform="translate(0, 8)">
+              <text x="228" y="11" text-anchor="end" fill="#0f172a" font-size="12" font-weight="700">Godox C100 65g 黏土风</text>
+              <text x="228" y="24" text-anchor="end" fill="#059669" font-size="10" font-weight="600">12-03 · MCP · 点赞率最高</text>
+              <rect x="240" y="4" width="331.1" height="18" rx="5" fill="url(#gBest)"/>
+              <text x="579" y="17" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">473</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="rgba(16,185,129,0.14)"/>
+              <text x="749" y="17" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">27赞 · 5.71%</text>
+            </g>
+            <g transform="translate(0, 42)">
+              <text x="228" y="11" text-anchor="end" fill="#0f172a" font-size="12" font-weight="700">Cable nuevo, misma cámara</text>
+              <text x="228" y="24" text-anchor="end" fill="#2563eb" font-size="10" font-weight="600">11-30 · /ops/ · 本周已起量</text>
+              <rect x="240" y="4" width="295.4" height="18" rx="5" fill="url(#gWeek)"/>
+              <text x="543" y="17" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">422</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="rgba(37,99,235,0.12)"/>
+              <text x="749" y="17" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">15赞 · 3.55%</text>
+            </g>
+            <g transform="translate(0, 76)">
+              <text x="228" y="11" text-anchor="end" fill="#0f172a" font-size="12" font-weight="700">Una cámara pequeñita (01)</text>
+              <text x="228" y="24" text-anchor="end" fill="#d97706" font-size="10" font-weight="600">12-04 18:06 · MCP · 刚发布</text>
+              <rect x="240" y="4" width="12" height="18" rx="4" fill="#f59e0b"/>
+              <text x="260" y="17" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">8</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="rgba(245,158,11,0.16)"/>
+              <text x="749" y="17" text-anchor="middle" fill="#b45309" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">1赞 · 起量中</text>
+            </g>
+            <g transform="translate(0, 110)">
+              <text x="228" y="11" text-anchor="end" fill="#334155" font-size="12" font-weight="600">La magia no se ve (圣诞)</text>
+              <text x="228" y="24" text-anchor="end" fill="#64748b" font-size="10">11-29 · 上周对照 · 最高播放</text>
+              <rect x="240" y="4" width="376.6" height="18" rx="5" fill="url(#gPrev)"/>
+              <text x="625" y="17" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">538</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="#f1f5f9"/>
+              <text x="749" y="17" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">6赞 · 1.12%</text>
+            </g>
+            <g transform="translate(0, 144)">
+              <text x="228" y="11" text-anchor="end" fill="#334155" font-size="12" font-weight="600">红熊猫店员 × Godox C100</text>
+              <text x="228" y="24" text-anchor="end" fill="#64748b" font-size="10">11-27 · 上周对照</text>
+              <rect x="240" y="4" width="314.3" height="18" rx="5" fill="url(#gPrev)"/>
+              <text x="562" y="17" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">449</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="#f1f5f9"/>
+              <text x="749" y="17" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">12赞 · 2.67%</text>
+            </g>
+            <g transform="translate(0, 178)">
+              <text x="228" y="11" text-anchor="end" fill="#334155" font-size="12" font-weight="600">Afro, bigote y calculadora</text>
+              <text x="228" y="24" text-anchor="end" fill="#64748b" font-size="10">11-29 · 上周对照 · 1 分享</text>
+              <rect x="240" y="4" width="298.9" height="18" rx="5" fill="url(#gPrev)"/>
+              <text x="547" y="17" fill="#334155" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">427</text>
+              <rect x="688" y="3" width="122" height="20" rx="10" fill="#f1f5f9"/>
+              <text x="749" y="17" text-anchor="middle" fill="#475569" font-family="SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">20赞 · 4.68%</text>
+            </g>
+          </svg>
+        </div>
+        <div class="legend">
+          <span class="lg-i"><span class="lg-dot" style="background:#059669"></span>本周效率第一（5.71%）</span>
+          <span class="lg-i"><span class="lg-dot" style="background:#2563eb"></span>本周其他满 24h 作品</span>
+          <span class="lg-i"><span class="lg-dot" style="background:#f59e0b"></span>今日刚发（起量初期）</span>
+          <span class="lg-i"><span class="lg-dot" style="background:#cbd5e1"></span>上周历史对照</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="p-head">
+          <div class="p-head-left">
+            <span class="p-kicker">Weekly Tempo · Mon → Fri</span>
+            <h2 class="p-title">开发交付与视频发布节奏</h2>
+            <span class="p-sub">前四天建基座与工作台，周五验证 7 号齐发</span>
+          </div>
+          <span class="chip c-cobalt">41 Commits · 11 Videos</span>
+        </div>
+        <div class="chart-box">
+          <svg class="chart-svg" viewBox="0 0 600 218" role="img" aria-label="周一至周五开发提交与发布节奏图">
+            <defs>
+              <linearGradient id="cGit" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#6366f1"/></linearGradient>
+              <linearGradient id="cPub" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#059669"/></linearGradient>
+            </defs>
+            <g stroke="#cbd5e1" stroke-dasharray="3 4" stroke-width="1">
+              <line x1="42" y1="24" x2="578" y2="24"/>
+              <line x1="42" y1="74" x2="578" y2="74"/>
+              <line x1="42" y1="124" x2="578" y2="124"/>
+              <line x1="42" y1="174" x2="578" y2="174" stroke="#94a3b8" stroke-dasharray="none"/>
+            </g>
+            <g fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5" text-anchor="end">
+              <text x="34" y="28">15</text>
+              <text x="34" y="78">10</text>
+              <text x="34" y="128">5</text>
+              <text x="34" y="178">0</text>
+            </g>
+            <g transform="translate(68, 0)">
+              <rect x="0" y="64" width="32" height="110" rx="5" fill="url(#cGit)"/>
+              <text x="16" y="57" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">11</text>
+              <rect x="38" y="154" width="32" height="20" rx="5" fill="url(#cPub)"/>
+              <text x="54" y="147" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">2</text>
+              <text x="35" y="194" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">11-30</text>
+              <text x="35" y="209" text-anchor="middle" fill="#64748b" font-size="10.5">周一 · MCP</text>
+            </g>
+            <g transform="translate(172, 0)">
+              <rect x="0" y="104" width="32" height="70" rx="5" fill="url(#cGit)"/>
+              <text x="16" y="97" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">7</text>
+              <rect x="38" y="170" width="32" height="4" rx="2" fill="#cbd5e1"/>
+              <text x="54" y="164" text-anchor="middle" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">0</text>
+              <text x="35" y="194" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-01</text>
+              <text x="35" y="209" text-anchor="middle" fill="#64748b" font-size="10.5">周二 · Spec</text>
+            </g>
+            <g transform="translate(276, 0)">
+              <rect x="0" y="34" width="32" height="140" rx="5" fill="url(#cGit)"/>
+              <text x="16" y="27" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">14</text>
+              <rect x="38" y="170" width="32" height="4" rx="2" fill="#cbd5e1"/>
+              <text x="54" y="164" text-anchor="middle" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5">0</text>
+              <text x="35" y="194" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-02</text>
+              <text x="35" y="209" text-anchor="middle" fill="#64748b" font-size="10.5">周三 · 安全</text>
+            </g>
+            <g transform="translate(380, 0)">
+              <rect x="0" y="84" width="32" height="90" rx="5" fill="url(#cGit)"/>
+              <text x="16" y="77" text-anchor="middle" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">9</text>
+              <rect x="38" y="162" width="32" height="12" rx="4" fill="url(#cPub)"/>
+              <text x="54" y="155" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">1</text>
+              <text x="35" y="194" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-03</text>
+              <text x="35" y="209" text-anchor="middle" fill="#64748b" font-size="10.5">周四 · 2FA/UI</text>
+            </g>
+            <g transform="translate(484, 0)">
+              <rect x="0" y="150" width="32" height="24" rx="5" fill="rgba(99,102,241,0.16)" stroke="#6366f1" stroke-dasharray="3 2"/>
+              <text x="16" y="143" text-anchor="middle" fill="#4f46e5" font-family="SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700">WIP</text>
+              <rect x="38" y="94" width="32" height="80" rx="5" fill="url(#cPub)"/>
+              <text x="54" y="87" text-anchor="middle" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">8</text>
+              <text x="35" y="194" text-anchor="middle" fill="#0f172a" font-size="12" font-weight="700">12-04</text>
+              <text x="35" y="209" text-anchor="middle" fill="#059669" font-size="10.5" font-weight="700">周五 · 矩阵放量</text>
+            </g>
+          </svg>
+        </div>
+        <div class="legend">
+          <span class="lg-i"><span class="lg-dot" style="background:#3b82f6"></span>Git 提交数（41 次）</span>
+          <span class="lg-i"><span class="lg-dot" style="background:#10b981"></span>TikTok 成功发布数（11 条）</span>
+          <span class="lg-i"><span class="lg-dot" style="background:rgba(99,102,241,0.22);border:1px dashed #6366f1"></span>12-04 本地同步补丁（待合入）</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="p-head">
+        <div class="p-head-left">
+          <span class="p-kicker">TikTok Account Matrix</span>
+          <h2 class="p-title">7 账号矩阵实时快照</h2>
+          <span class="p-sub">全部 status=1 正常授权 · 均完成本周公开实发 · 调度器 22 核 / 88GB 可用 / 负载 0.22 / 统一美国洛杉矶-2</span>
+        </div>
+        <span class="chip c-emerald">在线 7 / 7 · 覆盖率 100%</span>
+      </div>
+      <div class="acc-grid">
+        <article class="acc primary">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av">王</div><div style="min-width:0"><div class="acc-name">王小样</div><div class="acc-handle">@user2797522066056</div></div></div>
+            <span class="chip c-cobalt">主力</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>5</strong></div><div><span>总作</span><strong>7</strong></div><div><span>获赞</span><strong>81</strong></div></div>
+          <div class="acc-note">v02 通勤包随身拍；另含本周 MCP×2 及 11-30 CCD×2。</div>
+          <div class="acc-foot"><span class="chip c-emerald">峰值 5.71%</span><span>ID …01525</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a2">W</div><div style="min-width:0"><div class="acc-name">wibly</div><div class="acc-handle">@wibly26</div></div></div>
+            <span class="chip c-emerald">正常</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>30</strong></div><div><span>粉丝</span><strong>0</strong></div></div>
+          <div class="acc-note">v12 旧书摊「Sin esperar una semana…」（重试成功）</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …12340</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a3">M</div><div style="min-width:0"><div class="acc-name">melvinliu</div><div class="acc-handle">@kileycuo0</div></div></div>
+            <span class="chip c-emerald">正常</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>1</strong></div><div><span>粉丝</span><strong>2</strong></div></div>
+          <div class="acc-note">v13 复古街拍「Cero edición, directo…」（重试成功）</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …65236</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a4">J</div><div style="min-width:0"><div class="acc-name">jasmivlji1q</div><div class="acc-handle">@jasmivlji1q</div></div></div>
+            <span class="chip c-emerald">正常</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>1</strong></div><div><span>粉丝</span><strong>0</strong></div></div>
+          <div class="acc-note">v14 滑板公园「El look noventero del tamaño…」</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …17396</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a5">T</div><div style="min-width:0"><div class="acc-name">taylonppdjl</div><div class="acc-handle">@taylonppdjl</div></div></div>
+            <span class="chip c-emerald">正常</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>1</strong></div><div><span>粉丝</span><strong>0</strong></div></div>
+          <div class="acc-note">v21 跳蚤市场「Parece foto rescatada del álbum…」</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …62357</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a6">B</div><div style="min-width:0"><div class="acc-name">bevermfgs4q</div><div class="acc-handle">@bevermfgs4q</div></div></div>
+            <span class="chip c-emerald">正常</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>1</strong></div><div><span>粉丝</span><strong>0</strong></div></div>
+          <div class="acc-note">v27 露天篮球场「Vibra retro de película deportiva…」</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …36052</span></div>
+        </article>
+
+        <article class="acc">
+          <div class="acc-top">
+            <div class="acc-id"><div class="av a7">M</div><div style="min-width:0"><div class="acc-name">mrmarpvf6k1</div><div class="acc-handle">@mrmarpvf6k1</div></div></div>
+            <span class="chip c-indigo">自动绑</span>
+          </div>
+          <div class="acc-nums"><div><span>周发</span><strong>1</strong></div><div><span>总作</span><strong>2</strong></div><div><span>粉丝</span><strong>0</strong></div></div>
+          <div class="acc-note">v30 日落站台「No la ves al momento, hasta que…」</div>
+          <div class="acc-foot"><span class="chip c-amber">24h 回填</span><span>ID …58645</span></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="mid-split">
+      <div class="panel">
+        <div class="p-head">
+          <div class="p-head-left">
+            <span class="p-kicker">Publishing Ledger</span>
+            <h2 class="p-title">本周 11 条视频发布全明细</h2>
+            <span class="p-sub">全部经由自建 AiToEarn Relay 通道发布成功</span>
+          </div>
+          <span class="chip c-cobalt">/ops/ 9 · MCP 2</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>时间(CST)</th>
+                <th>目标账号</th>
+                <th>视频标题 / Flow ID</th>
+                <th>通道</th>
+                <th class="num">播放</th>
+                <th class="num">赞/评/享</th>
+                <th class="num">点赞率</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="t-sub">12-04 20:20</td>
+                <td><span class="t-main">melvinliu</span><span class="t-sub">@kileycuo0</span></td>
+                <td><span class="t-main">Cero edición, directo a tu galería 📲</span><span class="t-sub">video-13 · ops-1c6393d2a2</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:20</td>
+                <td><span class="t-main">wibly</span><span class="t-sub">@wibly26</span></td>
+                <td><span class="t-main">Sin esperar una semana para revelar 📖</span><span class="t-sub">video-12 · ops-30ad1cee08</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:19</td>
+                <td><span class="t-main">mrmarpvf6k1</span><span class="t-sub">@mrmarpvf6k1</span></td>
+                <td><span class="t-main">No la ves al momento, hasta que te enamora 🌇</span><span class="t-sub">video-30 · ops-b17be2a410</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:19</td>
+                <td><span class="t-main">taylonppdjl</span><span class="t-sub">@taylonppdjl</span></td>
+                <td><span class="t-main">Parece foto rescatada del álbum familiar 📸</span><span class="t-sub">video-21 · ops-45d3e39e5f</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:19</td>
+                <td><span class="t-main">bevermfgs4q</span><span class="t-sub">@bevermfgs4q</span></td>
+                <td><span class="t-main">Vibra retro de película deportiva 🏀</span><span class="t-sub">video-27 · ops-d50b33a2ec</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:19</td>
+                <td><span class="t-main">jasmivlji1q</span><span class="t-sub">@jasmivlji1q</span></td>
+                <td><span class="t-main">El look noventero del tamaño de unas llaves 🛹</span><span class="t-sub">video-14 · ops-a2ec94bc99</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 20:18</td>
+                <td><span class="t-main">王小样</span><span class="t-sub">@user2797522066056</span></td>
+                <td><span class="t-main">Mi cámara de antes nunca cabía en la bolsa 👜</span><span class="t-sub">video-02 · ops-4f5c3b3f5d</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-amber">刚发布</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">12-04 18:06</td>
+                <td><span class="t-main">王小样</span><span class="t-sub">@user2797522066056</span></td>
+                <td><span class="t-main">Una cámara pequeñita para grandes recuerdos 📸</span><span class="t-sub">video-01 · mcp-godox-bilingual-d35a175ad3c4</span></td>
+                <td><span class="chip c-indigo">MCP</span></td>
+                <td class="num">8</td>
+                <td class="num">1/0/0</td>
+                <td class="num">12.5%*</td>
+                <td><span class="chip c-emerald">起量中</span></td>
+              </tr>
+              <tr class="is-best">
+                <td class="t-sub">12-03 23:39</td>
+                <td><span class="t-main">王小样</span><span class="t-sub">@user2797522066056</span></td>
+                <td><span class="t-main">Mini cámara retro de bolsillo de 65g ✨ Godox C100</span><span class="t-sub">godox-c100-plan1-final · mcp-godox-c100-24fade06f3</span></td>
+                <td><span class="chip c-indigo">MCP</span></td>
+                <td class="num"><strong>473</strong></td>
+                <td class="num"><strong>27</strong>/0/0</td>
+                <td class="num rate-hi">5.71%</td>
+                <td><span class="chip c-emerald">本周最佳</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">11-30 17:49</td>
+                <td><span class="t-main">王小样</span><span class="t-sub">@user2797522066056</span></td>
+                <td><span class="t-main">Cable nuevo, misma cámara</span><span class="t-sub">faithful-cable-replaced · ops-87658b89e7</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num"><strong>422</strong></td>
+                <td class="num"><strong>15</strong>/0/0</td>
+                <td class="num rate-hi">3.55%</td>
+                <td><span class="chip c-emerald">稳定样本</span></td>
+              </tr>
+              <tr>
+                <td class="t-sub">11-30 10:20</td>
+                <td><span class="t-main">王小样</span><span class="t-sub">@user2797522066056</span></td>
+                <td><span class="t-main">Fotos con cara de recuerdo 📷</span><span class="t-sub">merged-review-esmx · ops-b16fbca2d5</span></td>
+                <td><span class="chip c-cobalt">/ops/</span></td>
+                <td class="num">0</td>
+                <td class="num">0/0/0</td>
+                <td class="num">—</td>
+                <td><span class="chip c-slate">列表未返</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="right-stack">
+        <div class="panel">
+          <div class="p-head">
+            <div class="p-head-left">
+              <span class="p-kicker">Engineering Sprint</span>
+              <h2 class="p-title">aitoearn-ops 本周工程里程碑</h2>
+            </div>
+            <span class="chip c-cobalt">41 Commits · +15,492/-1,529</span>
+          </div>
+          <div class="tl-grid">
+            <div class="tl-card">
+              <div class="tl-top"><span class="tl-day">11-30 周一</span><span class="tl-meta">11c · +3,728/-714</span></div>
+              <h4>MCP Relay 全量兼容 &amp; 本地发布 CLI</h4>
+              <p>补丁扩展至任务、分类、作品与分析全链路；交付 <code>publish_local.py</code> 持久化视觉文案；发布双语 README、MCP 能力图谱 SVG 与首份日报。</p>
+            </div>
+            <div class="tl-card c2">
+              <div class="tl-top"><span class="tl-day">12-01 周二</span><span class="tl-meta">7c · +1,525/-52</span></div>
+              <h4>批量授权 Spec &amp; Relay 账号同步</h4>
+              <p>完成批量授权规格与 6 个 Issues（#1–#6），上线持久化任务列表、临时浏览器视图、手动重试、Relay 同步脚本与回调日志脱敏。</p>
+            </div>
+            <div class="tl-card c3">
+              <div class="tl-top"><span class="tl-day">12-02 周三</span><span class="tl-meta">14c · +999/-120</span></div>
+              <h4>HTTPS 默认化、会话绑定与代理</h4>
+              <p>全链路切 HTTPS 默认地址，画面凭据绑定浏览器操作会话并保守校验身份；Nginx 回调日志精准脱敏与隔离测试，支持共享代理与镜像源加速。</p>
+            </div>
+            <div class="tl-card c4">
+              <div class="tl-top"><span class="tl-day">12-03~04</span><span class="tl-meta">9c+WIP · +9,240/-643</span></div>
+              <h4>批量自动登录、2FA、多订阅代理与 UI</h4>
+              <p>落地表格批量自动登录、加密凭证库、TOTP 2FA、同意页自动点击；接入 <code>aliyun</code>/<code>三毛机场</code>/<code>iflytek</code> 代理与指纹匹配；Tactile Slate 重构及本地轮询补丁。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="flex:1; display:flex; flex-direction:column; justify-content:space-between;">
+          <div>
+            <div class="p-head">
+              <div class="p-head-left">
+                <span class="p-kicker">MCP Capability Map</span>
+                <h2 class="p-title">自建 MCP 能力版图（35 工具在线）</h2>
+              </div>
+              <span class="chip c-emerald">/api/unified/mcp Verified</span>
+            </div>
+            <div class="mcp-strip">
+              <div class="mcp-box"><div><strong>发布与任务</strong><span>建流/改期/取消/记录</span></div><span class="mcp-n">9</span></div>
+              <div class="mcp-box"><div><strong>草稿与媒体</strong><span>草稿箱/媒体组管理</span></div><span class="mcp-n">10</span></div>
+              <div class="mcp-box"><div><strong>作品管理</strong><span>列表/详情/链接/归属</span></div><span class="mcp-n">4</span></div>
+              <div class="mcp-box"><div><strong>平台分类</strong><span>支持平台/B站/YT</span></div><span class="mcp-n">4</span></div>
+              <div class="mcp-box"><div><strong>AI 草稿</strong><span>视频/图文生成查询</span></div><span class="mcp-n">3</span></div>
+              <div class="mcp-box"><div><strong>评论互动</strong><span>拉评论/发评论/互动</span></div><span class="mcp-n">3</span></div>
+              <div class="mcp-box highlight"><div><strong>账号与作品分析（周报数据源）</strong><span><code>AccountAnalytics</code> · <code>WorkAnalytics</code> 7 号实测可用</span></div><span class="mcp-n">2</span></div>
+            </div>
+          </div>
+          <div class="repo-bar">
+            <div class="repo-tags">
+              <strong>Open Issues (6):</strong>
+              <span class="chip c-slate">#1 规格</span>
+              <span class="chip c-slate">#2 单号闭环</span>
+              <span class="chip c-slate">#3 临时画面</span>
+              <span class="chip c-slate">#4 双号并行</span>
+              <span class="chip c-slate">#5 失败恢复</span>
+              <span class="chip c-slate">#6 发布交付</span>
+            </div>
+            <div class="repo-tags">
+              <span class="chip c-emerald">101 测试通过</span>
+              <span class="chip c-emerald">线上 Healthy</span>
+              <span class="chip c-amber">15 WIP 待合</span>
+              <span class="chip c-cobalt">main@d55e226</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bottom-split">
+      <div class="panel">
+        <div class="p-head">
+          <div class="p-head-left">
+            <span class="p-kicker">Risks &amp; Data Boundaries</span>
+            <h2 class="p-title">当前风险与数据边界</h2>
+          </div>
+          <span class="chip c-rose">3 项待收敛</span>
+        </div>
+        <div class="risk-stack">
+          <div class="risk crit">
+            <div class="risk-h"><strong>本地与服务器代码分叉，自动状态同步尚未上线</strong><span class="chip c-rose">高优先级</span></div>
+            <p>本地 <code>app/main.py</code>、<code>app/static/app.js</code> 已实现草稿后台轮询与前端自动刷新，但远端存在未提交改动且哈希不一致；2 条 MCP 直发视频在 <code>/ops/</code> 仍显示「待发布」，需合并并补齐 MCP 回写关联。</p>
+          </div>
+          <div class="risk">
+            <div class="risk-h"><strong>Relay 并发发布偶发 502（Relay server unavailable）</strong><span class="chip c-amber">中优先级</span></div>
+            <p>12-04 连续发布 7 号时 <code>wibly</code> 与 <code>melvinliu</code> 首次返回 HTTP 502，重试后成功；批量发布脚本与后端需内置指数退避重试，避免偶发异常中断队列。</p>
+          </div>
+          <div class="risk info">
+            <div class="risk-h"><strong>统计口径与冷启动边界</strong><span class="chip c-slate">数据说明</span></div>
+            <p>TikTok 开放接口仅返回播放/赞/评/享，<strong>无完播率/停留/CTR/CVR/GMV</strong>；12-04 晚 7 条矩阵视频处于冷启动期（&lt;30min）需满 24h 后横向对比；<code>video-01</code> 仅 8 播（12.5%*）不代表稳定均值。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="p-head">
+          <div class="p-head-left">
+            <span class="p-kicker">Next Week Roadmap · W50</span>
+            <h2 class="p-title">下周重点行动项</h2>
+          </div>
+          <span class="chip c-cobalt">4 项可执行</span>
+        </div>
+        <div class="plan-grid">
+          <div class="plan">
+            <span class="plan-n">01</span>
+            <div>
+              <h4>合并本地与远端，上线自动状态同步与 MCP 回写</h4>
+              <p>比对服务器未提交改动后安全合并，部署 <code>sync_publish_status_loop</code> 与 MCP 发布记录关联逻辑，消除 <code>godox-c100-plan1-final</code> 与 <code>video-01</code> 状态滞后并推送 GitHub。</p>
+            </div>
+          </div>
+          <div class="plan">
+            <span class="plan-n">02</span>
+            <div>
+              <h4>24h 后复盘 7 号矩阵首轮数据，锁定高互动模板</h4>
+              <p>12-05 晚用 MCP 拉取 7 条 30s 双语视频播放与互动表现，对照本周跑出的 <strong>65g 黏土风（5.71%）</strong>，筛选 Top 2 场景（如复古街拍/滑板/旧书摊）扩产。</p>
+            </div>
+          </div>
+          <div class="plan">
+            <span class="plan-n">03</span>
+            <div>
+              <h4>为批量发布内置自动退避重试与队列进度</h4>
+              <p>在 <code>/ops/</code> 与 CLI 链路增加针对 <code>Relay server unavailable</code>（502）的指数退避重试（≤3 次）与幂等防重保护，降低多号批量发片的人工介入。</p>
+            </div>
+          </div>
+          <div class="plan">
+            <span class="plan-n">04</span>
+            <div>
+              <h4>完成双账号并行授权验收并关闭 Issues #1–#6</h4>
+              <p>补齐 30 账号大队列防误过期与空位回填优化，实测双账号并行授权回调归属无串号后，更新交付文档并关闭 6 个遗留 Issue。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span>数据源：自建 AiToEarn MCP（<code>listChannelPublishRecords</code> / <code>getChannelAccountAnalytics</code> / <code>listChannelWorks</code>）· <code>/ops/api/*</code> · <code>peipeijiang/aitoearn-ops</code></span>
+      <span>生成时间：<code>2026-12-04 CST</code> · 周期：<code>2026-11-30 ~ 2026-12-04</code> · 一图总览版</span>
+    </footer>
+  </main>
+</body>
+</html>

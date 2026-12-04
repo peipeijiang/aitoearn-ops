@@ -5,6 +5,7 @@ import os
 import random
 import re
 import time
+from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from .browser_profile import BrowserProfile, build_profile
@@ -652,10 +653,21 @@ class ViewerBrowser:
         *,
         fill_credentials: bool = True,
         two_factor_secret: str = "",
+        on_stage: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> dict[str, str]:
         """Fill credentials on TikTok login page; never solve/bypass CAPTCHA."""
         page = self.page()
+
+        async def report(stage: str, message: str) -> None:
+            if on_stage is None:
+                return
+            try:
+                await on_stage(stage, message)
+            except Exception:
+                logger.debug("Could not report auto-login stage", exc_info=True)
+
         try:
+            await report("opening_login_form", "正在打开账号密码登录表单…")
             # TikTok binds the login chooser's click handlers only after the
             # SPA hydrates; clicking sooner silently does nothing.
             await asyncio.sleep(2.5)
@@ -665,6 +677,7 @@ class ViewerBrowser:
                 if state['state'] in {'needs_human', 'syncing'}:
                     return state
                 if state['state'] == 'authorize':
+                    await report("authorize", "已进入授权页面，正在确认授权…")
                     return await self._complete_authorize(page)
                 pwd = await self._find_real_password_input(page, timeout=250)
                 if pwd is not None:
@@ -716,6 +729,7 @@ class ViewerBrowser:
 
             if not fill_credentials:
                 return {'state': 'login_form', 'reason': '已切换到账号密码表单；该任务没有保存的密码，请输入后点登录'}
+            await report("filling_credentials", "正在填入账号和密码…")
             await self._type_like_human(user_input, login)
             await asyncio.sleep(random.uniform(0.2, 0.5))
             await self._type_like_human(pwd_input, password)
@@ -725,6 +739,7 @@ class ViewerBrowser:
         finally:
             password = ''
 
+        await report("submitting", "正在提交登录…")
         submitted = await self._human_click_first_visible(page, (
             'button[data-e2e="login-button"]:not([disabled])',
             'button[type="submit"]:not([disabled])',
@@ -740,6 +755,7 @@ class ViewerBrowser:
                 pass
 
         # Observe post-submit outcome without bypassing any verification.
+        await report("waiting_verification", "已提交登录，正在等待验证码或授权页面…")
         otp_attempts = 0
         last_otp_code = ''
         for _ in range(12):
@@ -757,6 +773,7 @@ class ViewerBrowser:
                     and otp_attempts < 2
                     and await self._page_supports_totp(page)
                 ):
+                    await report("two_factor", "正在填写 2FA 验证码…")
                     # A rejected code is usually a code from the previous
                     # 30-second window (or one TikTok has already consumed).
                     # Wait for the next window and fill a genuinely new code;
@@ -777,8 +794,10 @@ class ViewerBrowser:
                     continue
                 return state
             if state['state'] == 'syncing':
+                await report("syncing", "已提交授权，正在同步账号…")
                 return state
             if state['state'] == 'authorize':
+                await report("authorize", "已进入授权页面，正在确认授权…")
                 return await self._complete_authorize(page)
         return {'state': 'needs_human', 'reason': '已提交账号密码，请打开画面确认验证码或授权步骤'}
 
