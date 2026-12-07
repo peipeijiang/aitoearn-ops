@@ -50,6 +50,20 @@ class WarmingSurface(Protocol):
 
     async def perform(self, kind: str, params: dict[str, Any]) -> str: ...
 
+    async def _goto_home(self) -> None:
+        """Load the home page, retrying once with a longer, weaker wait.
+
+        TikTok regularly needs more than 20 s on a cold profile; the first
+        attempt asks for DOM-ready, the retry settles for "navigation committed"
+        because a page that is already painting is worth driving even if a
+        tracker never finishes.
+        """
+        page = self._require_page()
+        try:
+            await page.goto(self.home_url, wait_until="domcontentloaded", timeout=20_000)
+        except Exception:  # noqa: BLE001 - the retry is the policy
+            await page.goto(self.home_url, wait_until="commit", timeout=45_000)
+
     def _clear_stale_profile_lock(self) -> None:
         """Remove Chromium's Singleton lock left behind by a killed run.
 
@@ -241,9 +255,23 @@ class PlaywrightWarmingSurface:
             await self._context.add_init_script(self.init_script)
         pages = self._context.pages
         self._page = pages[0] if pages else await self._context.new_page()
-        await self._page.goto(self.home_url, wait_until="domcontentloaded")
+        await self._goto_home()
         await self._settle(1.5, 3.5)
         await self._assert_logged_in()
+
+    async def _goto_home(self) -> None:
+        """Load the home page, retrying once with a longer, weaker wait.
+
+        TikTok regularly needs more than 20 s on a cold profile; the first
+        attempt asks for DOM-ready, the retry settles for "navigation committed"
+        because a page that is already painting is worth driving even if a
+        tracker never finishes.
+        """
+        page = self._require_page()
+        try:
+            await page.goto(self.home_url, wait_until="domcontentloaded", timeout=20_000)
+        except Exception:  # noqa: BLE001 - the retry is the policy
+            await page.goto(self.home_url, wait_until="commit", timeout=45_000)
 
     def _clear_stale_profile_lock(self) -> None:
         """Remove Chromium's Singleton lock left behind by a killed run.
