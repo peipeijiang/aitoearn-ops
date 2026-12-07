@@ -45,20 +45,42 @@ docker build -t aitoearn-web:cloud-space project/aitoearn-web
 
 ## 部署到腾讯云
 
-腾讯云宿主曾出现 GitHub SSL 连接超时。用本机同步 Ops，保留服务器的 `.env` 和数据。
+对外入口为 [AiToEarn 云工作区](https://152.136.42.128:8080/zh-CN/cloud-space)。云端安装目录为 `/home/gxwang9/AiToEarn`。
+
+### 2026-12-08 已部署版本
+
+| 容器 | 部署镜像 | 本地镜像 ID |
+| --- | --- | --- |
+| Web | `aitoearn-web:cloud-b515ca0-candidate` | `sha256:2d2ca519f61f7258e50d91cdea9c3517d921e8275e9a4034b72150afdda43db7` |
+| Ops | `aitoearn-ops:cloud-13f7a55` | `sha256:dbd5eca51e172affab57e91d4982976b0ef49341ce08d56b9bd7b27824939573` |
+
+Web 镜像基于上游 `5c327587` 和仓库侧栏补丁。Ops 镜像来自 [提交 `13f7a55`](https://github.com/peipeijiang/aitoearn-ops/commit/13f7a555cddb3e3a6145ee43ac20303e66bc3ecf)。两套 Compose override 固定本地镜像，使用 `pull_policy: never`。切换后 Web 和 Ops 均通过健康检查，Server 容器 ID 与切换前一致。SQLite 完整性检查通过，原有 24 条授权任务仍在。发布验收未创建生产工作区。
+
+Cloud 以单运营者账号启用。腾讯云宿主直连 TikTok 和 Facebook 首页超时，已在云工作区配置「腾讯云系统代理」。在腾讯云的一次性容器中，正式 Ops 镜像的 Chromium 通过该代理打开了两个平台的首页。选择默认网络的工作区仍使用宿主出口。代理对内网目标的限制待单独验证，当前按单运营者使用。
+
+本次发布使用以下命令单独切换 Web 和 Ops 并重载 Nginx。`/ops/` 路由保留外部端口并转发前缀。首次检查在容器启动期间短暂返回 502，启动完成后复测通过。
 
 ```bash
-rsync -az --exclude .env --exclude .git --exclude .venv --exclude __pycache__ --exclude data ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/
-ssh tencent-gpu 'cd /home/gxwang9/AiToEarn/aitoearn-ops && docker compose up -d --build'
+cd /home/gxwang9/AiToEarn
+docker compose up -d --no-deps --no-build aitoearn-web
+docker compose --project-directory aitoearn-ops up -d --no-deps --no-build aitoearn-ops
+docker exec aitoearn-nginx nginx -t
+docker exec aitoearn-nginx nginx -s reload
 ```
 
-1. **同步命令禁止使用 `--delete`**。首次同步曾删除生产 `.env`，Compose 随即启动失败。当时从仍在运行的旧容器恢复了环境。本地源缺少的文件应留在服务器上。
-2. 服务器 Git 操作若报告 `dubious ownership`，先确认目录所有者和实际执行账号，再为该用户配置准确的 `safe.directory`。
-3. 宿主机 **8090** 属于 X-MinimaxH3。验证 Web 和 Ops 时走反代 HTTPS **8080**，分别检查 `/zh-CN/cloud-space` 和 `/ops/cloud-space`。Cloud 请求需要已配置的凭据。
+发布前已保存上一版镜像的回滚标签，以及 Compose、Nginx、Ops 环境和 SQLite 快照。发布目录 `.cloud-release-13f7a55.DTAp8R` 含本次 `rollback.sh`，可在服务端用它恢复 Web、Ops 配置和镜像。脚本保留当前 SQLite。若要恢复数据库快照，先停止 Ops 并另外保存当前数据库，避免覆盖切换后产生的数据。
+
+### 同步及验证
+
+1. 服务器访问 GitHub 曾报 `SSL connection timeout`。同步源代码时使用本机 `rsync`，排除 `.env` 和 `data/`，禁止使用 `--delete`。首次同步曾删除生产 `.env`，导致 Compose 启动失败，当时从运行中的旧容器恢复了环境。
+2. 服务器 Git 若报 `dubious ownership`，先确认目录所有者和执行账号，再为该用户配置准确的 `safe.directory`。
+3. 宿主机 8090 由 X-MinimaxH3 使用。用 HTTPS 8080 检查 Web 和 Ops。
 
 ## 验证记录
 
-- 完整 Python 测试为 **215 passed / 1 skipped**。三种本地脚本冒烟各识别两条并确认一次点赞，可用 `.venv/bin/python scripts/smoke_cloudspace.py` 重跑。
-- 用上游 Web 生产构建和 Ops 组成同源本地环境，在 Chromium 的 1440 和 960 像素宽视口检查了主侧栏、列表及详情，以及模式深链接、刷新和前进后退。工作区起停、画面与中文输入、频道入口开标签、脚本参数提交、执行详情与停止、排程编辑及操作均通过隔离验收。Web 登录与频道目标使用本地测试数据。
-- [#9](https://github.com/peipeijiang/aitoearn-ops/issues/9) 曾在固定条件下记录 1280 宽、q45 的 MJPEG 约 **70 KB/s**（4 秒 277 KB，10 帧）。本次验证了实时画面，尚未复跑同样的带宽采样。
-- 腾讯云部署和真实频道 OAuth 回跳尚待验收。Facebook 登录态的真实执行见 [#8](https://github.com/peipeijiang/aitoearn-ops/issues/8)，历史批量授权间歇失败见 [#11](https://github.com/peipeijiang/aitoearn-ops/issues/11)。
+- Python 全量测试为 **223 passed / 1 skipped**。三个脚本用真实 Chromium 在合成信息流中各识别两条、确认一次点赞。分别在本地和腾讯云的正式 Ops 镜像中通过，后者使用禁用外网的容器。可用 `.venv/bin/python scripts/smoke_cloudspace.py` 重跑。
+- 正式 Ops 镜像使用隔离样本连续启动两个 Chromium profile 共五次，核对 Cookie、Local Storage 的独立性与持久性。生产并发容量待压测。
+- 隔离环境以 1440 和 960 像素宽验证了主侧栏、列表和详情、模式深链接、刷新与前进后退。工作区起停、实时画面、中文输入、频道入口开标签、脚本提交、执行停止和排程操作均已通过。Web 登录与频道目标使用测试数据。
+- 在生产环境用 Chromium 访问主侧栏，验证已认证的工作区列表、两个页签、三张模式卡及 TikTok 创建表单。HTTPS 冒烟通过的项目包括频道页与深链接、旧路由跳转、无凭据返回 401、已认证的 HTML 和 API、静态资源、同源写入校验和三脚本目录。不涉及生产数据写入。
+- 历史 MJPEG 采样为 1280 宽、q45 时约 **70 KB/s**（4 秒 277 KB，10 帧）。本次只验证了画面功能，同条件带宽采样仍有待复测。[#9](https://github.com/peipeijiang/aitoearn-ops/issues/9)
+- 真实频道 OAuth 回跳、真实登录后的脚本执行及主页身份仍需用获授权的账号验收。Facebook 验收由 #8 跟踪，批量授权历史间歇失败由 #11 跟踪。[#8](https://github.com/peipeijiang/aitoearn-ops/issues/8) · [#11](https://github.com/peipeijiang/aitoearn-ops/issues/11)
