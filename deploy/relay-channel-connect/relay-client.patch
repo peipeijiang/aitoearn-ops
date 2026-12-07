@@ -1,0 +1,33 @@
+--- a/relay-client.service.js
++++ b/relay-client.service.js
+@@ -3,12 +3,19 @@
+ Object.defineProperty(exports, "__esModule", { value: true });
+ exports.RelayClientService = void 0;
+ const tslib_1 = require("tslib");
++const https = require("node:https");
+ const node_path_1 = require("node:path");
+ const common_1 = require("@nestjs/common");
+ const common_2 = require("@yikart/common");
+ const mongodb_1 = require("@yikart/mongodb");
+ const axios_1 = tslib_1.__importDefault(require("axios"));
+ const config_1 = require("../../../config");
++// Allow slow connections to complete while retaining normal address fallback.
++const accountListAgent = new https.Agent({
++    autoSelectFamily: true,
++    autoSelectFamilyAttemptTimeout: 4000,
++    keepAlive: true,
++});
+ let RelayClientService = RelayClientService_1 = class RelayClientService {
+     constructor() {
+         this.logger = new common_1.Logger(RelayClientService_1.name);
+@@ -52,8 +59,10 @@
+             throw new common_2.AppException(common_2.ResponseCode.RelayServerUnavailable);
+         }
+         try {
++            const isAccountList = options.method === 'GET' && options.url === '/v2/channels/accounts';
+             const response = await (0, axios_1.default)({
+                 ...options,
++                ...(isAccountList ? { httpsAgent: accountListAgent, timeout: 15000 } : {}),
+                 url: `${config_1.config.relay.serverUrl}${options.url}`,
+                 headers: {
+                     ...options.headers,
