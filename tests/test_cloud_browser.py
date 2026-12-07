@@ -208,6 +208,36 @@ def test_workspace_start_reuses_session_and_stop_retires_it(tmp_path, monkeypatc
     asyncio.run(run())
 
 
+def test_cloud_surface_uses_the_coherent_browser_profile(tmp_path, monkeypatch):
+    captured = {}
+
+    class Surface:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    import app.warming_runner as warming_runner
+
+    monkeypatch.setattr(warming_runner, "PlaywrightWarmingSurface", Surface)
+    space = {
+        "id": "ws_profile",
+        "platform": "tiktok",
+        "proxy": {},
+        "viewport": {"width": 1280, "height": 720},
+        "home_url": "https://www.tiktok.com/foryou",
+    }
+
+    cloudspace._surface_for(space, tmp_path, headless=True, manual=True)
+
+    options = captured["context_options"]
+    assert captured["profile_dir"] == tmp_path / "cloud_spaces" / "ws_profile"
+    assert options["viewport"] == {"width": 1280, "height": 720}
+    assert "user_agent" in options
+    assert options["extra_http_headers"]["sec-ch-ua-platform"] == '"macOS"'
+    assert "--disable-blink-features=AutomationControlled" in captured["launch_args"]
+    assert "defineGetter(Navigator.prototype, 'webdriver', false)" in captured["init_script"]
+    assert captured["cdp_metadata"]["userAgent"] == options["user_agent"]
+
+
 def test_expiry_revokes_before_the_stop_callback_finishes():
     async def run():
         stopping = asyncio.Event()

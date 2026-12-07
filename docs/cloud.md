@@ -5,6 +5,9 @@
 ## 会话与数据
 
 - 一个工作区使用一个 `data/cloud_spaces/<id>` Chromium profile。人工输入与脚本使用同一个会话和网络。停止或到期回收浏览器，保留 profile。删除会归档工作区并停用排程，历史执行仍可核对。
+- 每个工作区使用真实 Chromium 的独立持久 profile。Cookie、Local Storage、IndexedDB 和浏览器缓存按目录隔离。标签页级 `sessionStorage` 随标签页生命周期存在。所有工作区共享 Ops 容器、Chromium 可执行文件、宿主机 CPU 与内存。工作区不是独立 VM、云手机或独立 Docker 容器。
+- Cloud Workspace 启动时使用统一的 `BrowserProfile`。它设置桌面 Chrome UA、UA Client Hints、`Accept-Language`、`sec-ch-ua-platform`、locale、时区、视口、硬件并发数、设备内存、WebRTC 代理策略和页面初始化脚本。CDP 可用时由 Chromium 应用完整 UA metadata。
+- 这套配置保证浏览器身份内部一致。它不等于完整仿真真实设备。当前没有把 TLS 指纹、字体集合、Canvas、WebGL 物理 GPU、音频指纹和网络栈指纹变成真实设备的可验证副本。
 - 会话面板提供实时画面、截图备用、地址栏、标签和远程输入。画面与输入关联会话 ID 和当前标签。脚本持有控制权时，操作者可停止执行后再输入。
 - 执行记录保存脚本和参数、触发来源、状态、已处理条目、确认点赞数和错误。登录墙与验证码会标记为 `needs_login`。计划以一次性时间或带时区的五字段 Cron 保存，服务每 60 秒检查到期计划。同工作区有执行时延后尝试，Cron 恢复后按当前时间推进。一条计划触发在同一 SQLite 事务内创建执行并推进计划状态。
 - 当前为单运营者部署。工作区共享 Ops Basic Auth 账号，Web 登录后仍需 Ops 凭据。系统代理由管理员配置。浏览器运行容器应通过部署网络策略限制对内部服务、宿主机和实例元数据的访问。地址栏的输入校验仅覆盖直接输入，页面的重定向及子资源仍取决于网络策略。

@@ -104,6 +104,7 @@ async def run_once(
         "context_options": environment.profile.context_options(),
         "launch_args": environment.profile.launch_args(),
         "init_script": environment.profile.init_script,
+        "cdp_metadata": environment.profile.cdp_metadata(),
         "headless": headless,
         "rng": rng,
     }

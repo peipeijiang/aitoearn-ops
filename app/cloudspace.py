@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
+import os
 import random
 import secrets
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,6 +32,7 @@ from typing import Any, Awaitable, Callable
 from app import cloud_browser, cloud_execution
 from app.cloud_network import browser_proxy
 from app.automations import WarmingScript
+from app.browser_profile import build_profile
 from app.db import connect, utc_now
 
 
@@ -443,12 +446,27 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
     profile = data_dir / "cloud_spaces" / space["id"]
     proxy = browser_proxy(space.get("proxy"))
     viewport = space.get("viewport") or {"width": 1920, "height": 1080}
+    browser_env = dict(os.environ)
+    browser_env.setdefault("OPS_BROWSER_LOCALE", "en-US")
+    browser_env.setdefault("OPS_BROWSER_TIMEZONE", "America/Mexico_City")
+    browser_profile = build_profile(
+        os.getenv("OPS_BROWSER_CHROMIUM_VERSION", "140"), browser_env
+    )
+    browser_profile = dataclasses.replace(
+        browser_profile,
+        viewport={"width": int(viewport["width"]), "height": int(viewport["height"])},
+        outer={"width": int(viewport["width"]), "height": int(viewport["height"]) + 80},
+    )
+    context_options = browser_profile.context_options()
+    context_options["viewport"] = dict(browser_profile.viewport)
     facebook = space.get("platform") == "facebook"
     surface_class = FacebookWarmingSurface if facebook else PlaywrightWarmingSurface
     return surface_class(
         profile_dir=profile,
-        context_options={"viewport": viewport, "locale": "en-US", "timezone_id": "America/Mexico_City"},
-        launch_args=["--disable-dev-shm-usage"],
+        context_options=context_options,
+        launch_args=browser_profile.launch_args(),
+        init_script=browser_profile.init_script,
+        cdp_metadata=browser_profile.cdp_metadata(),
         proxy=proxy,
         headless=headless,
         home_url=space["home_url"] if manual else "about:blank",
