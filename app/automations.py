@@ -33,9 +33,10 @@ from app import rpa_schema
 
 Platform = Literal["tiktok", "facebook"]
 
-# Which platforms our runner can drive today.  The vendor ships Facebook too;
-# we do not pretend to run it.
-RUNNABLE_PLATFORMS: tuple[Platform, ...] = ("tiktok",)
+# Which platforms our runner can drive today.  Both are wired; Facebook needs a
+# profile that is already signed in — a fresh profile lands on the login wall and
+# the workspace reports that instead of pretending to warm.
+RUNNABLE_PLATFORMS: tuple[Platform, ...] = ("tiktok", "facebook")
 
 
 class UnsupportedScript(ValueError):

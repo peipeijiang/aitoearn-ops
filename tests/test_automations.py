@@ -121,13 +121,18 @@ def test_facebook_media_types_gate_likes() -> None:
     assert script.decide_like(targeted=True, media="text") is False
 
 
-def test_facebook_is_loud_about_not_being_runnable() -> None:
+def test_facebook_is_runnable_and_plans_like_tiktok() -> None:
+    # Facebook gained a driver: the surface is chosen by platform, and the plan
+    # language is the same.  A logged-out profile fails at open with
+    # LoginRequired instead of silently warming a login form.
     assert automations.runnable("tiktok-web-warmup")
-    assert not automations.runnable("facebook-web-home-warmup")
-    with pytest.raises(UnsupportedScript, match="facebook"):
-        automations.require_runnable("facebook-web-reels-warmup")
-    with pytest.raises(UnsupportedScript):
-        build_plan("facebook-web-home-warmup", "warm-1")
+    assert automations.runnable("facebook-web-home-warmup")
+    assert automations.runnable("facebook-web-reels-warmup")
+    plan = build_plan("facebook-web-home-warmup", "warm-fb")
+    assert plan.session_min_seconds == 180
+    # an id the vendor does not ship is a schema error, not a platform we lack
+    with pytest.raises(automations.rpa_schema.SchemaError):
+        build_plan("instagram-web-feed", "warm-x")
 
 
 def test_plan_takes_the_run_length_from_the_script() -> None:

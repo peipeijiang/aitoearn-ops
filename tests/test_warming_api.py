@@ -180,5 +180,5 @@ def test_presets_endpoint_serves_the_vendor_schema_and_runnability(api):
     assert tiktok["input_schema"]["properties"]["feed"]["enum"] == ["for-you", "following"]
     assert tiktok["input_schema"]["properties"]["maxDurationSeconds"]["maximum"] == 21600
 
-    # a card the runner cannot drive is disabled, not silently accepted
-    assert presets["facebook-web-home-warmup"]["runnable"] is False
+    # both platforms have drivers now; the flag still means "we can drive it"
+    assert presets["facebook-web-home-warmup"]["runnable"] is True

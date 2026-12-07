@@ -50,6 +50,45 @@ class WarmingSurface(Protocol):
 
     async def perform(self, kind: str, params: dict[str, Any]) -> str: ...
 
+    def _clear_stale_profile_lock(self) -> None:
+        """Remove Chromium's Singleton lock left behind by a killed run.
+
+        ``launch_persistent_context`` does not fail on a stale lock — it waits,
+        so a crashed workspace would hang the next start forever.  The lock is a
+        symlink ``<host>-<pid>``; if that pid is gone, the lock is garbage.  If
+        the pid is alive, another browser owns the profile and we say so.
+        """
+        import os
+
+        lock = self.profile_dir / "SingletonLock"
+        try:
+            target = os.readlink(lock)
+        except (FileNotFoundError, OSError):
+            return
+        pid_text = str(target).rsplit("-", 1)[-1]
+        if self._pid_alive(pid_text):
+            raise RuntimeError(f"profile is in use by pid {pid_text}: {self.profile_dir}")
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            try:
+                (self.profile_dir / name).unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _pid_alive(pid_text: str) -> bool:
+        import os
+        import signal
+
+        if not pid_text.isdigit():
+            return False
+        try:
+            os.kill(int(pid_text), 0)
+        except (OSError, ProcessLookupError):
+            return False
+        except PermissionError:
+            return True
+        return True
+
     async def close(self) -> None: ...
 
 
@@ -177,6 +216,7 @@ class PlaywrightWarmingSurface:
         from playwright.async_api import async_playwright  # imported lazily on purpose
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self._clear_stale_profile_lock()
         self._playwright = await async_playwright().start()
         # Context options are launch options for a persistent context; anything
         # Playwright does not accept there (window geometry) is injected by the
@@ -204,6 +244,45 @@ class PlaywrightWarmingSurface:
         await self._page.goto(self.home_url, wait_until="domcontentloaded")
         await self._settle(1.5, 3.5)
         await self._assert_logged_in()
+
+    def _clear_stale_profile_lock(self) -> None:
+        """Remove Chromium's Singleton lock left behind by a killed run.
+
+        ``launch_persistent_context`` does not fail on a stale lock — it waits,
+        so a crashed workspace would hang the next start forever.  The lock is a
+        symlink ``<host>-<pid>``; if that pid is gone, the lock is garbage.  If
+        the pid is alive, another browser owns the profile and we say so.
+        """
+        import os
+
+        lock = self.profile_dir / "SingletonLock"
+        try:
+            target = os.readlink(lock)
+        except (FileNotFoundError, OSError):
+            return
+        pid_text = str(target).rsplit("-", 1)[-1]
+        if self._pid_alive(pid_text):
+            raise RuntimeError(f"profile is in use by pid {pid_text}: {self.profile_dir}")
+        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+            try:
+                (self.profile_dir / name).unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _pid_alive(pid_text: str) -> bool:
+        import os
+        import signal
+
+        if not pid_text.isdigit():
+            return False
+        try:
+            os.kill(int(pid_text), 0)
+        except (OSError, ProcessLookupError):
+            return False
+        except PermissionError:
+            return True
+        return True
 
     async def close(self) -> None:
         for closer in (
@@ -279,6 +358,31 @@ class PlaywrightWarmingSurface:
         await self._settle(0.4, 1.2)
         return "liked"
 
+    async def item_signals(self) -> dict[str, Any]:
+        """What the item on screen says about itself.
+
+        Selectors come from the live DOM (``data-e2e`` markers TikTok ships);
+        every one of them is optional, because a layout change must degrade to
+        "no signals" rather than abort the session.
+        """
+        page = self._require_page()
+        try:
+            return await page.evaluate(
+                """() => {
+                  const pick = (sel) => document.querySelector(sel);
+                  const text = (el) => (el && el.innerText || '').trim();
+                  const author = pick('[data-e2e="browse-username"]') || pick('a[href^="/@"]');
+                  return {
+                    text: text(pick('[data-e2e="browse-video-desc"]') || pick('[data-e2e="video-desc"]')),
+                    hashtags: [...document.querySelectorAll('a[href*="/tag/"]')].map(a => a.innerText.trim()).filter(Boolean),
+                    author_handle: text(author),
+                    author_name: text(pick('[data-e2e="browse-user-avatar"] + *') || null),
+                  };
+                }"""
+            ) or {}
+        except Exception:  # noqa: BLE001 - a missing signal is not a failure
+            return {}
+
     async def _search(self, params: dict[str, Any]) -> str:
         page = self._require_page()
         query = str(params["query"])
@@ -325,3 +429,72 @@ class PlaywrightWarmingSurface:
             await page.mouse.move(target_x, target_y, steps=self.rng.randint(6, 18))
         except Exception:  # noqa: BLE001 - a failed hover is not a session failure
             pass
+
+
+class FacebookWarmingSurface(PlaywrightWarmingSurface):
+    """Facebook Home / Reels: same lifecycle, its own selectors.
+
+    Facebook has no ``data-e2e`` markers, so the selectors are ARIA roles.  Every
+    lookup is optional: a logged-out profile that lands on the login wall raises
+    ``LoginRequired`` at open — that is the honest outcome, not a silent session
+    that watches a login form for three minutes.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("home_url", "https://www.facebook.com/")
+        super().__init__(**kwargs)
+
+    async def _assert_logged_in(self) -> None:
+        page = self._require_page()
+        if "/login" in (page.url or "").split("?")[0]:
+            raise LoginRequired("redirected to /login")
+        wall = page.locator('[data-testid="royal_login_button"], input[name="email"][type="text"]')
+        if await wall.count() and await wall.first.is_visible():
+            raise LoginRequired("login form visible")
+
+    async def _browse_feed(self, params: dict[str, Any]) -> str:
+        page = self._require_page()
+        low = int(params.get("dwell_min_ms", 1200))
+        high = int(params.get("dwell_max_ms", 6000))
+        scrolls = int(params.get("scrolls", 3))
+        for _ in range(max(1, scrolls)):
+            await self._human_move()
+            await page.mouse.wheel(0, self.rng.randint(380, 820))
+            await self._settle(min(low, high) / 1000, max(low, high) / 1000)
+        return f"scrolled {max(1, scrolls)}x"
+
+    async def _like(self, params: dict[str, Any]) -> str:
+        page = self._require_page()
+        button = page.locator(
+            '[role="button"][aria-label="Like"], [role="button"][aria-label="赞"], '
+            '[role="button"][aria-label*="Like" i]'
+        )
+        if not await button.count():
+            return "no like control on page"
+        target = button.first
+        box = await target.bounding_box()
+        if not box:
+            return "like control not visible"
+        await self._human_move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        await target.click()
+        await self._settle(0.4, 1.2)
+        return "liked"
+
+    async def item_signals(self) -> dict[str, Any]:
+        page = self._require_page()
+        try:
+            return await page.evaluate(
+                """() => {
+                  const text = (el) => (el && el.innerText || '').trim();
+                  const post = document.querySelector('[role="article"]');
+                  const author = post && post.querySelector('h3 a, h4 a, strong a');
+                  return {
+                    text: post ? text(post).slice(0, 400) : '',
+                    hashtags: [...document.querySelectorAll('a[href*="/hashtag/"]')].map(a => a.innerText.trim()).filter(Boolean),
+                    author_handle: text(author),
+                    author_name: text(author),
+                  };
+                }"""
+            ) or {}
+        except Exception:  # noqa: BLE001
+            return {}

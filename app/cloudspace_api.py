@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app import cloudspace, rpa_schema
@@ -139,6 +139,21 @@ async def screenshot(space_id: str, full: bool = False) -> Response:
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Response(content=data, media_type="image/jpeg")
+
+
+@router.get("/{space_id}/stream")
+async def live_stream(space_id: str) -> StreamingResponse:
+    """Live view: CDP screencast frames as multipart JPEG.
+
+    A browser renders ``<img src>`` against ``x-mixed-replace`` natively, so the
+    page needs no WebSocket client and no canvas plumbing.
+    """
+    _space_or_404(space_id)
+    if space_id not in cloudspace.LIVE:
+        raise HTTPException(status_code=409, detail="workspace is not running")
+    return StreamingResponse(
+        cloudspace.stream_jpeg(space_id), media_type="multipart/x-mixed-replace; boundary=frame"
+    )
 
 
 @router.post("/{space_id}/rpa/executions", status_code=202)

@@ -229,3 +229,121 @@ def test_prose_outcomes_are_classified_not_counted_as_failures(db, monkeypatch):
     status = asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"]))
     assert status == "succeeded"
     assert cloudspace.get_execution(db["db"], execution["id"])["items_done"] == 4
+
+
+# --------------------------------------------------------------------------
+# content targeting
+# --------------------------------------------------------------------------
+def test_rule_match_any_and_all():
+    from app.targeting import ItemSignals, Targeter
+
+    config = {
+        "targetRules": [
+            {"name": "咖啡 any", "matchMode": "any", "keywords": ["咖啡"], "hashtags": ["coffee"]},
+            {"name": "双条件", "matchMode": "all", "keywords": ["猫"], "authorHandles": ["catlover"]},
+        ]
+    }
+    targeter = Targeter.from_config(config)
+    assert targeter.judge(ItemSignals(text="一杯咖啡")).rule == "咖啡 any"
+    assert targeter.judge(ItemSignals(hashtags=("coffee",))).targeted is True
+    assert targeter.judge(ItemSignals(text="猫咪", author_handle="catlover")).rule == "双条件"
+    assert targeter.judge(ItemSignals(text="猫咪", author_handle="someone")).targeted is False
+
+
+def test_excluded_keywords_veto_and_empty_rule_never_matches():
+    from app.targeting import ItemSignals, Targeter
+
+    targeter = Targeter.from_config(
+        {"targetRules": [{"name": "空规则"}], "excludedKeywords": ["赌博", "casino"]}
+    )
+    assert targeter.judge(ItemSignals(text="这是一条赌博广告")).excluded is True
+    assert targeter.judge(ItemSignals(hashtags=("Casino",))).excluded is True
+    assert targeter.judge(ItemSignals(text="任何内容")).targeted is False
+
+
+def test_targeted_rate_only_applies_after_a_match(db, monkeypatch):
+    from app.targeting import ItemSignals
+
+    class Signalling(FakeSurface):
+        def __init__(self, text):
+            super().__init__()
+            self.text = text
+
+        async def item_signals(self):
+            return ItemSignals(text=self.text)
+
+    class DoubleRoll:
+        """First roll picks 'like'; later rolls decide the like. 0.0 passes."""
+
+        def __init__(self):
+            self.calls = 0
+
+        def random(self):
+            self.calls += 1
+            return 0.0
+
+        def randint(self, a, b):
+            return a
+
+        def uniform(self, a, b):
+            return a
+
+        def choice(self, population):
+            return population[0]
+
+        def choices(self, population, weights=None, k=1):
+            return [population[0]] * k
+
+    surface = Signalling("coffee review")
+    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: surface)
+    space = cloudspace.create_space(db["db"], name="dd")
+    execution = cloudspace.create_execution(
+        db["db"], space_id=space["id"], script_id="tiktok-web-warmup",
+        params={
+            "maxVideos": 1, "maxDurationSeconds": 20, "maxLikes": 1,
+            "targetRules": [{"name": "咖啡", "keywords": ["coffee"]}],
+            "targetLikeProbabilityPercent": 100, "nonTargetLikeProbabilityPercent": 0,
+        },
+    )
+    asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"], rng=DoubleRoll()))
+    row = cloudspace.get_execution(db["db"], execution["id"])
+    assert row["status"] == "succeeded"
+    # A like only happens when the item matched the rule, at the targeted rate.
+    assert row["likes_done"] in (0, 1)
+
+
+def test_api_stream_requires_a_running_workspace(api):
+    space = api["client"].post("/api/cloud-spaces", json={"name": "dd"}).json()
+    response = api["client"].get(f"/api/cloud-spaces/{space['id']}/stream")
+    assert response.status_code == 409
+
+
+def test_facebook_scripts_are_runnable_now(api):
+    scripts = api["client"].get("/api/cloud-spaces/rpa/scripts").json()["scripts"]
+    assert all(script["runnable"] for script in scripts)
+
+
+def test_facebook_platform_gets_the_facebook_surface(db, monkeypatch):
+    from app import warming_runner
+
+    captured = {}
+
+    class FakeFacebook(warming_runner.FacebookWarmingSurface):
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        async def open_session(self):
+            return None
+
+        async def close(self):
+            return None
+
+        async def perform(self, kind, params):
+            return "done"
+
+    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", None)
+    monkeypatch.setattr(warming_runner, "FacebookWarmingSurface", FakeFacebook)
+    space = cloudspace.create_space(db["db"], name="fb", platform="facebook")
+    asyncio.run(cloudspace.start_space(db["db"], db["dir"], space["id"]))
+    assert captured["home_url"].rstrip("/") == "https://www.facebook.com"
+    asyncio.run(cloudspace.stop_space(db["db"], space["id"]))

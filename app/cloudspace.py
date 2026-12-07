@@ -15,7 +15,9 @@ against.  Three rules shape it:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -310,25 +312,31 @@ _LOCK = asyncio.Lock()
 SURFACE_FACTORY: Callable[..., Any] | None = None  # tests inject a fake surface here
 
 
-def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool) -> Any:
+def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, script_id: str = "") -> Any:
     if SURFACE_FACTORY is not None:
         return SURFACE_FACTORY(space=space, data_dir=data_dir)
-    from app.warming_runner import PlaywrightWarmingSurface
+    from app.warming_runner import FacebookWarmingSurface, PlaywrightWarmingSurface
 
     profile = data_dir / "cloud_spaces" / space["id"]
     proxy = space.get("proxy") or None
     viewport = space.get("viewport") or {"width": 1920, "height": 1080}
-    return PlaywrightWarmingSurface(
+    facebook = space.get("platform") == "facebook"
+    default_home = "https://www.facebook.com/" if facebook else "https://www.tiktok.com/foryou"
+    if facebook and "reels" in script_id:
+        default_home = "https://www.facebook.com/reels/"
+    surface_class = FacebookWarmingSurface if facebook else PlaywrightWarmingSurface
+    return surface_class(
         profile_dir=profile,
         context_options={"viewport": viewport, "locale": "en-US", "timezone_id": "America/Mexico_City"},
         launch_args=["--disable-dev-shm-usage"],
         proxy=proxy,
         headless=headless,
-        home_url=space.get("home_url") or "https://www.tiktok.com/foryou",
+        home_url=space.get("home_url") or default_home,
     )
 
 
-async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bool = True) -> dict[str, Any]:
+async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bool = True,
+                      script_id: str = "") -> dict[str, Any]:
     async with _LOCK:
         space = get_space(path, space_id)
         if space is None:
@@ -336,11 +344,15 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         if space["id"] in LIVE:
             return {"space_id": space_id, "status": "running", "reused": True}
         set_space_status(path, space_id, "starting")
-        surface = _surface_for(space, data_dir, headless=headless)
+        surface = _surface_for(space, data_dir, headless=headless, script_id=script_id)
         try:
-            await surface.open_session()
+            await asyncio.wait_for(surface.open_session(), timeout=float(space.get("timeout_seconds") or 120))
         except Exception as exc:  # noqa: BLE001 - the message is the diagnostic
             set_space_status(path, space_id, "failed", error=str(exc)[:500])
+            try:
+                await surface.close()
+            except Exception:  # noqa: BLE001
+                pass
             raise
         LIVE[space_id] = surface
         set_space_status(path, space_id, "running")
@@ -349,6 +361,9 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
 
 async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
     async with _LOCK:
+        caster = CASTERS.pop(space_id, None)
+        if caster is not None:
+            await caster.stop()
         surface = LIVE.pop(space_id, None)
         set_space_status(path, space_id, "stopping")
         if surface is not None:
@@ -387,6 +402,19 @@ def _outcome(raw: Any) -> str:
     return "done"
 
 
+async def _signals_of(surface: Any) -> Any:
+    """Best-effort item signals; a surface without them yields empty signals."""
+    from app.targeting import ItemSignals
+
+    getter = getattr(surface, "item_signals", None)
+    if getter is None:
+        return ItemSignals()
+    try:
+        return ItemSignals.from_mapping(await getter())
+    except Exception:  # noqa: BLE001 - a page without signals must not abort a run
+        return ItemSignals()
+
+
 async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headless: bool = True,
                         rng: Any = None) -> str:
     """Drive one execution to a terminal state; returns the final status."""
@@ -405,6 +433,9 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
         )
 
     import random as _random
+    from app.targeting import ItemSignals, Targeter
+
+    targeter = Targeter.from_config(script.config)
     dice = rng or _random.Random()
     surface = LIVE.get(space["id"])
     owns_surface = surface is None
@@ -414,7 +445,7 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
 
     try:
         if owns_surface:
-            surface = _surface_for(space, data_dir=data_dir, headless=headless)
+            surface = _surface_for(space, data_dir=data_dir, headless=headless, script_id=execution["script_id"])
             await surface.open_session()
         failures = 0
         while items < script.max_items and time.monotonic() < deadline:
@@ -423,8 +454,12 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
             kind, params = choose_action(script.weights(), dice)
             if kind == "like":
                 # The like decision belongs to the domain, not the page: a roll
-                # that loses must not move the mouse at all.
-                if not script.decide_like(targeted=False, rng=dice):
+                # that loses must not move the mouse at all.  Content targeting
+                # decides which rate applies, and a veto kills the click outright.
+                verdict = targeter.judge(await _signals_of(surface))
+                if verdict.excluded:
+                    continue
+                if not script.decide_like(targeted=verdict.targeted, rng=dice):
                     continue
                 params = {}
             outcome = await surface.perform(kind, params)
@@ -492,3 +527,117 @@ async def scheduler_loop(path: Path, data_dir: Path, *, interval_seconds: int = 
             await asyncio.wait_for(halt.wait(), timeout=interval_seconds)
         except asyncio.TimeoutError:
             continue
+
+
+# --------------------------------------------------------------------------
+# live view: CDP screencast, fanned out to every viewer
+# --------------------------------------------------------------------------
+class Screencaster:
+    """A near-live view of the workspace, fanned out to every viewer.
+
+    Implemented with a screenshot loop rather than ``Page.startScreencast``:
+    CDP screencast only emits frames when the page produces one, and a settled
+    page (a login wall, a paused feed) emits none at all — measured here as a
+    cast that started and then delivered 0 frames for 4 s.  A screenshot forces
+    a paint every time, so the view is alive on any page, at ~5 fps / ~150 KB/s.
+
+    Frames are dropped, not queued, when a viewer is slow: a live view that lags
+    is worse than one that skips.
+    """
+
+    def __init__(self, page: Any, *, interval: float = 0.2, quality: int = 45) -> None:
+        self._page = page
+        self._interval = interval
+        self._quality = quality
+        self._viewers: set[asyncio.Queue] = set()
+        self._last: bytes | None = None
+        self._task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        if self._task is not None:
+            return
+        self._task = asyncio.create_task(self._loop())
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                frame = await self._page.screenshot(type="jpeg", quality=self._quality)
+            except Exception:  # noqa: BLE001 - a closed page ends the loop
+                return
+            self._last = frame
+            for queue in list(self._viewers):
+                if queue.full():
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    queue.put_nowait(frame)
+                except asyncio.QueueFull:
+                    pass
+            await asyncio.sleep(self._interval)
+
+    def subscribe(self) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=2)
+        self._viewers.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue) -> None:
+        self._viewers.discard(queue)
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+        self._task = None
+        self._viewers.clear()
+
+
+CASTERS: dict[str, Screencaster] = {}
+
+
+async def cast_for(space_id: str) -> Screencaster:
+    surface = LIVE.get(space_id)
+    if surface is None:
+        raise RuntimeError("workspace is not running")
+    caster = CASTERS.get(space_id)
+    if caster is None:
+        caster = Screencaster(surface.page)
+        await caster.start()
+        CASTERS[space_id] = caster
+    return caster
+
+
+async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: float = 0.12):
+    """Yield multipart JPEG frames for ``multipart/x-mixed-replace``."""
+    caster = await cast_for(space_id)
+    queue = caster.subscribe()
+    try:
+        # The newest frame is sent once so a viewer never waits for the next
+        # change; after that the loop paces itself on the queue.  Yielding
+        # ``_last`` on every pass would spin at CPU speed and flood the socket
+        # (measured: 150k frames in 6 s, 3 GB).
+        first = True
+        while True:
+            if first and caster._last is not None:
+                frame = caster._last
+                first = False
+            else:
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    continue
+            yield (
+                b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                + str(len(frame)).encode()
+                + b"\r\n\r\n"
+                + frame
+                + b"\r\n"
+            )
+            # The cast itself paces at ~5 fps; this floor protects the socket
+            # from a viewer that consumes faster than the loop produces.
+            if min_interval:
+                await asyncio.sleep(min_interval)
+    finally:
+        caster.unsubscribe(queue)

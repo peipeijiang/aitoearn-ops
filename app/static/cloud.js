@@ -58,7 +58,7 @@ async function selectSpace(spaceId) {
   $("#space-select").value = spaceId;
   paintStatus(space);
   await Promise.all([loadRecords(), loadSchedules()]);
-  if (space.status === "running") startShotPolling();
+  if (space.status === "running") startLive();
   else stopShotPolling(true);
 }
 
@@ -90,10 +90,8 @@ async function toggleSpace() {
     const local = state.spaces.find((s) => s.id === state.spaceId);
     local.status = updated.status || "stopped";
     paintStatus(local);
-    if (local.status === "running") {
-      await refreshShot();
-      startShotPolling();
-    } else stopShotPolling(true);
+    if (local.status === "running") startLive();
+    else stopShotPolling(true);
   } catch (error) {
     $("#stage-hint").textContent = `起停失败：${error.message}`;
     await loadSpaces();
@@ -116,6 +114,21 @@ async function refreshShot() {
   img.dataset.url = url;
   if (previous) URL.revokeObjectURL(previous);
   $("#stage-time").textContent = new Date().toLocaleTimeString();
+}
+
+function startLive() {
+  const img = $("#stage-shot");
+  img.hidden = false;
+  $("#stage-empty").hidden = true;
+  img.onerror = () => {
+    // A workspace can outlive its screencast (page reload, CDP hiccup): fall
+    // back to stills rather than showing a frozen frame forever.
+    img.onerror = null;
+    $("#stage-hint").textContent = "实时画面不可用，改为每 4 秒截图";
+    startShotPolling();
+  };
+  img.src = `/api/cloud-spaces/${state.spaceId}/stream?t=${Date.now()}`;
+  $("#stage-hint").textContent = "实时画面（约 5 帧/秒）";
 }
 
 function startShotPolling() {
@@ -411,7 +424,12 @@ function escapeHtml(text) {
 function wire() {
   $("#start-stop").addEventListener("click", toggleSpace);
   $("#stage-start").addEventListener("click", toggleSpace);
-  $("#refresh-shot").addEventListener("click", refreshShot);
+  $("#refresh-shot").addEventListener("click", () => {
+    const img = $("#stage-shot");
+    img.onerror = null;
+    img.src = `/api/cloud-spaces/${state.spaceId}/stream?t=${Date.now()}`;
+    $("#stage-hint").textContent = "实时画面（约 5 帧/秒）";
+  });
   $("#toggle-panel").addEventListener("click", () => setPanel($(".cloud-shell").dataset.panel !== "open"));
   $("#panel-close").addEventListener("click", () => setPanel(false));
   $("#space-select").addEventListener("change", (event) => selectSpace(event.target.value));

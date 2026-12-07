@@ -42,6 +42,20 @@
 
 画面上是截图轮询（4 秒一张，`screenshot` 返回 jpeg），不是实时画面。按钮用的是项目原有的 `.primary-button` / `.ghost-button`，没有另起一套样式。
 
+## 内容定向
+
+`targetRules` / `excludedKeywords` 现在参与决策，规则语言在 [app/targeting.py](app/targeting.py)：大小写不敏感的子串匹配，四条可选条件（关键词 / 话题 / 作者用户名 / 作者展示名），`matchMode=any|all`；**空规则永远不匹配**（否则一次误存就把所有点赞抬到目标概率）。命中排除词则不点赞、连鼠标都不动。
+
+信号来自页面：`item_signals()` 读当前条目的文案、话题、作者。选择器全是可选的——页面改版时退化成「没有信号、按非目标概率」，不会让会话崩掉。
+
+## 实时画面
+
+`GET /{id}/stream` 返回 `multipart/x-mixed-replace` 的 JPEG，浏览器 `<img>` 原生就能显示，页面不需要 WebSocket 或 canvas。
+
+实现用**截图循环**（约 5 帧/秒）而不是 `Page.startScreencast`：CDP 只在页面真的产生新帧时才发图，页面静止（登录墙、暂停的 feed）时会**一帧都不发**——实测 cast 启动后 4 秒 0 帧。截图每次都强制重绘，任何页面都是活的，代价约 250 KB/s。
+
+踩过的坑：把 `_last` 每次循环都 yield 会给端口灌水（6 秒 3 GB、150k 帧），现在按帧队列节奏走。
+
 ## 跑起来
 
 ```bash
