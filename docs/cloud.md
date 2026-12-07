@@ -52,6 +52,8 @@
 
 `GET /{id}/stream` 返回 `multipart/x-mixed-replace` 的 JPEG，浏览器 `<img>` 原生就能显示，页面不需要 WebSocket 或 canvas。
 
+帧在发送前降到 1280 宽（Pillow，LANCZOS）再编码成 q45：1920 全尺寸约 **250 KB/s**，降完实测 **70 KB/s**（4 秒 277 KB / 10 帧）。
+
 实现用**截图循环**（约 5 帧/秒）而不是 `Page.startScreencast`：CDP 只在页面真的产生新帧时才发图，页面静止（登录墙、暂停的 feed）时会**一帧都不发**——实测 cast 启动后 4 秒 0 帧。截图每次都强制重绘，任何页面都是活的，代价约 250 KB/s。
 
 踩过的坑：把 `_last` 每次循环都 yield 会给端口灌水（6 秒 3 GB、150k 帧），现在按帧队列节奏走。

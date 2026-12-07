@@ -545,10 +545,18 @@ class Screencaster:
     is worse than one that skips.
     """
 
-    def __init__(self, page: Any, *, interval: float = 0.2, quality: int = 45) -> None:
+    def __init__(
+        self,
+        page: Any,
+        *,
+        interval: float = 0.2,
+        quality: int = 45,
+        max_width: int = 1280,
+    ) -> None:
         self._page = page
         self._interval = interval
         self._quality = quality
+        self._max_width = max_width
         self._viewers: set[asyncio.Queue] = set()
         self._last: bytes | None = None
         self._task: asyncio.Task | None = None
@@ -561,7 +569,8 @@ class Screencaster:
     async def _loop(self) -> None:
         while True:
             try:
-                frame = await self._page.screenshot(type="jpeg", quality=self._quality)
+                raw = await self._page.screenshot(type="jpeg", quality=80)
+                frame = _downscale_jpeg(raw, self._max_width, self._quality)
             except Exception:  # noqa: BLE001 - a closed page ends the loop
                 return
             self._last = frame
@@ -592,6 +601,30 @@ class Screencaster:
                 await self._task
         self._task = None
         self._viewers.clear()
+
+
+def _downscale_jpeg(raw: bytes, max_width: int, quality: int) -> bytes:
+    """Shrink a frame to ``max_width`` before it goes on the wire.
+
+    Over the WAN into the cloud box a full 1920×1080 frame is ~58 KB at q45;
+    at 1280 px it is roughly a third of that, and 1280 is still readable for a
+    page you are only watching.  Falls back to the original bytes if Pillow is
+    unavailable, since a viewer that works is worth more than one that is small.
+    """
+    try:
+        import io
+
+        from PIL import Image
+    except ImportError:  # pragma: no cover - Pillow ships with the image
+        return raw
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.width <= max_width:
+            return raw
+        height = round(image.height * max_width / image.width)
+        resized = image.resize((max_width, height), Image.LANCZOS).convert("RGB")
+        buffer = io.BytesIO()
+        resized.save(buffer, "JPEG", quality=quality, optimize=True)
+        return buffer.getvalue()
 
 
 CASTERS: dict[str, Screencaster] = {}
