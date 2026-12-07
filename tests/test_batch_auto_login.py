@@ -673,3 +673,99 @@ def test_parse_account_document_supports_two_factor_column():
     only = parse_account_document('only.csv', f'only@example.com,Pass000,{secret}\n'.encode('utf-8'))
     assert only[0]['two_factor_secret'] == secret
     assert only[0]['note'] == ''
+
+
+def test_batch_auto_login_retries_transient_relay_error_and_staggers(tmp_path, monkeypatch):
+    started_urls = []
+    call_times = []
+
+    class Browser:
+        async def start(self, url, proxy=None):
+            started_urls.append(url)
+
+        async def attempt_auto_login(self, login, password, two_factor_secret='', on_stage=None):
+            return {'state': 'needs_human', 'reason': '等待确认授权'}
+
+        async def close(self):
+            pass
+
+    attempts = {'count': 0}
+
+    async def flaky_upstream():
+        call_times.append(time.monotonic())
+        attempts['count'] += 1
+        if attempts['count'] <= 2:
+            raise main.AiToEarnError('Relay server unavailable', status_code=502)
+        return {'url': f"https://auth.example/ok-{attempts['count']}", 'sessionId': f"s-{attempts['count']}"}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3))
+    monkeypatch.setattr(main, 'AUTH_START_MIN_INTERVAL_SECONDS', 0.05)
+    monkeypatch.setattr(main, 'AUTH_START_RETRY_DELAYS', (0.02, 0.02, 0.02))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', flaky_upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post(
+            '/api/authorization-tasks/batch-auto',
+            json={
+                'entries': [
+                    {'login': 'acc1', 'password': 'pw1'},
+                    {'login': 'acc2', 'password': 'pw2'},
+                    {'login': 'acc3', 'password': 'pw3'},
+                ]
+            },
+        )
+        assert resp.status_code == 201
+        deadline = time.time() + 5
+        while time.time() < deadline and len(started_urls) < 3:
+            time.sleep(0.05)
+        assert len(started_urls) == 3
+        assert attempts['count'] == 5
+        assert call_times[1] - call_times[0] >= 0.04
+        items = client.get('/api/authorization-tasks').json()['items']
+        assert all(item['status'] == 'waiting' for item in items)
+
+
+def test_batch_auto_login_reports_relay_reason_when_retries_exhausted(tmp_path, monkeypatch):
+    class Browser:
+        async def start(self, url, proxy=None):
+            raise AssertionError('browser should not start when relay fails')
+
+        async def close(self):
+            pass
+
+    attempts = {'count': 0}
+
+    async def always_unavailable():
+        attempts['count'] += 1
+        raise main.AiToEarnError('Relay server unavailable', status_code=502)
+
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'AUTH_START_MIN_INTERVAL_SECONDS', 0.0)
+    monkeypatch.setattr(main, 'AUTH_START_RETRY_DELAYS', (0.01, 0.01))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', always_unavailable)
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post(
+            '/api/authorization-tasks/batch-auto',
+            json={'entries': [{'login': 'fail_acc', 'password': 'pw'}]},
+        )
+        assert resp.status_code == 201
+        deadline = time.time() + 5
+        item = None
+        while time.time() < deadline:
+            item = client.get('/api/authorization-tasks').json()['items'][0]
+            if item['status'] == 'failed':
+                break
+            time.sleep(0.05)
+        assert item is not None
+        assert item['status'] == 'failed'
+        assert attempts['count'] == 3
+        assert 'Relay' in (item.get('attention_reason') or '')

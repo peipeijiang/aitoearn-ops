@@ -84,6 +84,10 @@ default_proxy_state: dict[str, Any] = {
 auto_queue: list[str] = []
 auto_worker_tasks: dict[str, asyncio.Task] = {}
 _publish_sync_locks: dict[int, asyncio.Lock] = {}
+_auth_start_locks: dict[int, asyncio.Lock] = {}
+_auth_start_last_at: float = 0.0
+AUTH_START_MIN_INTERVAL_SECONDS = 0.6
+AUTH_START_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
 publish_sync_last_run: float = 0.0
 PUBLISH_SYNC_COOLDOWN_SECONDS = 8.0
 PUBLISH_SYNC_INTERVAL_SECONDS = 15.0
@@ -467,6 +471,56 @@ async def finalize_auto_session_if_completed(task_id: str, session: dict[str, An
     return True
 
 
+def _get_auth_start_lock() -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    lock = _auth_start_locks.get(loop_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _auth_start_locks[loop_id] = lock
+    return lock
+
+
+def _is_retryable_auth_start_error(exc: Exception) -> bool:
+    if not isinstance(exc, AiToEarnError):
+        return False
+    if exc.status_code in (429, 500, 502, 503, 504):
+        return True
+    msg = str(exc).lower()
+    return any(marker in msg for marker in ("relay", "unavailable", "timeout", "timed out", "temporar", "连接 aitoearn 失败"))
+
+
+async def _request_account_auth_with_retry(task_id: str, session: dict[str, Any]) -> dict[str, Any]:
+    global _auth_start_last_at
+    max_attempts = len(AUTH_START_RETRY_DELAYS) + 1
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        if viewer_sessions.get(task_id) is not session or session["closing"]:
+            raise RuntimeError("session closed")
+        async with _get_auth_start_lock():
+            if viewer_sessions.get(task_id) is not session or session["closing"]:
+                raise RuntimeError("session closed")
+            wait = AUTH_START_MIN_INTERVAL_SECONDS - (time.monotonic() - _auth_start_last_at)
+            if wait > 0:
+                await asyncio.sleep(wait)
+                if viewer_sessions.get(task_id) is not session or session["closing"]:
+                    raise RuntimeError("session closed")
+            _auth_start_last_at = time.monotonic()
+            try:
+                return await client.start_account_auth()
+            except Exception as exc:
+                last_exc = exc
+                if attempt >= len(AUTH_START_RETRY_DELAYS) or not _is_retryable_auth_start_error(exc):
+                    raise
+        delay = AUTH_START_RETRY_DELAYS[attempt]
+        logger.warning(
+            "Auth start transient failure for task %s (attempt %d/%d): %s; retrying in %.1fs",
+            task_id, attempt + 1, max_attempts, type(last_exc).__name__, delay,
+        )
+        await asyncio.sleep(delay)
+    assert last_exc is not None
+    raise last_exc
+
+
 async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
     creds = pending_auto_credentials.pop(task_id, None)
     try:
@@ -479,13 +533,20 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             task_id,
             auto_stage="starting_browser",
             attention_required=False,
-            attention_reason="正在启动隔离浏览器…",
+            attention_reason="正在向 AiToEarn Relay 申请授权链接…",
         )
         async with session["startup_lock"]:
-            result = await client.start_account_auth()
+            result = await _request_account_auth_with_retry(task_id, session)
             session["upstream_session_id"] = result["sessionId"]
             if viewer_sessions.get(task_id) is not session or session["closing"]:
                 raise RuntimeError("session closed")
+            update_authorization_attention(
+                settings.db_path,
+                task_id,
+                auto_stage="starting_browser",
+                attention_required=False,
+                attention_reason="已获取授权链接，正在启动隔离浏览器…",
+            )
             proxy_cfg = task_proxy_configs.get(task_id)
             if proxy_cfg is not None:
                 await session["browser"].start(result["url"], proxy=dict(proxy_cfg))
@@ -559,7 +620,12 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
                 )
                 return
             status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
-            reason = "加载 TikTok 登录页超时，请检查代理后重试" if "timeout" in type(exc).__name__.lower() else "授权浏览器启动失败，请检查代理或网络后重试"
+            if isinstance(exc, AiToEarnError):
+                reason = "官方 Relay 服务短暂不可用，获取授权链接失败（已自动重试），请稍后重试"
+            elif "timeout" in type(exc).__name__.lower():
+                reason = "加载 TikTok 登录页超时，请检查代理后重试"
+            else:
+                reason = "授权浏览器启动失败，请检查代理或网络后重试"
             update_authorization_attention(
                 settings.db_path,
                 task_id,
@@ -702,8 +768,10 @@ async def lifespan(_: FastAPI):
     auto_queue.clear()
     auto_worker_tasks.clear()
     _publish_sync_locks.clear()
-    global publish_sync_last_run
+    _auth_start_locks.clear()
+    global publish_sync_last_run, _auth_start_last_at
     publish_sync_last_run = 0.0
+    _auth_start_last_at = 0.0
     cleanup = asyncio.create_task(expire_viewers())
     syncer = asyncio.create_task(sync_active_viewers())
     publish_syncer = asyncio.create_task(sync_publish_status_loop())
@@ -1664,7 +1732,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     viewer_sessions[task_id] = session
     try:
         async with session["startup_lock"]:
-            result = await client.start_account_auth()
+            result = await _request_account_auth_with_retry(task_id, session)
             session["upstream_session_id"] = result["sessionId"]
             if viewer_sessions.get(task_id) is not session or session["closing"]:
                 raise RuntimeError("session closed")
@@ -1681,11 +1749,16 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
         if viewer_sessions.get(task_id) is session:
             await close_viewer(task_id, "failed")
         raise
-    except Exception:
+    except Exception as exc:
         if viewer_sessions.get(task_id) is session:
             status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
             await close_viewer(task_id, status)
-        raise HTTPException(status_code=502, detail="授权环境启动失败，请检查服务器网络或代理后重试") from None
+        detail = (
+            "官方 Relay 服务短暂不可用，获取授权链接失败（已自动重试），请稍后重试"
+            if isinstance(exc, AiToEarnError)
+            else "授权环境启动失败，请检查服务器网络或代理后重试"
+        )
+        raise HTTPException(status_code=502, detail=detail) from None
     return {"item": item}
 
 
