@@ -1,89 +1,113 @@
-"""HTTP surface for cloud workspaces.
-
-Shape mirrors the vendor's Cloud Space API where the behaviour is the same
-(``/cloud-spaces/{id}``, ``/cloud-spaces/rpa/scripts``,
-``/cloud-spaces/{id}/rpa/executions``), so a script written against the vendor
-contract can be pointed at this deployment without being rewritten.
-"""
+"""Authenticated workspace, remote browser and script endpoints."""
 from __future__ import annotations
 
-import asyncio
-import logging
+import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
+from playwright.async_api import Error as BrowserError
 
-from app import cloudspace, rpa_schema
+from app import cloud_browser, cloudspace, rpa_schema
 from app.automations import platform_of, runnable
+from app.cloud_access import require_cloud_operator
+from app.cloud_network import DURATIONS, list_proxies, normalize_proxy, public_workspace
 
-logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/cloud-spaces", tags=["cloud-spaces"])
-_background: set[asyncio.Task] = set()
-
-
-def _spawn(coro) -> None:
-    task = asyncio.create_task(coro)
-    _background.add(task)
-    task.add_done_callback(_background.discard)
+router = APIRouter(prefix="/api/cloud-spaces", tags=["cloud-spaces"], dependencies=[Depends(require_cloud_operator)])
+NO_CACHE = {"Cache-Control": "no-store"}
 
 
 def _paths() -> tuple[Path, Path]:
-    """Store path and data root; monkeypatched in tests."""
     from app.config import settings
-
-    return settings.db_path, Path(settings.data_dir)
+    return settings.db_path, settings.data_dir
 
 
 def _space_or_404(space_id: str) -> dict[str, Any]:
     space = cloudspace.get_space(_paths()[0], space_id)
     if space is None:
-        raise HTTPException(status_code=404, detail="workspace not found")
+        raise HTTPException(404, "workspace not found")
     return space
 
 
 class SpaceIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    platform: Literal["tiktok", "facebook"] = "tiktok"
+    name: str | None = Field(None, min_length=1, max_length=80)
+    platform: Literal["tiktok", "facebook"] | None = None
     proxy: dict[str, Any] | None = None
     viewport: dict[str, int] | None = None
-    home_url: str | None = None
+    timeout_seconds: int | None = Field(None, validation_alias=AliasChoices("timeout_seconds", "timeoutSeconds"))
+
+
+def _changes(body: SpaceIn, previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    changes = body.model_dump(exclude_unset=True)
+    if "name" in changes or previous is None:
+        name = (changes.get("name") or "").strip()
+        if not name:
+            raise HTTPException(400, "Enter a workspace name")
+        changes["name"] = name
+    if "platform" in changes and changes["platform"] is None:
+        raise HTTPException(400, "Select a platform")
+    if "timeout_seconds" in changes and changes["timeout_seconds"] not in DURATIONS:
+        if not previous or changes["timeout_seconds"] != previous["timeout_seconds"]:
+            raise HTTPException(400, "Select a supported duration")
+    if "viewport" in changes:
+        view = changes["viewport"] or {}
+        if set(view) != {"width", "height"} or not (320 <= view["width"] <= 3840 and 240 <= view["height"] <= 2160):
+            raise HTTPException(400, "Invalid browser viewport")
+    if "proxy" in changes:
+        try:
+            changes["proxy"] = normalize_proxy(changes["proxy"], previous.get("proxy") if previous else None)
+        except ValueError:
+            raise HTTPException(400, "Invalid or unavailable workspace proxy. Check the network settings.") from None
+    return changes
 
 
 class ExecutionIn(BaseModel):
-    script_id: str = Field(min_length=1)
-    params: dict[str, Any] = Field(default_factory=dict)
-    trigger: Literal["manual", "schedule"] = "manual"
+    script_id: str = Field(min_length=1, validation_alias=AliasChoices("script_id", "scriptKey"))
+    params: dict[str, Any] = Field(default_factory=dict, validation_alias=AliasChoices("params", "input"))
+
+    def validated(self, space: dict[str, Any]) -> dict[str, Any]:
+        try:
+            params = rpa_schema.validate(self.script_id, self.params)
+        except rpa_schema.SchemaError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if platform_of(self.script_id) != space["platform"]:
+            raise HTTPException(400, "This script requires a workspace for the same platform")
+        return params
 
 
-class ScheduleIn(BaseModel):
-    script_id: str = Field(min_length=1)
-    params: dict[str, Any] = Field(default_factory=dict)
-    kind: Literal["one_time", "cron"] = "one_time"
-    at: str = ""
-    cron: str = ""
+class ScheduleIn(ExecutionIn):
+    kind: Literal["one_time", "once", "cron"] = "one_time"
+    at: str = Field("", max_length=64, validation_alias=AliasChoices("at", "runAt"))
+    cron: str = Field("", max_length=100, validation_alias=AliasChoices("cron", "expression"))
+    timezone: str = Field("UTC", max_length=100)
+
+    def fields(self, space: dict[str, Any]) -> dict[str, Any]:
+        return dict(script_id=self.script_id, params=self.validated(space), kind="one_time" if self.kind == "once" else self.kind,
+                    at=self.at, cron=self.cron, timezone_name=self.timezone)
+
+
+class TabIn(BaseModel):
+    session_id: str = Field(max_length=64)
+    action: str = Field(max_length=20)
+    page_id: str = Field("", max_length=64)
+    url: str = Field("", max_length=4096)
+
+
+class InputIn(BaseModel, extra="allow"):
+    session_id: str = Field(max_length=64)
+    page_id: str = Field(max_length=64)
+    type: str = Field(max_length=12)
 
 
 @router.get("/rpa/scripts")
 def list_scripts() -> dict[str, Any]:
-    """The three vendor presets, verbatim, with runnable flags."""
-    return {
-        "scripts": [
-            {
-                "script_id": script_id,
-                "version": record.get("version", ""),
-                "name": record.get("name", ""),
-                "description": record.get("description", ""),
-                "platform": platform_of(script_id),
-                "runnable": runnable(script_id),
-                "defaults": rpa_schema.defaults(script_id),
-                "input_schema": record.get("inputSchema", {}),
-            }
-            for script_id, record in rpa_schema.scripts().items()
-        ]
-    }
+    return {"scripts": [{
+        "script_id": script_id, "version": record.get("version", ""), "name": record.get("name", ""),
+        "description": record.get("description", ""), "platform": platform_of(script_id), "runnable": runnable(script_id),
+        "defaults": rpa_schema.defaults(script_id), "input_schema": record.get("inputSchema", {}),
+    } for script_id, record in rpa_schema.scripts().items()]}
 
 
 @router.get("/rpa/executions")
@@ -91,97 +115,177 @@ def list_all_executions(page: int = Query(1, ge=1), pageSize: int = Query(20, ge
     return cloudspace.list_executions(_paths()[0], page=page, page_size=pageSize)
 
 
+@router.get("/proxies")
+def system_proxies() -> dict[str, Any]:
+    try:
+        return {"proxies": list_proxies()}
+    except ValueError:
+        raise HTTPException(503, "The system proxy directory is misconfigured") from None
+
+
 @router.get("")
 def list_workspaces() -> dict[str, Any]:
-    return {"spaces": cloudspace.list_spaces(_paths()[0])}
+    return {"spaces": [public_workspace(space) for space in cloudspace.list_spaces(_paths()[0])]}
 
 
 @router.post("", status_code=201)
 def create_workspace(body: SpaceIn) -> dict[str, Any]:
-    db_path, _ = _paths()
-    space = cloudspace.create_space(
-        db_path, name=body.name, platform=body.platform,
-        proxy=body.proxy, viewport=body.viewport, home_url=body.home_url,
-    )
-    return space
+    return public_workspace(cloudspace.create_space(_paths()[0], **_changes(body)))
 
 
 @router.get("/{space_id}")
 def get_workspace(space_id: str) -> dict[str, Any]:
-    return _space_or_404(space_id)
+    return public_workspace(_space_or_404(space_id))
+
+
+@router.patch("/{space_id}")
+def update_workspace(space_id: str, body: SpaceIn) -> dict[str, Any]:
+    previous = _space_or_404(space_id)
+    changes = _changes(body, previous)
+    try:
+        return public_workspace(cloudspace.update_space(_paths()[0], space_id, changes))
+    except KeyError:
+        raise HTTPException(404, "workspace not found") from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.delete("/{space_id}")
+def delete_workspace(space_id: str) -> dict[str, str]:
+    try:
+        cloudspace.archive_space(_paths()[0], space_id)
+    except KeyError:
+        raise HTTPException(404, "workspace not found") from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"deleted": space_id}
 
 
 @router.post("/{space_id}/start")
 async def start_workspace(space_id: str) -> dict[str, Any]:
     db_path, data_dir = _paths()
-    _space_or_404(space_id)
     try:
         return await cloudspace.start_space(db_path, data_dir, space_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="workspace not found") from None
-    except Exception as exc:  # noqa: BLE001 - the browser error is the answer
-        raise HTTPException(status_code=502, detail=str(exc)[:300]) from exc
+        raise HTTPException(404, "workspace not found") from None
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from None
 
 
 @router.post("/{space_id}/stop")
 async def stop_workspace(space_id: str) -> dict[str, Any]:
-    db_path, _ = _paths()
     _space_or_404(space_id)
-    return await cloudspace.stop_space(db_path, space_id)
+    return await cloudspace.stop_space(_paths()[0], space_id)
+
+
+@router.get("/{space_id}/session")
+async def session(space_id: str, response: Response) -> dict[str, Any] | None:
+    _space_or_404(space_id)
+    response.headers.update(NO_CACHE)
+    return cloud_browser.session_state(space_id)
+
+
+def _browser_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, BrowserError):
+        return HTTPException(502, "Browser operation failed. Check the page or reconnect.")
+    return HTTPException(400 if isinstance(exc, ValueError) else 409, str(exc))
+
+
+BROWSER_ERRORS = (ValueError, BrowserError, cloud_browser.SessionUnavailable, cloud_browser.TabUnavailable, cloud_browser.AutomationBusy)
+
+
+@router.post("/{space_id}/tabs")
+async def tabs(space_id: str, body: TabIn) -> dict[str, Any]:
+    _space_or_404(space_id)
+    try:
+        if body.action == "channels":
+            url = os.getenv("OPS_CLOUD_CHANNELS_URL", "").strip()
+            if not url:
+                raise HTTPException(503, "The administrator has not configured the AiToEarn channels entry")
+            return await cloud_browser.tab_action(space_id, body.session_id, "create", url=url)
+        action = "create" if body.action == "new" else body.action
+        return await cloud_browser.tab_action(space_id, body.session_id, action, body.page_id, body.url)
+    except BROWSER_ERRORS as exc:
+        raise _browser_error(exc) from None
+
+
+@router.post("/{space_id}/input", status_code=204)
+async def browser_input(space_id: str, body: InputIn) -> Response:
+    _space_or_404(space_id)
+    try:
+        await cloud_browser.send_input(space_id, body.session_id, body.page_id, body.model_dump(exclude={"session_id", "page_id"}))
+    except BROWSER_ERRORS as exc:
+        raise _browser_error(exc) from None
+    return Response(status_code=204)
+
+
+def _frame_page(space_id: str, session_id: str, page_id: str) -> Any:
+    _space_or_404(space_id)
+    if space_id not in cloudspace.LIVE:
+        raise HTTPException(409, "workspace is not running")
+    if not session_id and not page_id:  # authenticated legacy stream clients
+        return None
+    try:
+        return cloud_browser.selected_page(space_id, session_id, page_id)
+    except BROWSER_ERRORS as exc:
+        raise _browser_error(exc) from None
 
 
 @router.get("/{space_id}/screenshot")
-async def screenshot(space_id: str, full: bool = False) -> Response:
-    db_path, _ = _paths()
-    _space_or_404(space_id)
+async def screenshot(space_id: str, full: bool = False, session_id: str = "", page_id: str = "") -> Response:
+    page = _frame_page(space_id, session_id, page_id)
     try:
-        data = await cloudspace.screenshot(db_path, space_id, full_page=full)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return Response(content=data, media_type="image/jpeg")
+        data = (await page.screenshot(type="jpeg", quality=70, full_page=full, timeout=5000) if page is not None
+                else await cloudspace.screenshot(_paths()[0], space_id, full_page=full))
+        if page is not None:
+            _frame_page(space_id, session_id, page_id)
+    except (RuntimeError, BrowserError) as exc:
+        raise _browser_error(exc) from None
+    return Response(data, media_type="image/jpeg", headers=NO_CACHE)
 
 
 @router.get("/{space_id}/stream")
-async def live_stream(space_id: str) -> StreamingResponse:
-    """Live view: CDP screencast frames as multipart JPEG.
+async def live_stream(space_id: str, session_id: str = "", page_id: str = "") -> StreamingResponse:
+    page = _frame_page(space_id, session_id, page_id)
+    return StreamingResponse(cloudspace.stream_jpeg(space_id, page=page), headers={**NO_CACHE, "X-Accel-Buffering": "no"},
+                             media_type="multipart/x-mixed-replace; boundary=frame")
 
-    A browser renders ``<img src>`` against ``x-mixed-replace`` natively, so the
-    page needs no WebSocket client and no canvas plumbing.
-    """
+
+def _execution_or_404(space_id: str, execution_id: str) -> dict[str, Any]:
     _space_or_404(space_id)
-    if space_id not in cloudspace.LIVE:
-        raise HTTPException(status_code=409, detail="workspace is not running")
-    return StreamingResponse(
-        cloudspace.stream_jpeg(space_id), media_type="multipart/x-mixed-replace; boundary=frame"
-    )
+    row = cloudspace.get_execution(_paths()[0], execution_id)
+    if row is None or row["space_id"] != space_id:
+        raise HTTPException(404, "execution not found")
+    return row
 
 
 @router.post("/{space_id}/rpa/executions", status_code=202)
 async def run_script(space_id: str, body: ExecutionIn) -> dict[str, Any]:
-    db_path, data_dir = _paths()
-    _space_or_404(space_id)
-    if body.script_id not in rpa_schema.script_ids():
-        raise HTTPException(status_code=400, detail="unknown script_id")
-    if cloudspace.has_live_execution(db_path, space_id):
-        raise HTTPException(status_code=409, detail="an execution is already in flight")
-    execution = cloudspace.create_execution(
-        db_path, space_id=space_id, script_id=body.script_id, params=body.params, trigger=body.trigger
-    )
-
-    async def _drive() -> None:
-        try:
-            await cloudspace.run_execution(db_path, execution["id"], data_dir=data_dir)
-        except Exception:  # noqa: BLE001 - logged, the row already says failed
-            logger.exception("execution %s crashed", execution["id"])
-
-    _spawn(_drive())
+    path, data_dir = _paths()
+    params = body.validated(_space_or_404(space_id))
+    try:
+        execution = cloudspace.create_execution(path, space_id=space_id, script_id=body.script_id, params=params)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    cloudspace.launch_execution(path, data_dir, execution["id"])
     return {"execution_id": execution["id"], "status": "queued"}
 
 
 @router.get("/{space_id}/rpa/executions")
-def list_space_executions(space_id: str, page: int = Query(1, ge=1), pageSize: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+def list_space_executions(space_id: str, page: int = Query(1, ge=1), pageSize: int = Query(20, ge=1, le=100), status: str = "") -> dict[str, Any]:
     _space_or_404(space_id)
-    return cloudspace.list_executions(_paths()[0], space_id=space_id, page=page, page_size=pageSize)
+    return cloudspace.list_executions(_paths()[0], space_id=space_id, page=page, page_size=pageSize, status=status)
+
+
+@router.get("/{space_id}/rpa/executions/{execution_id}")
+def execution_detail(space_id: str, execution_id: str) -> dict[str, Any]:
+    return _execution_or_404(space_id, execution_id)
+
+
+@router.post("/{space_id}/rpa/executions/{execution_id}/stop")
+async def cancel_execution(space_id: str, execution_id: str) -> dict[str, Any]:
+    _execution_or_404(space_id, execution_id)
+    return await cloudspace.stop_execution(_paths()[0], execution_id)
 
 
 @router.get("/{space_id}/rpa/schedules")
@@ -190,23 +294,58 @@ def list_space_schedules(space_id: str) -> dict[str, Any]:
     return {"schedules": cloudspace.list_schedules(_paths()[0], space_id=space_id)}
 
 
+def _schedule_or_404(space_id: str, schedule_id: str) -> dict[str, Any]:
+    _space_or_404(space_id)
+    schedule = cloudspace.get_schedule(_paths()[0], schedule_id)
+    if schedule is None or schedule["space_id"] != space_id:
+        raise HTTPException(404, "schedule not found")
+    return schedule
+
+
 @router.post("/{space_id}/rpa/schedules", status_code=201)
 def create_space_schedule(space_id: str, body: ScheduleIn) -> dict[str, Any]:
-    db_path, _ = _paths()
-    _space_or_404(space_id)
-    if body.script_id not in rpa_schema.script_ids():
-        raise HTTPException(status_code=400, detail="unknown script_id")
+    fields = body.fields(_space_or_404(space_id))
     try:
-        return cloudspace.create_schedule(
-            db_path, space_id=space_id, script_id=body.script_id, params=body.params,
-            kind=body.kind, at=body.at, cron=body.cron,
-        )
+        return cloudspace.create_schedule(_paths()[0], space_id=space_id, **fields)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.put("/{space_id}/rpa/schedules/{schedule_id}")
+def update_space_schedule(space_id: str, schedule_id: str, body: ScheduleIn) -> dict[str, Any]:
+    _schedule_or_404(space_id, schedule_id)
+    try:
+        return cloudspace.update_schedule(_paths()[0], schedule_id, **body.fields(_space_or_404(space_id)))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/{space_id}/rpa/schedules/{schedule_id}/{action}")
+async def schedule_action(space_id: str, schedule_id: str, action: Literal["pause", "resume", "run"]) -> dict[str, Any]:
+    schedule = _schedule_or_404(space_id, schedule_id)
+    path, data_dir = _paths()
+    try:
+        if action != "run":
+            return cloudspace.toggle_schedule(path, schedule, action == "resume")
+        execution_id = cloudspace.fire_schedule(path, schedule_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if execution_id is None:
+        raise HTTPException(404, "schedule not found")
+    cloudspace.launch_execution(path, data_dir, execution_id)
+    return {"execution_id": execution_id, "status": "queued"}
+
+
+@router.delete("/{space_id}/rpa/schedules/{schedule_id}")
+def delete_scoped_schedule(space_id: str, schedule_id: str) -> dict[str, Any]:
+    _schedule_or_404(space_id, schedule_id)
+    return delete_space_schedule(schedule_id)
 
 
 @router.delete("/rpa/schedules/{schedule_id}")
 def delete_space_schedule(schedule_id: str) -> dict[str, Any]:
     if not cloudspace.delete_schedule(_paths()[0], schedule_id):
-        raise HTTPException(status_code=404, detail="schedule not found")
+        raise HTTPException(404, "schedule not found")
     return {"deleted": schedule_id}

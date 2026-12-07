@@ -17,8 +17,8 @@ from uuid import uuid4
 from urllib.parse import quote, urlsplit
 
 import httpx
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, Header, Request
-from fastapi.responses import FileResponse, Response
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, Header, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -50,7 +50,8 @@ from .auth_viewer import create_viewer_browser
 from . import cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
-from .cloudspace import init_cloud_schema, scheduler_loop as cloud_scheduler_loop
+from .cloud_access import require_cloud_operator
+from .cloudspace import init_cloud_schema, recover_cloud, shutdown_cloud, scheduler_loop as cloud_scheduler_loop
 from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
 from .proxy_bridge import mask_proxy_label, parse_proxy_config
 from .proxy_profiles import (
@@ -758,6 +759,7 @@ async def lifespan(_: FastAPI):
     init_db(settings.db_path)
     init_warming_schema(settings.db_path)
     init_cloud_schema(settings.db_path)
+    recover_cloud(settings.db_path)
     recover_authorization_tasks(settings.db_path)
     viewer_capabilities.clear()
     viewer_issued.clear()
@@ -835,6 +837,8 @@ async def lifespan(_: FastAPI):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+
+        await shutdown_cloud(settings.db_path)
 
 
 app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
@@ -1281,9 +1285,34 @@ async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
-@app.get("/cloud")
-async def cloud_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "cloud.html")
+def _cloud_base(request: Request) -> str:
+    root = request.scope.get("root_path", "").rstrip("/")
+    prefix = request.headers.get("x-forwarded-prefix", "")
+    if root == "/ops" or prefix == "/ops" or request.url.path.startswith("/ops/"):
+        return "/ops"
+    configured = urlsplit(settings.public_base_url)
+    return "/ops" if request.url.netloc == configured.netloc and configured.path == "/ops" else ""
+
+
+@app.get("/cloud", include_in_schema=False)
+@app.get("/cloud/{space_id}", include_in_schema=False)
+async def legacy_cloud(request: Request, space_id: str = "") -> RedirectResponse:
+    from urllib.parse import quote
+
+    suffix = "/" + quote(space_id, safe="") if space_id else ""
+    query = "?" + request.url.query if request.url.query else ""
+    return RedirectResponse(f"{_cloud_base(request)}/cloud-space{suffix}{query}")
+
+
+@app.get("/cloud-space", dependencies=[Depends(require_cloud_operator)], include_in_schema=False)
+@app.get("/cloud-space/{space_id}", dependencies=[Depends(require_cloud_operator)], include_in_schema=False)
+async def cloud_page(request: Request, space_id: str = "") -> HTMLResponse:
+    html = (STATIC_DIR / "cloud.html").read_text(encoding="utf-8").replace("__OPS_BASE__", _cloud_base(request))
+    return HTMLResponse(html, headers={
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+        "Referrer-Policy": "no-referrer",
+    })
 
 
 @app.get("/api/health")

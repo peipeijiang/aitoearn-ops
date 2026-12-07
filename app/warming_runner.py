@@ -212,6 +212,7 @@ class PlaywrightWarmingSurface:
         headless: bool = True,
         home_url: str = "https://www.tiktok.com/foryou",
         rng: random.Random | None = None,
+        interactive: bool = False,
     ) -> None:
         self.profile_dir = profile_dir
         self.context_options = dict(context_options)
@@ -221,6 +222,7 @@ class PlaywrightWarmingSurface:
         self.headless = headless
         self.home_url = home_url
         self.rng = rng or random.Random()
+        self.interactive = interactive
         self._playwright = None
         self._context = None
         self._page = None
@@ -256,8 +258,9 @@ class PlaywrightWarmingSurface:
         pages = self._context.pages
         self._page = pages[0] if pages else await self._context.new_page()
         await self._goto_home()
-        await self._settle(1.5, 3.5)
-        await self._assert_logged_in()
+        if not self.interactive:
+            await self._settle(1.5, 3.5)
+            await self._assert_logged_in()
 
     async def _goto_home(self) -> None:
         """Load the home page, retrying once with a longer, weaker wait.

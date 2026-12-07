@@ -1,0 +1,158 @@
+diff --git a/project/aitoearn-web/src/app/[lng]/cloud-channels/page.tsx b/project/aitoearn-web/src/app/[lng]/cloud-channels/page.tsx
+new file mode 100644
+index 0000000..801ec73
+--- /dev/null
++++ b/project/aitoearn-web/src/app/[lng]/cloud-channels/page.tsx
+@@ -0,0 +1,20 @@
++'use client'
++
++import { useEffect } from 'react'
++import { useTransClient } from '@/app/i18n/client'
++import { useChannelManagerStore } from '@/components/ChannelManager'
++
++export default function CloudChannelsPage() {
++  const { t } = useTransClient('account')
++  const openModal = useChannelManagerStore(state => state.openModal)
++
++  useEffect(() => { openModal() }, [openModal])
++
++  return (
++    <div className="p-6">
++      <button type="button" className="rounded border px-4 py-2" onClick={() => openModal()}>
++        {t('channelManager.myChannels')}
++      </button>
++    </div>
++  )
++}
+diff --git a/project/aitoearn-web/src/app/[lng]/cloud-space/[[...space]]/page.tsx b/project/aitoearn-web/src/app/[lng]/cloud-space/[[...space]]/page.tsx
+new file mode 100644
+index 0000000..8ef9b4c
+--- /dev/null
++++ b/project/aitoearn-web/src/app/[lng]/cloud-space/[[...space]]/page.tsx
+@@ -0,0 +1,25 @@
++import { notFound } from 'next/navigation'
++import { languages } from '@/app/i18n/settings'
++
++interface CloudPageProps {
++  params: Promise<{ lng: string, space?: string[] }>
++  searchParams: Promise<Record<string, string | string[] | undefined>>
++}
++
++export default async function CloudWorkspacePage({ params, searchParams }: CloudPageProps) {
++  const { lng, space = [] } = await params
++  const query = await searchParams
++  if (!languages.includes(lng) || space.length > 1 || (space[0] && !/^ws_[a-f0-9]+$/.test(space[0])))
++    notFound()
++
++  const frameQuery = new URLSearchParams({ embed: '1', web_locale: lng })
++  for (const key of ['view', 'intent', 'mode']) {
++    const value = query[key]
++    if (typeof value === 'string')
++      frameQuery.set(key, value)
++  }
++  const path = space[0] ? '/ops/cloud-space/' + space[0] : '/ops/cloud-space'
++  const title = lng === 'zh-CN' ? '云工作区' : 'Cloud Workspace'
++
++  return <iframe className="block h-full w-full border-0" src={path + '?' + frameQuery} title={title} />
++}
+diff --git a/project/aitoearn-web/src/app/i18n/locales/de/route.json b/project/aitoearn-web/src/app/i18n/locales/de/route.json
+index 330e3db..5803f8f 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/de/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/de/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "Cloud-Arbeitsbereich",
+   "home": "Startseite",
+   "tasksHistory": "Aufgabenverlauf",
+   "accounts": "Veröffentlichen",
+diff --git a/project/aitoearn-web/src/app/i18n/locales/en/route.json b/project/aitoearn-web/src/app/i18n/locales/en/route.json
+index 1ee87e2..35764f5 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/en/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/en/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "Cloud Workspace",
+   "home": "Home",
+   "tasksHistory": "Task History",
+   "accounts": "Publish",
+diff --git a/project/aitoearn-web/src/app/i18n/locales/fr/route.json b/project/aitoearn-web/src/app/i18n/locales/fr/route.json
+index 1c5b437..e5d6ab6 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/fr/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/fr/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "Espace cloud",
+   "home": "Accueil",
+   "tasksHistory": "Historique des tâches",
+   "accounts": "Publier",
+diff --git a/project/aitoearn-web/src/app/i18n/locales/ja/route.json b/project/aitoearn-web/src/app/i18n/locales/ja/route.json
+index bcd8b9f..51fd821 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/ja/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/ja/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "クラウドワークスペース",
+   "home": "ホーム",
+   "tasksHistory": "タスク履歴",
+   "accounts": "投稿",
+diff --git a/project/aitoearn-web/src/app/i18n/locales/ko/route.json b/project/aitoearn-web/src/app/i18n/locales/ko/route.json
+index 982f388..218c981 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/ko/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/ko/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "클라우드 작업공간",
+   "home": "홈",
+   "tasksHistory": "작업 기록",
+   "accounts": "게시",
+diff --git a/project/aitoearn-web/src/app/i18n/locales/zh-CN/route.json b/project/aitoearn-web/src/app/i18n/locales/zh-CN/route.json
+index 8a4a5cc..4101ec1 100644
+--- a/project/aitoearn-web/src/app/i18n/locales/zh-CN/route.json
++++ b/project/aitoearn-web/src/app/i18n/locales/zh-CN/route.json
+@@ -1,4 +1,5 @@
+ {
++  "cloudWorkspace": "云工作区",
+   "home": "首页",
+   "tasksHistory": "任务记录",
+   "accounts": "发布",
+diff --git a/project/aitoearn-web/src/app/layout/routerData.tsx b/project/aitoearn-web/src/app/layout/routerData.tsx
+index de26f2c..0185ce9 100644
+--- a/project/aitoearn-web/src/app/layout/routerData.tsx
++++ b/project/aitoearn-web/src/app/layout/routerData.tsx
+@@ -5,6 +5,7 @@
+ 
+ import {
+   Bot,
++  Cloud,
+   History,
+   Home,
+   Sparkles,
+@@ -49,6 +50,12 @@ export const routerData: IRouterDataItem[] = [
+     path: '/accounts',
+     icon: <Upload size={20} />,
+   },
++  {
++    name: 'Cloud Workspace',
++    translationKey: 'cloudWorkspace',
++    path: '/cloud-space',
++    icon: <Cloud size={20} />,
++  },
+   {
+     name: 'Agent Assets',
+     translationKey: 'header.agentAssets',
+diff --git a/project/aitoearn-web/src/app/layout/shared/hooks/useNavigationLogic.ts b/project/aitoearn-web/src/app/layout/shared/hooks/useNavigationLogic.ts
+index 610d40c..9c59b8d 100644
+--- a/project/aitoearn-web/src/app/layout/shared/hooks/useNavigationLogic.ts
++++ b/project/aitoearn-web/src/app/layout/shared/hooks/useNavigationLogic.ts
+@@ -12,7 +12,10 @@ export function useNavigationLogic() {
+   const route = useSelectedLayoutSegments()
+ 
+   let currRouter = '/'
+-  if (route.length === 1) {
++  if (route[0] === 'cloud-space') {
++    currRouter = '/cloud-space'
++  }
++  else if (route.length === 1) {
+     currRouter = route[0]
+     currRouter = currRouter === '/' ? currRouter : `/${currRouter}`
+   }

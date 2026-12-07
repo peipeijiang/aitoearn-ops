@@ -1,99 +1,61 @@
-# Cloud Space（云工作区）
+# 云工作区
 
-官网的「Cloud」是：**一个工作区 = 一个有持久登录态的浏览器**，加上一套脚本执行（Run script / Execution records / Schedules）和一把截图。这个模块把那条链路在本项目里实现，接口按官网的形状命名，脚本参数逐字节照抄官网（见 `app/presets/rpa_scripts.json`）。
+从自建 AiToEarn 主侧栏进入 **云工作区**。**云浏览器**管理持久浏览器环境，**账号自动化**按 TikTok Web、Facebook 首页和 Facebook Reels 选择工作区和脚本。完整流程见[功能规格](specs/cloud-space.md)，预设及官网证据见[养号规则](warming.md#官方预设与养号原理2026-12-07-实测不是推测)。
 
-## 三层
+## 会话与数据
 
-| 层 | 表 | 说明 |
-|---|---|---|
-| 工作区 | `cloud_spaces` | 一个工作区 = 一个持久 profile 目录 `data/cloud_spaces/<id>`。登录态存在 profile 里，重启不丢；换工作区 = 换账号身份 |
-| 执行 | `cloud_executions` | 一次跑一条脚本。`queued → running → succeeded/failed/stopped`，结束时间与 `items_done/likes_done/error` 都落库，用来回答「昨天跑了什么」 |
-| 排程 | `cloud_schedules` | `one_time`（跑完禁用）或 `cron`（5 字段，跑完推进下一次）。同一工作区有在飞执行时跳过，不叠加浏览器 |
+- 一个工作区使用一个 `data/cloud_spaces/<id>` Chromium profile。人工输入与脚本使用同一个会话和网络。停止或到期回收浏览器，保留 profile。删除会归档工作区并停用排程，历史执行仍可核对。
+- 会话面板提供实时画面、截图备用、地址栏、标签和远程输入。画面与输入关联会话 ID 和当前标签。脚本持有控制权时，操作者可停止执行后再输入。
+- 执行记录保存脚本和参数、触发来源、状态、已处理条目、确认点赞数和错误。登录墙与验证码会标记为 `needs_login`。计划以一次性时间或带时区的五字段 Cron 保存，服务每 60 秒检查到期计划。同工作区有执行时延后尝试，Cron 恢复后按当前时间推进。一条计划触发在同一 SQLite 事务内创建执行并推进计划状态。
+- 当前为单运营者部署。工作区共享 Ops Basic Auth 账号，Web 登录后仍需 Ops 凭据。系统代理由管理员配置。浏览器运行容器应通过部署网络策略限制对内部服务、宿主机和实例元数据的访问。地址栏的输入校验仅覆盖直接输入，页面的重定向及子资源仍取决于网络策略。
 
-`app/cloudspace.py` 是全部领域逻辑，`app/cloudspace_api.py` 只是 HTTP 外壳，`app/cloudspace.scheduler_loop` 每 60 秒扫一次到期排程（随 app 启动，不依赖 `OPS_WARMING_ENABLED`）。
+## 页面与接口
 
-## 接口
+| 入口 | 用途 |
+| --- | --- |
+| `/{locale}/cloud-space`、`/{locale}/cloud-space/{id}` | 自建 Web 主侧栏入口与详情。通过同源 iframe 连接 Ops，支持刷新、前进后退和复制模式深链接。 |
+| `/ops/cloud-space`、`/ops/cloud-space/{id}` | 独立 Ops 入口。本地直连去掉 `/ops`，旧 `/cloud` 链接自动跳转。 |
+| `/api/cloud-spaces`、`/{id}`、`/proxies` | 工作区管理与系统代理目录。以下 API 路径同样相对于 `/api/cloud-spaces`。 |
+| `/{id}/start`、`/stop`、`/session`、`/tabs`、`/input` | 起停、会话状态、标签操作、远程输入。除 `/session` 外均在工作区下以 POST 调用。 |
+| `/{id}/stream`、`/{id}/screenshot` | MJPEG 流和截图。 |
+| `/rpa/scripts`、`/{id}/rpa/executions`、`/{id}/rpa/schedules` | 脚本参数、执行与排程。 |
 
-前缀 `/api/cloud-spaces`，与官网同名同义：
+## 接入自建 Web
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/rpa/scripts` | 三个脚本 + 参数 schema + 默认值（`runnable` 标出本机能不能跑） |
-| GET | `/rpa/executions` | 全局执行记录，分页 |
-| GET/POST | `` | 列出 / 新建工作区（`name`、`platform`、`proxy`、`viewport`、`home_url`） |
-| GET | `/{id}` | 工作区详情 |
-| POST | `/{id}/start` \| `/{id}/stop` | 起停浏览器；起失败把浏览器原话写进 `last_error` |
-| GET | `/{id}/screenshot` | jpeg；没在跑就 409 |
-| POST | `/{id}/rpa/executions` | 跑一条脚本，202；同一工作区已在飞则 409 |
-| GET | `/{id}/rpa/executions` | 该工作区的执行记录 |
-| GET/POST | `/{id}/rpa/schedules` | 排程列表 / 新建 |
-| DELETE | `/rpa/schedules/{sid}` | 删排程 |
+在 AiToEarn Web 源码的仓库根目录应用[侧栏补丁](../deploy/aitoearn-web-cloud.patch)。已用上游提交 [5c327587](https://github.com/yikart/AiToEarn/tree/5c327587468445ce7dfb9364212a5402a166f50d) 完成 `git apply --check` 和生产构建。升级到其他提交时先重新检查补丁。
 
-## 与官网的差异（写清楚，不假装对齐）
+```bash
+git apply --check /path/to/aitoearn-ops/deploy/aitoearn-web-cloud.patch
+git apply /path/to/aitoearn-ops/deploy/aitoearn-web-cloud.patch
+docker build -t aitoearn-web:cloud-space project/aitoearn-web
+```
 
-- **Facebook 两个脚本只存不跑**：`runnable=false`。本机没有 Facebook 的 DOM 驱动实现，接口照样返回 schema，但 `POST .../executions` 会落到 `platform_of()` 判定上——跑不了就是跑不了，不做「跑一半再说」。
-- **没有 VNC/实时画面**：只有 `screenshot`。要看实时画面需要另做 WebRTC 通道。
-- **单租户**：没有账号体系，整台机器属于一个运营者；一工作区一 profile、一工作区一出口由部署方保证（本机 v1 靠 `proxy` 字段，容器化路径见 `docker/Dockerfile.warming`）。
-- **内容定向未接线**：`targetRules`/`excludedKeywords` 已经过 schema 校验并进库，但会话循环仍按「非目标」概率点赞，因为还没有实现页面内容打分。这一点在 `docs/specs/warming.md` 的「未决」里也记着。
+在现有 Web Compose 配置中为 `aitoearn-web` 选用这个镜像并设置 `pull_policy: never`，保留已有启动命令、网络和数据挂载。通过 [Nginx 路由](../deploy/nginx-ops.conf) 同源代理 `/ops/`。若已安装 Ops 路由，用 [patch_nginx.py](../deploy/patch_nginx.py) 更新该段。其校验过程会执行 `nginx -t`。
 
-## 页面
+在 Ops 的 `.env` 中配置以下变量。凭据仅写入部署环境。
 
-`GET /cloud`（`app/static/cloud.html` + `cloud.js` + `cloud.css`）按官网的骨架摆：左侧导航、中间是工作区画面、右侧是 Automation 面板（Run script / Execution records / Schedules 三页）。参数表单**由 `GET /rpa/scripts` 的 schema 现场生成**，所以官网改了默认值，这里不需要改前端；`runnable=false` 的脚本带「未接线」标记。
-
-画面上是截图轮询（4 秒一张，`screenshot` 返回 jpeg），不是实时画面。按钮用的是项目原有的 `.primary-button` / `.ghost-button`，没有另起一套样式。
-
-## 内容定向
-
-`targetRules` / `excludedKeywords` 现在参与决策，规则语言在 [app/targeting.py](app/targeting.py)：大小写不敏感的子串匹配，四条可选条件（关键词 / 话题 / 作者用户名 / 作者展示名），`matchMode=any|all`；**空规则永远不匹配**（否则一次误存就把所有点赞抬到目标概率）。命中排除词则不点赞、连鼠标都不动。
-
-信号来自页面：`item_signals()` 读当前条目的文案、话题、作者。选择器全是可选的——页面改版时退化成「没有信号、按非目标概率」，不会让会话崩掉。
-
-## 实时画面
-
-`GET /{id}/stream` 返回 `multipart/x-mixed-replace` 的 JPEG，浏览器 `<img>` 原生就能显示，页面不需要 WebSocket 或 canvas。
-
-帧在发送前降到 1280 宽（Pillow，LANCZOS）再编码成 q45：1920 全尺寸约 **250 KB/s**，降完实测 **70 KB/s**（4 秒 277 KB / 10 帧）。
-
-实现用**截图循环**（约 5 帧/秒）而不是 `Page.startScreencast`：CDP 只在页面真的产生新帧时才发图，页面静止（登录墙、暂停的 feed）时会**一帧都不发**——实测 cast 启动后 4 秒 0 帧。截图每次都强制重绘，任何页面都是活的，代价约 250 KB/s。
-
-踩过的坑：把 `_last` 每次循环都 yield 会给端口灌水（6 秒 3 GB、150k 帧），现在按帧队列节奏走。
+| 变量 | 用途 |
+| --- | --- |
+| `OPS_CLOUD_USERNAME`、`OPS_CLOUD_PASSWORD` | 启用并保护工作区。默认用户名为 `operator`。密码为空时 Cloud 请求返回 503。 |
+| `OPS_CLOUD_CHANNELS_URL` | 云浏览器可访问的自建 Web 入口。例如 `https://<host>:8080/zh-CN/cloud-channels`。按钮在当前 profile 内打开该地址并复用 Web 原生频道管理。 |
+| `OPS_CLOUD_SYSTEM_PROXIES` | 可选 JSON 对象，以 ID 为键。每项含 `name`、`server`，可选 `username`、`password`。如 `{"test":{"name":"Test proxy","server":"http://proxy.example:8080"}}`。 |
 
 ## 部署到腾讯云
 
-官网那台机上 **GitHub 连不上**（`fatal: unable to access … SSL connection timeout`），所以 `git pull` 这条路不通，改成本机推：
+腾讯云宿主曾出现 GitHub SSL 连接超时。用本机同步 Ops，保留服务器的 `.env` 和数据。
 
 ```bash
-rsync -az --exclude .git --exclude .venv --exclude __pycache__ --exclude data \
-      ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/
-ssh tencent-gpu 'cd …/aitoearn-ops && docker compose build --no-cache && docker compose up -d --force-recreate'
+rsync -az --exclude .env --exclude .git --exclude .venv --exclude __pycache__ --exclude data ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/
+ssh tencent-gpu 'cd /home/gxwang9/AiToEarn/aitoearn-ops && docker compose up -d --build'
 ```
 
-三个坑，都踩过：
+1. **同步命令禁止使用 `--delete`**。首次同步曾删除生产 `.env`，Compose 随即启动失败。当时从仍在运行的旧容器恢复了环境。本地源缺少的文件应留在服务器上。
+2. 服务器 Git 操作若报告 `dubious ownership`，先确认目录所有者和实际执行账号，再为该用户配置准确的 `safe.directory`。
+3. 宿主机 **8090** 属于 X-MinimaxH3。验证 Web 和 Ops 时走反代 HTTPS **8080**，分别检查 `/zh-CN/cloud-space` 和 `/ops/cloud-space`。Cloud 请求需要已配置的凭据。
 
-1. **不要加 `--delete`**：本地没有 `.env`，会把服务器上的删掉，`docker compose up` 直接报 `env file … not found`。丢了就从运行中的容器捞回来：`docker inspect <name> --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^(OPS_|AITOEARN_)' > .env`。
-2. `git pull` 前要 `git config --global --add safe.directory <repo>`，否则报 dubious ownership，然后你以为 pull 成功了。
-3. 宿主机 **8090 端口不是我们**（是 X-MinimaxH3），验证只能走 HTTPS：`curl -sk https://<host>:8080/ops/cloud`。
+## 验证记录
 
-## 跑起来
-
-```bash
-# 本地
-.venv/bin/python -m uvicorn app.main:app --port 8090
-
-# 真浏览器冒烟（本地 fixture，不碰真账号）
-.venv/bin/python scripts/smoke_cloudspace.py
-```
-
-冒烟走的就是 HTTP 层调的那几个函数：`create_space → start_space → screenshot → create_execution → run_execution → stop_space`。2026-12-07 的结果：截图 15,537 字节，执行 `succeeded`、`items_done=2`、`likes_done=0`。
-
-同一台机器上还跑了一次**真站点**：headless Chromium 打开 `tiktok.com/foryou`（未登录），`POST .../rpa/executions` 跑 30 秒上限的 `tiktok-web-warmup`，结果 `succeeded / items_done=3 / likes_done=0`——说明工作区、脚本执行、记录落库这条链路对真站可用；未登录时页面能看、不能赞，正好落在「非目标概率」这一档。
-
-## 冒烟抓到的两个真 bug（单测抓不到）
-
-1. `screenshot` 读 `surface.page`，而 `PlaywrightWarmingSurface` 只暴露 `_page` → `AttributeError`。在 `app/warming_runner.py` 加了 `page` 属性（只为看，不给改）。
-2. 点赞决策曾交给页面：`chance=0` 时 surface 仍可能点到赞。改成在循环里先 `script.decide_like(...)` 摇骰子，输了根本不碰鼠标；surface 只负责点。
-3. 执行循环把 surface 的**散文结果**（`"scrolled 3x"`、`"skipped like"`、`"no like control on page"`）当失败计数，于是任何脚本跑 3 个动作后必然 `failed`。改成 `_outcome()` 归一化：`failed/error/空` → failed，`skipped/no …/not …` → skipped，其余 → done；并补了回归测试 `test_prose_outcomes_are_classified_not_counted_as_failures`。
-
-## 测试
-
-`tests/test_cloudspace.py`：cron 表达式与非法串、工作区状态机（`started_at` 只写一次）、执行在飞阻塞、`one_time` 只触发一次、`cron` 推进、假 surface 下点赞率取「非目标」档、连续失败 3 次终止、散文结果不算失败、HTTP 全端点。全仓 `185 passed / 1 skipped`。
+- 完整 Python 测试为 **215 passed / 1 skipped**。三种本地脚本冒烟各识别两条并确认一次点赞，可用 `.venv/bin/python scripts/smoke_cloudspace.py` 重跑。
+- 用上游 Web 生产构建和 Ops 组成同源本地环境，在 Chromium 的 1440 和 960 像素宽视口检查了主侧栏、列表及详情，以及模式深链接、刷新和前进后退。工作区起停、画面与中文输入、频道入口开标签、脚本参数提交、执行详情与停止、排程编辑及操作均通过隔离验收。Web 登录与频道目标使用本地测试数据。
+- [#9](https://github.com/peipeijiang/aitoearn-ops/issues/9) 曾在固定条件下记录 1280 宽、q45 的 MJPEG 约 **70 KB/s**（4 秒 277 KB，10 帧）。本次验证了实时画面，尚未复跑同样的带宽采样。
+- 腾讯云部署和真实频道 OAuth 回跳尚待验收。Facebook 登录态的真实执行见 [#8](https://github.com/peipeijiang/aitoearn-ops/issues/8)，历史批量授权间歇失败见 [#11](https://github.com/peipeijiang/aitoearn-ops/issues/11)。

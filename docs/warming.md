@@ -76,7 +76,7 @@ queued → running → succeeded | failed | needs_login | skipped
 
 | 证据 | 获取方式 | 落到哪 |
 |---|---|---|
-| 三个脚本的完整参数 schema（含默认值、区间、字段说明） | 登录态下 `GET /api/v1/cloud-spaces/rpa/scripts` | [app/data/rpa_scripts.json](../app/data/rpa_scripts.json)（原样保存） |
+| 三个脚本的完整参数 schema（含默认值、区间、字段说明） | 登录态下 `GET /api/v1/cloud-spaces/rpa/scripts` | [app/presets/rpa_scripts.json](../app/presets/rpa_scripts.json)（原样保存） |
 | 工作区对象 | `GET /api/v1/cloud-spaces/{id}` | `viewport 1920x1080`、`proxy {type:none}`、`timeoutSeconds 3600`、`status stopped` |
 | 面板字段与默认值 | 在线点开 Run limits / Content targeting / Advanced strategy 读 DOM | 与 schema 默认值逐项一致 |
 | 官方运营口径 | 官方文档《云工作区》 | 一账号一工作区、固定网络/时区/语言、前期低频、外部代理仅 HTTP、15–360 分钟会话 |
@@ -91,13 +91,9 @@ queued → running → succeeded | failed | needs_login | skipped
 
 **schema 里没有关注、评论、私信、发布任何一步。** 所以"养号"在官方产品里的实现只有一件事：**按人类节奏消费内容**，而不是"模拟一个粉丝"。这一点必须先说清，否则后面所有参数都会被理解错。
 
-### 为什么这件事可能有用（分清"已证"与"未知"）
+### 已核实的范围
 
-- **可观测（已证）**：平台侧的输入只有你发出的请求——看了几条、每条停多久、点了几个赞、从哪个 IP/设备/时区来、什么时间活跃。官方脚本调的就是这几个量，说明厂商认为可调的就是这几个量。
-- **合理推断（未证实）**：新账号处在冷启动，推荐与风控都会先看"行为分布像不像真人"。养号的目标是把分布推向真人：停留时长有方差、点赞率低而稳定、活跃时段集中在人的作息、设备与网络长期不变。
-- **不知道（不要编）**：平台具体的信誉分公式、阈值、以及"养 14 天是否真能提高播放"没有任何公开证据。官方文档自己也只给"7–14 天""10–20 分钟/天"这类经验值，且不同章节给的强度互相矛盾（10–20 min 分 2–3 次 / 7 天内 15–20 min 分 1–2 次 / 日常 10–15 min）。我们不把它当公式，只当区间。
-
-因此我们系统的目标不是"骗过风控"，而是**让自动化产生的行为分布落在官方推荐的区间里，并且可解释、可回滚**。
+官网登录态样本能证明三种脚本的配置和预期行为。TikTok 的目标／非目标默认点赞概率为 35%／5%，Facebook 为 30%／3%。达到点赞上限后，可在剩余时间内继续浏览。平台如何评估账号信誉，以及这些操作是否改善推荐或播放量，尚无实测证据。官网浏览器资源池、调度器及 RPA 驱动的内部实现也未公开。
 
 ### 我们上一版的错（已改）
 
@@ -111,10 +107,10 @@ queued → running → succeeded | failed | needs_login | skipped
 | 只有 `maxItems` | TikTok 叫 `maxVideos`，Facebook 叫 `maxItems`；Facebook Home 另有 `likeContentTypes` |
 | 点赞当配额 | 是概率 × 上限：先看是否命中目标规则 → 掷 `35%`/`5%` → 再受 `maxLikes` 与排除词约束 |
 
-现在这些数字全部来自 [app/data/rpa_scripts.json](../app/data/rpa_scripts.json)，[app/rpa_schema.py](../app/rpa_schema.py) 只做校验（区间、枚举、长度、必填、未知字段一律拒绝），[app/automations.py](../app/automations.py) 只做映射。**要改数值就改 JSON，测试会盯着你和官方是否还一致。**
+现在这些数字全部来自 [app/presets/rpa_scripts.json](../app/presets/rpa_scripts.json)，[app/rpa_schema.py](../app/rpa_schema.py) 只做校验（区间、枚举、长度、必填、未知字段一律拒绝），[app/automations.py](../app/automations.py) 只做映射。**要改数值就改 JSON，测试会盯着你和官方是否还一致。**
 
-### 与官方仍有差距的三点
+### 自建云工作区的验证状态
 
-1. Facebook 两张卡我们跑不了：`automations.RUNNABLE_PLATFORMS = ("tiktok",)`，`require_runnable()` 直接抛错，`/api/warming/presets` 把 `runnable` 标成 false。
-2. 内容定向规则还没有落库：`WarmingScript.runner_params()` 已经把 `target_rules`/`excluded_keywords` 交给 runner，但 runner 尚未实现"按规则判定是否目标内容"。
-3. 官方的 `Schedules`（One-time / Cron）我们对应 `RUN_TRIGGERS = (scheduler, manual)`，但还没有"一次性定时"这一档。
+Cloud Workspace 在账号所属的持久浏览器 profile 中运行三个预设。执行器先识别并等待当前条目，再按规则决策，确认同一条目的页面点赞状态变更后计数。遇到登录墙或验证码会保存 `needs_login` 供操作者处理。工作区内支持一次性和时区 Cron 排程，执行记录保留触发来源和结果。
+
+真实 Chromium 隔离测试中，三个模式各识别 2 条内容并确认 1 次点赞。Facebook 已登录账号的实测仍由 [Issue #8](https://github.com/peipeijiang/aitoearn-ops/issues/8) 跟踪。Cloud 的执行器和排程与本文前半的旧版 `/api/warming` 独立运行，当前入口见 [云工作区](cloud.md)。
