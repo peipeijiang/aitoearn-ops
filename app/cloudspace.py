@@ -420,13 +420,18 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
         while items < script.max_items and time.monotonic() < deadline:
             # An execution without content targeting uses the non-target rate:
             # claiming the targeted rate here would be a number we cannot back.
-            chance = script.like_probability(targeted=False)
-            kind, params = choose_action(script.weights(), dice, {"like": {"chance": chance}})
+            kind, params = choose_action(script.weights(), dice)
+            if kind == "like":
+                # The like decision belongs to the domain, not the page: a roll
+                # that loses must not move the mouse at all.
+                if not script.decide_like(targeted=False, rng=dice):
+                    continue
+                params = {}
             outcome = await surface.perform(kind, params)
             failures = 0 if _outcome(outcome) != "failed" else failures + 1
             if kind in ("browse_feed", "watch"):
                 items += 1
-            if kind == "like" and _outcome(outcome) == "done":
+            elif kind == "like" and _outcome(outcome) == "done":
                 likes += 1
             if failures >= 3:
                 status = "failed"

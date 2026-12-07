@@ -36,6 +36,12 @@
 - **单租户**：没有账号体系，整台机器属于一个运营者；一工作区一 profile、一工作区一出口由部署方保证（本机 v1 靠 `proxy` 字段，容器化路径见 `docker/Dockerfile.warming`）。
 - **内容定向未接线**：`targetRules`/`excludedKeywords` 已经过 schema 校验并进库，但会话循环仍按「非目标」概率点赞，因为还没有实现页面内容打分。这一点在 `docs/specs/warming.md` 的「未决」里也记着。
 
+## 页面
+
+`GET /cloud`（`app/static/cloud.html` + `cloud.js` + `cloud.css`）按官网的骨架摆：左侧导航、中间是工作区画面、右侧是 Automation 面板（Run script / Execution records / Schedules 三页）。参数表单**由 `GET /rpa/scripts` 的 schema 现场生成**，所以官网改了默认值，这里不需要改前端；`runnable=false` 的脚本带「未接线」标记。
+
+画面上是截图轮询（4 秒一张，`screenshot` 返回 jpeg），不是实时画面。按钮用的是项目原有的 `.primary-button` / `.ghost-button`，没有另起一套样式。
+
 ## 跑起来
 
 ```bash
@@ -48,10 +54,13 @@
 
 冒烟走的就是 HTTP 层调的那几个函数：`create_space → start_space → screenshot → create_execution → run_execution → stop_space`。2026-12-07 的结果：截图 15,537 字节，执行 `succeeded`、`items_done=2`、`likes_done=0`。
 
+同一台机器上还跑了一次**真站点**：headless Chromium 打开 `tiktok.com/foryou`（未登录），`POST .../rpa/executions` 跑 30 秒上限的 `tiktok-web-warmup`，结果 `succeeded / items_done=3 / likes_done=0`——说明工作区、脚本执行、记录落库这条链路对真站可用；未登录时页面能看、不能赞，正好落在「非目标概率」这一档。
+
 ## 冒烟抓到的两个真 bug（单测抓不到）
 
 1. `screenshot` 读 `surface.page`，而 `PlaywrightWarmingSurface` 只暴露 `_page` → `AttributeError`。在 `app/warming_runner.py` 加了 `page` 属性（只为看，不给改）。
-2. 执行循环把 surface 的**散文结果**（`"scrolled 3x"`、`"skipped like"`、`"no like control on page"`）当失败计数，于是任何脚本跑 3 个动作后必然 `failed`。改成 `_outcome()` 归一化：`failed/error/空` → failed，`skipped/no …/not …` → skipped，其余 → done；并补了回归测试 `test_prose_outcomes_are_classified_not_counted_as_failures`。
+2. 点赞决策曾交给页面：`chance=0` 时 surface 仍可能点到赞。改成在循环里先 `script.decide_like(...)` 摇骰子，输了根本不碰鼠标；surface 只负责点。
+3. 执行循环把 surface 的**散文结果**（`"scrolled 3x"`、`"skipped like"`、`"no like control on page"`）当失败计数，于是任何脚本跑 3 个动作后必然 `failed`。改成 `_outcome()` 归一化：`failed/error/空` → failed，`skipped/no …/not …` → skipped，其余 → done；并补了回归测试 `test_prose_outcomes_are_classified_not_counted_as_failures`。
 
 ## 测试
 

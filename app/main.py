@@ -1281,6 +1281,11 @@ async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/cloud")
+async def cloud_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "cloud.html")
+
+
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
     return {
