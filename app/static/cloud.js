@@ -20,7 +20,7 @@ const spacePath = route?.[2] ? "/" + route[2] : "";
 const rpaPath = spacePath + "/rpa";
 const statusText = {
   stopped: "已停止", starting: "启动中", running: "运行中", stopping: "停止中", failed: "失败",
-  queued: "排队中", succeeded: "成功", needs_login: "需要登录", cancelled: "已取消",
+  queued: "排队中", succeeded: "成功", needs_login: "需要登录",
   enabled: "已启用", paused: "已暂停", completed: "已完成",
 };
 const state = {
@@ -1005,6 +1005,7 @@ function openSchedule(row = null) {
   scheduleForm.reset();
   const fields = scheduleForm.elements;
   const scripts = compatibleScripts().filter((script) => script.runnable !== false || script.script_id === row?.script_id);
+  fields.name.value = row ? row.name || scriptName(row.script_id) : "";
   const choices = scripts.map((script) => [script.script_id, script.name]);
   if (row && !scriptFor(row.script_id)) choices.push([row.script_id, row.script_id]);
   options(fields.script_id, choices, row?.script_id || $("#run-script").value);
@@ -1048,7 +1049,7 @@ async function saveSchedule(event) {
     const original = row?.kind === kind && localDateTime(row.at) === fields.at.value ? row.at : null;
     if (kind === "one_time" && !original && !(at?.valueOf() > Date.now())) throw new Error("请选择未来的运行时间。");
     await api(schedulesPath + (row ? "/" + encodeURIComponent(row.id) : ""), row ? "PUT" : "POST", {
-      script_id: fields.script_id.value, params: scheduleParams(), kind,
+      name: fields.name.value.trim(), script_id: fields.script_id.value, params: scheduleParams(), kind,
       at: at ? original || at.toISOString() : "", cron: kind === "cron" ? cron : "", timezone: kind === "cron" ? timezone : "UTC",
     });
     $("#schedule-dialog").close();
@@ -1065,7 +1066,9 @@ async function loadSchedules() {
       const card = document.createElement("article");
       const completed = row.status === "completed" || (row.kind === "one_time" && !row.enabled && !row.next_run_at && new Date(row.at) <= new Date());
       card.className = "record";
-      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(scriptName(row.script_id)) + '</strong>' + pill(completed ? "completed" : row.enabled ? "enabled" : "paused") + '</div><p class="muted">' + escapeHtml(row.kind === "cron" ? row.cron + " · " + (row.timezone || "UTC") : "一次性 · " + dateLabel(row.at)) + '</p><p class="muted">下次运行：' + escapeHtml(dateLabel(row.next_run_at)) + '</p>';
+      const timing = row.kind === "cron" ? row.cron + " · " + (row.timezone || "UTC") : "一次性 · " + dateLabel(row.at);
+      const summary = row.name ? scriptName(row.script_id) + " · " + timing : timing;
+      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(row.name || scriptName(row.script_id)) + '</strong>' + pill(completed ? "completed" : row.enabled ? "enabled" : "paused") + '</div><p class="muted">' + escapeHtml(summary) + '</p><p class="muted">下次运行：' + escapeHtml(dateLabel(row.next_run_at)) + '</p>';
       const actions = document.createElement("div");
       actions.className = "actions";
       const mutate = (label, action) => button(label, (control) => withButton(control, detailError, async () => {

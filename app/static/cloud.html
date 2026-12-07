@@ -107,7 +107,7 @@
           </form>
         </div>
         <div class="panel-body" id="pane-records" role="tabpanel" aria-labelledby="pane-tab-records" hidden>
-          <div class="panel-controls"><label class="field">状态<select id="history-filter"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">执行中</option><option value="succeeded">成功</option><option value="failed">失败</option><option value="needs_login">需要登录</option><option value="stopped">已停止</option><option value="cancelled">已取消</option></select></label><button id="refresh-history" class="quiet-button">刷新</button></div>
+          <div class="panel-controls"><label class="field">状态<select id="history-filter"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">执行中</option><option value="succeeded">成功</option><option value="failed">失败</option><option value="needs_login">需要登录</option><option value="stopped">已停止</option></select></label><button id="refresh-history" class="quiet-button">刷新</button></div>
           <div id="records"></div>
           <div id="history-pages" class="panel-controls" hidden><button id="previous-page" class="ghost-button">上一页</button><span id="history-page"></span><button id="next-page" class="ghost-button">下一页</button></div>
         </div>
@@ -173,6 +173,7 @@
 
 <dialog id="schedule-dialog" aria-labelledby="schedule-title">
   <form id="schedule-form">
+    <label class="field">排程名称<input name="name" maxlength="80" required></label>
     <div class="dialog-head"><h2 id="schedule-title">新建排程</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
     <div class="field-row">
       <label class="field">脚本<select name="script_id" required></select></label>

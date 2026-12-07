@@ -18,7 +18,7 @@ from app.warming_runner import LoginRequired, is_login_path
 
 @dataclass(frozen=True)
 class ExecutionResult:
-    status: Literal["succeeded", "failed", "needs_login"]
+    status: Literal["succeeded", "failed", "needs_login", "stopped"]
     error: str
     items: int
     likes: int
@@ -386,6 +386,8 @@ async def drive(
     error = ""
     try:
         error = await asyncio.wait_for(visit(), timeout=max(0.0, deadline - time.monotonic()))
+    except asyncio.CancelledError:
+        return ExecutionResult("stopped", "", len(seen), likes)
     except asyncio.TimeoutError:
         pass
     except LoginRequired as exc:

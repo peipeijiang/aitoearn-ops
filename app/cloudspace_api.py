@@ -69,7 +69,7 @@ class ExecutionIn(BaseModel):
 
     def validated(self, space: dict[str, Any]) -> dict[str, Any]:
         try:
-            params = rpa_schema.validate(self.script_id, self.params)
+            params = rpa_schema.validate_cloud_input(self.script_id, self.params)
         except rpa_schema.SchemaError as exc:
             raise HTTPException(400, str(exc)) from None
         if platform_of(self.script_id) != space["platform"]:
@@ -78,14 +78,21 @@ class ExecutionIn(BaseModel):
 
 
 class ScheduleIn(ExecutionIn):
+    name: str | None = Field(None, max_length=80)
     kind: Literal["one_time", "once", "cron"] = "one_time"
     at: str = Field("", max_length=64, validation_alias=AliasChoices("at", "runAt"))
     cron: str = Field("", max_length=100, validation_alias=AliasChoices("cron", "expression"))
     timezone: str = Field("UTC", max_length=100)
 
     def fields(self, space: dict[str, Any]) -> dict[str, Any]:
-        return dict(script_id=self.script_id, params=self.validated(space), kind="one_time" if self.kind == "once" else self.kind,
-                    at=self.at, cron=self.cron, timezone_name=self.timezone)
+        name = self.name.strip() if self.name is not None else None
+        if name == "":
+            raise HTTPException(400, "Enter a schedule name")
+        fields = dict(script_id=self.script_id, params=self.validated(space), kind="one_time" if self.kind == "once" else self.kind,
+                      at=self.at, cron=self.cron, timezone_name=self.timezone)
+        if name is not None:
+            fields["name"] = name
+        return fields
 
 
 class TabIn(BaseModel):
@@ -265,6 +272,10 @@ async def run_script(space_id: str, body: ExecutionIn) -> dict[str, Any]:
     params = body.validated(_space_or_404(space_id))
     try:
         execution = cloudspace.create_execution(path, space_id=space_id, script_id=body.script_id, params=params)
+    except KeyError:
+        raise HTTPException(404, "workspace not found") from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from None
     cloudspace.launch_execution(path, data_dir, execution["id"])
@@ -307,6 +318,8 @@ def create_space_schedule(space_id: str, body: ScheduleIn) -> dict[str, Any]:
     fields = body.fields(_space_or_404(space_id))
     try:
         return cloudspace.create_schedule(_paths()[0], space_id=space_id, **fields)
+    except KeyError:
+        raise HTTPException(404, "workspace not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -316,18 +329,22 @@ def update_space_schedule(space_id: str, schedule_id: str, body: ScheduleIn) -> 
     _schedule_or_404(space_id, schedule_id)
     try:
         return cloudspace.update_schedule(_paths()[0], schedule_id, **body.fields(_space_or_404(space_id)))
+    except KeyError:
+        raise HTTPException(404, "schedule not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
 
 
 @router.post("/{space_id}/rpa/schedules/{schedule_id}/{action}")
 async def schedule_action(space_id: str, schedule_id: str, action: Literal["pause", "resume", "run"]) -> dict[str, Any]:
-    schedule = _schedule_or_404(space_id, schedule_id)
+    _schedule_or_404(space_id, schedule_id)
     path, data_dir = _paths()
     try:
         if action != "run":
-            return cloudspace.toggle_schedule(path, schedule, action == "resume")
+            return cloudspace.toggle_schedule(path, schedule_id, action == "resume")
         execution_id = cloudspace.fire_schedule(path, schedule_id)
+    except KeyError:
+        raise HTTPException(404, "schedule or workspace not found") from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     except RuntimeError as exc:

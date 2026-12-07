@@ -31,15 +31,34 @@ from typing import Any, Awaitable, Callable
 
 from app import cloud_browser, cloud_execution
 from app.cloud_network import browser_proxy
-from app.automations import WarmingScript
+from app.automations import WarmingScript, platform_of
 from app.browser_profile import build_profile
 from app.db import connect, utc_now
 
 
 STATUSES = ("stopped", "starting", "running", "stopping", "failed")
-EXECUTION_STATUSES = ("queued", "running", "succeeded", "failed", "needs_login")
+EXECUTION_STATUSES = ("queued", "running", "succeeded", "failed", "needs_login", "stopped")
 
-SCHEMA = """
+EXECUTION_TABLE = f"""
+CREATE TABLE IF NOT EXISTS cloud_executions (
+    id TEXT PRIMARY KEY,
+    space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
+    script_id TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{{}}',
+    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN ('manual', 'schedule')),
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN {EXECUTION_STATUSES}),
+    scheduled_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    items_done INTEGER NOT NULL DEFAULT 0,
+    likes_done INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    schedule_id TEXT
+)
+"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS cloud_spaces (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -47,7 +66,7 @@ CREATE TABLE IF NOT EXISTS cloud_spaces (
     status TEXT NOT NULL DEFAULT 'stopped'
         CHECK (status IN ('stopped', 'starting', 'running', 'stopping', 'failed')),
     proxy_json TEXT NOT NULL DEFAULT '',
-    viewport_json TEXT NOT NULL DEFAULT '{"width":1920,"height":1080}',
+    viewport_json TEXT NOT NULL DEFAULT '{{"width":1920,"height":1080}}',
     home_url TEXT NOT NULL DEFAULT 'https://www.tiktok.com/foryou',
     timeout_seconds INTEGER NOT NULL DEFAULT 3600,
     created_at TEXT NOT NULL,
@@ -56,21 +75,7 @@ CREATE TABLE IF NOT EXISTS cloud_spaces (
     last_error TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS cloud_executions (
-    id TEXT PRIMARY KEY,
-    space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
-    script_id TEXT NOT NULL,
-    params_json TEXT NOT NULL DEFAULT '{}',
-    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN ('manual', 'schedule')),
-    status TEXT NOT NULL DEFAULT 'queued'
-        CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'needs_login')),
-    scheduled_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    items_done INTEGER NOT NULL DEFAULT 0,
-    likes_done INTEGER NOT NULL DEFAULT 0,
-    error TEXT NOT NULL DEFAULT ''
-);
+{EXECUTION_TABLE};
 
 CREATE INDEX IF NOT EXISTS idx_cloud_exec_space
     ON cloud_executions(space_id, scheduled_at DESC);
@@ -80,7 +85,7 @@ CREATE TABLE IF NOT EXISTS cloud_schedules (
     id TEXT PRIMARY KEY,
     space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
     script_id TEXT NOT NULL,
-    params_json TEXT NOT NULL DEFAULT '{}',
+    params_json TEXT NOT NULL DEFAULT '{{}}',
     kind TEXT NOT NULL CHECK (kind IN ('one_time', 'cron')),
     at TEXT NOT NULL DEFAULT '',
     cron TEXT NOT NULL DEFAULT '',
@@ -101,9 +106,21 @@ def init_cloud_schema(path: Path) -> None:
             ("cloud_spaces", "archived_at", "TEXT"),
             ("cloud_executions", "schedule_id", "TEXT"),
             ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
+            ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        execution_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE name='cloud_executions'").fetchone()[0]
+        if "'stopped'" not in execution_ddl:
+            conn.execute("ALTER TABLE cloud_executions RENAME TO cloud_executions_previous")
+            conn.execute(EXECUTION_TABLE)
+            fields = "id, space_id, script_id, params_json, trigger, status, scheduled_at, started_at, finished_at, items_done, likes_done, error, schedule_id"
+            conn.execute(f"INSERT INTO cloud_executions ({fields}) SELECT {fields} FROM cloud_executions_previous")
+            conn.execute("DROP TABLE cloud_executions_previous")
+            conn.execute("CREATE INDEX idx_cloud_exec_space ON cloud_executions(space_id, scheduled_at DESC)")
+            conn.execute("CREATE INDEX idx_cloud_exec_status ON cloud_executions(status)")
 
 
 def recover_cloud(path: Path) -> None:
@@ -172,8 +189,11 @@ def update_space(path: Path, space_id: str, changes: dict[str, Any]) -> dict[str
         conn.execute("BEGIN IMMEDIATE")
         current = _editable_space(conn, space_id)
         updated = {**current, **changes}
-        if "platform" in changes and changes["platform"] != current["platform"] and "home_url" not in changes:
-            updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
+        if updated["platform"] != current["platform"]:
+            if conn.execute("SELECT 1 FROM cloud_schedules WHERE space_id=? LIMIT 1", (space_id,)).fetchone():
+                raise RuntimeError("Remove this workspace's schedules before changing platform")
+            if "home_url" not in changes:
+                updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
         conn.execute(
             "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
             (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}), json.dumps(updated["viewport"]),
@@ -224,8 +244,7 @@ def _enqueue(conn: Any, space_id: str, script_id: str, params: dict[str, Any], t
              schedule_id: str | None = None) -> str:
     if _has_live_execution(conn, space_id):
         raise RuntimeError("an execution is already in flight")
-    if conn.execute("SELECT 1 FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone() is None:
-        raise KeyError(space_id)
+    _require_script_platform(conn, space_id, script_id)
     execution_id = "ex_" + secrets.token_hex(8)
     conn.execute(
         "INSERT INTO cloud_executions (id, space_id, script_id, params_json, trigger, scheduled_at, schedule_id) "
@@ -233,6 +252,14 @@ def _enqueue(conn: Any, space_id: str, script_id: str, params: dict[str, Any], t
         (execution_id, space_id, script_id, json.dumps(params, ensure_ascii=False), trigger, utc_now(), schedule_id),
     )
     return execution_id
+
+
+def _require_script_platform(conn: Any, space_id: str, script_id: str) -> None:
+    row = conn.execute("SELECT platform FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone()
+    if row is None:
+        raise KeyError(space_id)
+    if row["platform"] != platform_of(script_id):
+        raise ValueError("This script requires a workspace for the same platform")
 
 
 def get_execution(path: Path, execution_id: str) -> dict[str, Any] | None:
@@ -340,41 +367,50 @@ def _next_run(kind: str, at: str, cron: str, zone: str, now: datetime | None = N
 
 
 def create_schedule(path: Path, *, space_id: str, script_id: str, params: dict[str, Any], kind: str,
-                    at: str = "", cron: str = "", timezone_name: str = "UTC") -> dict[str, Any]:
+                    at: str = "", cron: str = "", timezone_name: str = "UTC", name: str = "") -> dict[str, Any]:
     next_run = _next_run(kind, at, cron, timezone_name)
     schedule_id = "sc_" + secrets.token_hex(6)
     with connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        if not conn.execute("SELECT 1 FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone():
-            raise KeyError(space_id)
+        _require_script_platform(conn, space_id, script_id)
         conn.execute(
-            "INSERT INTO cloud_schedules (id, space_id, script_id, params_json, kind, at, cron, timezone, next_run_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (schedule_id, space_id, script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, utc_now()),
+            "INSERT INTO cloud_schedules (id, space_id, script_id, params_json, kind, at, cron, timezone, next_run_at, created_at, name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (schedule_id, space_id, script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, utc_now(), name),
         )
     return get_schedule(path, schedule_id)  # type: ignore[return-value]
 
 
 def update_schedule(path: Path, schedule_id: str, *, script_id: str, params: dict[str, Any], kind: str,
-                    at: str, cron: str, timezone_name: str) -> dict[str, Any]:
+                    at: str, cron: str, timezone_name: str, name: str | None = None) -> dict[str, Any]:
     next_run = _next_run(kind, at, cron, timezone_name)
     with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        schedule = conn.execute("SELECT space_id FROM cloud_schedules WHERE id=?", (schedule_id,)).fetchone()
+        if schedule is None:
+            raise KeyError(schedule_id)
+        _require_script_platform(conn, schedule["space_id"], script_id)
         conn.execute(
-            "UPDATE cloud_schedules SET script_id=?, params_json=?, kind=?, at=?, cron=?, timezone=?, next_run_at=? WHERE id=?",
-            (script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, schedule_id),
+            "UPDATE cloud_schedules SET script_id=?, params_json=?, kind=?, at=?, cron=?, timezone=?, next_run_at=?, name=COALESCE(?,name) WHERE id=?",
+            (script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, name, schedule_id),
         )
     return get_schedule(path, schedule_id)  # type: ignore[return-value]
 
 
-def toggle_schedule(path: Path, schedule: dict[str, Any], enabled: bool) -> dict[str, Any]:
-    if enabled and schedule["kind"] == "one_time" and not schedule["next_run_at"]:
-        raise ValueError("Set a new run time for a completed schedule")
-    next_run = schedule["next_run_at"]
-    if enabled:
-        next_run = _next_run(schedule["kind"], schedule["at"], schedule["cron"], schedule["timezone"])
+def toggle_schedule(path: Path, schedule_id: str, enabled: bool) -> dict[str, Any]:
     with connect(path) as conn:
-        conn.execute("UPDATE cloud_schedules SET enabled=?, next_run_at=? WHERE id=?", (enabled, next_run, schedule["id"]))
-    return get_schedule(path, schedule["id"])  # type: ignore[return-value]
+        conn.execute("BEGIN IMMEDIATE")
+        schedule = _row(conn.execute("SELECT * FROM cloud_schedules WHERE id=?", (schedule_id,)).fetchone())
+        if schedule is None:
+            raise KeyError(schedule_id)
+        next_run = schedule["next_run_at"]
+        if enabled:
+            _require_script_platform(conn, schedule["space_id"], schedule["script_id"])
+            if schedule["kind"] == "one_time" and not next_run:
+                raise ValueError("Set a new run time for a completed schedule")
+            next_run = _next_run(schedule["kind"], schedule["at"], schedule["cron"], schedule["timezone"])
+        conn.execute("UPDATE cloud_schedules SET enabled=?, next_run_at=? WHERE id=?", (enabled, next_run, schedule_id))
+    return {**schedule, "enabled": int(enabled), "next_run_at": next_run}
 
 
 def get_schedule(path: Path, schedule_id: str) -> dict[str, Any] | None:
@@ -429,6 +465,7 @@ def fire_schedule(path: Path, schedule_id: str, *, due_at: datetime | None = Non
 LIVE: dict[str, Any] = {}
 _LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _EXECUTIONS: dict[str, asyncio.Task] = {}
+_CANCEL_REQUESTED: set[asyncio.Task] = set()
 _MANUAL: set[str] = set()
 
 
@@ -540,7 +577,7 @@ async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
         if task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-            _finish(path, execution_id, "failed", "Execution stopped")
+            _finish(path, execution_id, "stopped")
     return {"space_id": space_id, "status": "stopped"}
 
 
@@ -563,9 +600,11 @@ def _finish(path: Path, execution_id: str, status: str, error: str = "", items: 
 def _cancel_execution(path: Path, execution_id: str) -> asyncio.Task | None:
     task = _EXECUTIONS.get(execution_id)
     if task is not None and not task.done():
-        task.cancel()
+        if task not in _CANCEL_REQUESTED:
+            _CANCEL_REQUESTED.add(task)
+            task.cancel()
     else:
-        _finish(path, execution_id, "failed", "Execution stopped")
+        _finish(path, execution_id, "stopped")
     return task
 
 
@@ -574,7 +613,7 @@ async def stop_execution(path: Path, execution_id: str) -> dict[str, Any] | None
     if task is not None:
         with contextlib.suppress(asyncio.CancelledError):
             await task
-        _finish(path, execution_id, "failed", "Execution stopped")
+        _finish(path, execution_id, "stopped")
     return get_execution(path, execution_id)
 
 
@@ -599,6 +638,9 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
         space = get_space(path, space_id)
         if space is None:
             raise KeyError(space_id)
+        if platform_of(script.script_id) != space["platform"]:
+            error = "This script requires a workspace for the same platform"
+            return status
         started = await start_space(path, data_dir, space_id, headless=headless, manual=False)
         surface = LIVE[space_id]
         if not started["reused"]:
@@ -613,7 +655,7 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
             )
         status, error, items, likes = result.status, result.error, result.items, result.likes
     except asyncio.CancelledError:
-        error = "Execution stopped"
+        status, error = "stopped", ""
         raise
     except Exception as exc:
         error = "Workspace automation could not start or complete. Check the browser session and retry."
@@ -632,7 +674,11 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
 def launch_execution(path: Path, data_dir: Path, execution_id: str, *, headless: bool = True) -> None:
     task = asyncio.create_task(run_execution(path, execution_id, data_dir=data_dir, headless=headless))
     _EXECUTIONS[execution_id] = task
-    task.add_done_callback(lambda _: _EXECUTIONS.pop(execution_id, None))
+    def forget(finished: asyncio.Task) -> None:
+        _EXECUTIONS.pop(execution_id, None)
+        _CANCEL_REQUESTED.discard(finished)
+
+    task.add_done_callback(forget)
 
 
 async def shutdown_cloud(path: Path) -> None:
@@ -650,8 +696,8 @@ async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headl
             execution_id = fire_schedule(path, schedule["id"], due_at=moment)
         except (RuntimeError, KeyError):
             continue
-        except ValueError:
-            logging.getLogger(__name__).warning("Cloud schedule %s has invalid timing", schedule["id"])
+        except ValueError as exc:
+            logging.getLogger(__name__).warning("Cloud schedule %s was skipped: %s", schedule["id"], exc)
             continue
         if execution_id is not None:
             created.append(execution_id)
