@@ -56,6 +56,22 @@
 
 踩过的坑：把 `_last` 每次循环都 yield 会给端口灌水（6 秒 3 GB、150k 帧），现在按帧队列节奏走。
 
+## 部署到腾讯云
+
+官网那台机上 **GitHub 连不上**（`fatal: unable to access … SSL connection timeout`），所以 `git pull` 这条路不通，改成本机推：
+
+```bash
+rsync -az --exclude .git --exclude .venv --exclude __pycache__ --exclude data \
+      ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/
+ssh tencent-gpu 'cd …/aitoearn-ops && docker compose build --no-cache && docker compose up -d --force-recreate'
+```
+
+三个坑，都踩过：
+
+1. **不要加 `--delete`**：本地没有 `.env`，会把服务器上的删掉，`docker compose up` 直接报 `env file … not found`。丢了就从运行中的容器捞回来：`docker inspect <name> --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^(OPS_|AITOEARN_)' > .env`。
+2. `git pull` 前要 `git config --global --add safe.directory <repo>`，否则报 dubious ownership，然后你以为 pull 成功了。
+3. 宿主机 **8090 端口不是我们**（是 X-MinimaxH3），验证只能走 HTTPS：`curl -sk https://<host>:8080/ops/cloud`。
+
 ## 跑起来
 
 ```bash
