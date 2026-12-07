@@ -1,0 +1,1395 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1680, initial-scale=1" />
+  <title>上周 TikTok 视频发布情况汇总 · 2026 W49 一图版</title>
+  <style>
+    :root {
+      --bg: #e8eef6;
+      --surface: #ffffff;
+      --surface-muted: #f8fafd;
+      --surface-soft: #f1f5fa;
+      --ink: #0f172a;
+      --ink-secondary: #334155;
+      --muted: #64748b;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.15);
+      --cobalt: #2563eb;
+      --cobalt-deep: #1d4ed8;
+      --cobalt-soft: rgba(37, 99, 235, 0.11);
+      --indigo: #4f46e5;
+      --indigo-soft: rgba(79, 70, 229, 0.12);
+      --emerald: #059669;
+      --emerald-soft: rgba(16, 185, 129, 0.13);
+      --amber: #d97706;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --rose: #e11d48;
+      --rose-soft: rgba(225, 29, 72, 0.12);
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 22px -10px rgba(15, 23, 42, 0.15), 0 2px 5px -1px rgba(15, 23, 42, 0.05);
+      --shadow-hero: 0 18px 38px -18px rgba(11, 18, 32, 0.52);
+      --sans: "Inter", "PingFang SC", "SF Pro Display", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+      --mono: "SFMono-Regular", "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1680px;
+      background:
+        radial-gradient(960px 420px at 6% -2%, rgba(37, 99, 235, 0.10), transparent 64%),
+        radial-gradient(840px 420px at 94% 2%, rgba(99, 102, 241, 0.09), transparent 62%),
+        var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .poster {
+      width: 1680px;
+      padding: 18px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.91em;
+      background: #eef2f7;
+      color: #0f172a;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      font-family: var(--mono);
+      white-space: nowrap;
+      line-height: 1.35;
+    }
+    .c-emerald { background: var(--emerald-soft); color: #047857; }
+    .c-cobalt { background: var(--cobalt-soft); color: var(--cobalt-deep); }
+    .c-indigo { background: var(--indigo-soft); color: #4338ca; }
+    .c-amber { background: var(--amber-soft); color: #b45309; }
+    .c-rose { background: var(--rose-soft); color: #be123c; }
+    .c-slate { background: #eef2f6; color: #475569; }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: 16px;
+      padding: 18px 22px 17px;
+      color: #f8fafc;
+      background:
+        radial-gradient(560px 260px at 88% 10%, rgba(56, 189, 248, 0.24), transparent 62%),
+        radial-gradient(460px 260px at 14% 100%, rgba(99, 102, 241, 0.30), transparent 64%),
+        linear-gradient(135deg, #0b1220 0%, #12203b 52%, #172554 100%);
+      box-shadow: var(--shadow-hero);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) 536px;
+      gap: 20px;
+      align-items: center;
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+      background-size: 18px 18px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.65), transparent 90%);
+      pointer-events: none;
+    }
+
+    .hero-left, .hero-right { position: relative; z-index: 1; }
+
+    .hero-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .h-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #e2e8f0;
+      font-family: var(--mono);
+    }
+    .h-badge.live {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: rgba(52, 211, 153, 0.35);
+      color: #a7f3d0;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #34d399;
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25);
+      flex: 0 0 auto;
+    }
+
+    .hero h1 {
+      margin: 0 0 6px;
+      font-size: 27px;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      color: #ffffff;
+    }
+
+    .hero-sub {
+      margin: 0;
+      font-size: 13px;
+      color: #cbd5e1;
+      max-width: 920px;
+    }
+    .hero-sub code {
+      background: rgba(255, 255, 255, 0.13);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .hero-meta {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .meta-box {
+      background: rgba(15, 23, 42, 0.44);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 54px;
+    }
+
+    .meta-k {
+      font-size: 10.5px;
+      color: #94a3b8;
+      letter-spacing: 0.02em;
+      margin-bottom: 2px;
+    }
+
+    .meta-v {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      font-family: var(--mono);
+      white-space: nowrap;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 11px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 13px 16px 12px;
+      box-shadow: var(--shadow-md);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--accent, var(--cobalt));
+    }
+    .kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+    }
+    .kpi-main {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .kpi-val {
+      font-size: 31px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-unit {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+      border-top: 1px dashed rgba(15, 23, 42, 0.08);
+      padding-top: 6px;
+      margin-top: 2px;
+    }
+
+    /* Takeaways */
+    .takeaway-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 11px;
+    }
+
+    .takeaway {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow-sm);
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr);
+      gap: 11px;
+      align-items: start;
+    }
+    .t-idx {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 800;
+      background: #eff6ff;
+      color: var(--cobalt-deep);
+      border: 1px solid rgba(37, 99, 235, 0.18);
+    }
+    .t-idx.emerald {
+      background: #ecfdf5;
+      color: #047857;
+      border-color: rgba(5, 150, 105, 0.22);
+    }
+    .t-idx.indigo {
+      background: #eef2ff;
+      color: #4338ca;
+      border-color: rgba(79, 70, 229, 0.22);
+    }
+    .t-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 3px;
+    }
+    .t-desc {
+      font-size: 11.8px;
+      color: var(--ink-secondary);
+      line-height: 1.48;
+    }
+
+    /* Cards & Panels */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px 14px;
+      box-shadow: var(--shadow-md);
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .card-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .card-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1.06fr 0.94fr;
+      gap: 12px;
+    }
+
+    .svg-box {
+      width: 100%;
+      background: var(--surface-muted);
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      border-radius: 10px;
+      padding: 8px 10px 6px;
+    }
+
+    .svg-box svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .mini-strip {
+      margin-top: 9px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .mini-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 10px;
+    }
+    .mini-box .mb-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 2px;
+    }
+    .mini-box .mb-k {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .mini-box .mb-v {
+      font-size: 11px;
+      color: var(--ink-secondary);
+      line-height: 1.38;
+    }
+
+    .left-note {
+      margin-top: 9px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Account Matrix */
+    .acct-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    .acct-card {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 10px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      position: relative;
+    }
+    .acct-card.flagship {
+      background: linear-gradient(180deg, #eff6ff 0%, #ffffff 78%);
+      border-color: rgba(37, 99, 235, 0.30);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    }
+    .acct-card.breakout {
+      background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 78%);
+      border-color: rgba(5, 150, 105, 0.30);
+    }
+    .acct-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .acct-name {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .acct-handle {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: -3px;
+    }
+    .acct-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      background: #ffffff;
+      border: 1px solid rgba(15, 23, 42, 0.06);
+      border-radius: 8px;
+      padding: 6px 7px;
+    }
+    .acct-stat-k {
+      font-size: 9.8px;
+      color: var(--muted);
+    }
+    .acct-stat-v {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+      font-family: var(--mono);
+    }
+    .acct-foot {
+      font-size: 10.5px;
+      color: var(--ink-secondary);
+      line-height: 1.38;
+    }
+
+    .reserve-bar {
+      margin-top: 9px;
+      background: var(--surface-soft);
+      border: 1px dashed rgba(15, 23, 42, 0.16);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .reserve-label {
+      font-size: 11.8px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .reserve-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .reserve-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 11px;
+      font-size: 11.2px;
+      color: var(--ink);
+    }
+    .reserve-pill .g-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10b981;
+    }
+    .reserve-pill span.mono {
+      font-family: var(--mono);
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+
+    /* Ledger Table */
+    table.ledger {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 11.6px;
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      overflow: hidden;
+    }
+    table.ledger thead th {
+      background: #f1f5fa;
+      color: #334155;
+      font-weight: 700;
+      text-align: left;
+      padding: 8px 9px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+      font-size: 11px;
+    }
+    table.ledger tbody td {
+      padding: 7px 9px;
+      border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+      vertical-align: middle;
+      color: var(--ink);
+    }
+    table.ledger tbody tr:last-child td {
+      border-bottom: none;
+    }
+    table.ledger tbody tr:nth-child(even) {
+      background: #fafcff;
+    }
+    table.ledger tbody tr.row-top {
+      background: rgba(37, 99, 235, 0.055);
+    }
+    table.ledger tbody tr.row-breakout {
+      background: rgba(16, 185, 129, 0.06);
+    }
+    table.ledger tbody tr.row-missing {
+      background: rgba(245, 158, 11, 0.07);
+    }
+    .num {
+      text-align: right;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .td-time {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+    .td-acct {
+      white-space: nowrap;
+    }
+    .td-acct strong {
+      display: block;
+      font-size: 11.8px;
+      color: var(--ink);
+    }
+    .td-acct span {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .td-work {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+    .td-work .w-file {
+      display: block;
+      color: var(--ink);
+      font-weight: 600;
+      max-width: 245px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .td-work .w-id {
+      color: var(--muted);
+      font-size: 10px;
+    }
+    .td-title {
+      max-width: 315px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--ink-secondary);
+    }
+    .td-note {
+      font-size: 11px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+    }
+
+    /* Footer Reconciliation */
+    .footer-bar {
+      background: linear-gradient(180deg, #111c33 0%, #0f172a 100%);
+      color: #e2e8f0;
+      border-radius: 13px;
+      padding: 12px 16px;
+      border: 1px solid rgba(148, 163, 184, 0.20);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .f-item {
+      padding-left: 11px;
+      border-left: 2px solid rgba(96, 165, 250, 0.45);
+    }
+    .f-item.emerald { border-left-color: rgba(52, 211, 153, 0.55); }
+    .f-item.amber { border-left-color: rgba(251, 191, 36, 0.55); }
+    .f-item.indigo { border-left-color: rgba(129, 140, 248, 0.55); }
+    .f-k {
+      font-size: 11px;
+      font-weight: 700;
+      color: #f8fafc;
+      margin-bottom: 2px;
+    }
+    .f-v {
+      font-size: 11px;
+      color: #cbd5e1;
+      line-height: 1.42;
+    }
+    .f-v code {
+      background: rgba(255, 255, 255, 0.10);
+      color: #f8fafc;
+      padding: 0 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="poster">
+    <!-- 1. Hero -->
+    <header class="hero">
+      <div class="hero-left">
+        <div class="hero-badges">
+          <span class="h-badge live"><span class="dot"></span>2026 W49 · 上周实发汇总</span>
+          <span class="h-badge">2026.11.30 00:00 – 12.06 23:59 CST</span>
+          <span class="h-badge">AiToEarn OPS + MCP 双通道</span>
+          <span class="h-badge">快照 2026-12-07 11:20 CST</span>
+        </div>
+        <h1>上周 TikTok 视频发布情况一图汇总</h1>
+        <p class="hero-sub">
+          汇总自建 AiToEarn 工作台（<code>/ops/</code>）与 MCP 接口上周全部 11 条成功实发记录、七日发布节奏、10 账号矩阵动销与单条播放/点赞对账结果。
+        </p>
+      </div>
+      <div class="hero-right">
+        <div class="hero-meta">
+          <div class="meta-box">
+            <div class="meta-k">统计周期（自然周 W49）</div>
+            <div class="meta-v">2026.11.30 – 12.06 (UTC+8)</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-k">成功实发 / 实发成功率</div>
+            <div class="meta-v">11 条 · 100%（0 失败）</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-k">发布通道构成</div>
+            <div class="meta-v">OPS 9 (81.8%) · MCP 2 (18.2%)</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-k">数据核验口径</div>
+            <div class="meta-v">10 条在列 · 1 条列表未返</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- KPI Row -->
+    <section class="kpi-grid">
+      <div class="kpi-card" style="--accent: #2563eb;">
+        <div class="kpi-head">
+          <span class="kpi-label">成功实发总量（status=1）</span>
+          <span class="chip c-emerald">成功率 100%</span>
+        </div>
+        <div class="kpi-main">
+          <span class="kpi-val">11</span>
+          <span class="kpi-unit">条 TikTok 视频</span>
+        </div>
+        <div class="kpi-sub">
+          <strong>OPS 9 条</strong>（81.8%）+ <strong>MCP 2 条</strong>（18.2%）· 草稿库 <code>12/12</code> 自动同步
+        </div>
+      </div>
+
+      <div class="kpi-card" style="--accent: #4f46e5;">
+        <div class="kpi-head">
+          <span class="kpi-label">上周累计播放量（10 条在列）</span>
+          <span class="chip c-indigo">均播 184.2</span>
+        </div>
+        <div class="kpi-main">
+          <span class="kpi-val">1,842</span>
+          <span class="kpi-unit">次播放</span>
+        </div>
+        <div class="kpi-sub">
+          5 条已起量均播 <strong>368.4</strong> · 主力号 <strong>王小样</strong> 4 条在列均播 <strong>425.8</strong>
+        </div>
+      </div>
+
+      <div class="kpi-card" style="--accent: #059669;">
+        <div class="kpi-head">
+          <span class="kpi-label">上周累计点赞 / 互动表现</span>
+          <span class="chip c-emerald">点赞率 3.42%</span>
+        </div>
+        <div class="kpi-main">
+          <span class="kpi-val">63</span>
+          <span class="kpi-unit">赞 · 0 评 · 0 转</span>
+        </div>
+        <div class="kpi-sub">
+          王小样点赞率 <strong>3.70%</strong> · 单条峰值 <strong>5.67%</strong>（27 赞 / 476 播）
+        </div>
+      </div>
+
+      <div class="kpi-card" style="--accent: #d97706;">
+        <div class="kpi-head">
+          <span class="kpi-label">10 账号矩阵动销覆盖</span>
+          <span class="chip c-cobalt">7 / 10 活跃</span>
+        </div>
+        <div class="kpi-main">
+          <span class="kpi-val">7</span>
+          <span class="kpi-unit">个号出片 · 3 个在线储备</span>
+        </div>
+        <div class="kpi-sub">
+          主力 <strong>1</strong> 号 + 矩阵破冷启动 <strong>1</strong> 号（139 播）+ 首轮在列 <strong>5</strong> 号
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Three Key Takeaways -->
+    <section class="takeaway-grid">
+      <div class="takeaway">
+        <div class="t-idx">01</div>
+        <div>
+          <div class="t-title">65g 黏土风 Godox C100 拿下播放与点赞双冠</div>
+          <div class="t-desc">
+            <code>12-03</code> MCP 发布的 <code>godox-c100-plan1-final.mp4</code> 达 <strong>476 播 / 27 赞（5.67%）</strong>，次高为双语首条 <code>video-01-bilingual.mp4</code>（<strong>471 播 / 2.97%</strong>），主力号王小样 4 条在列合计贡献 <strong>1,703 播（92.5%）</strong>。
+          </div>
+        </div>
+      </div>
+
+      <div class="takeaway">
+        <div class="t-idx emerald">02</div>
+        <div>
+          <div class="t-title">周五晚间 7 号矩阵齐发跑通，melvinliu 首破冷启动</div>
+          <div class="t-desc">
+            <code>12-04 20:18–20:20</code> 通过 <code>/ops/</code> 一次完成 7 个账号 30s 双语变体分发；其中 <strong>melvinliu</strong>（<code>@kileycuo0</code>）获得 <strong>139 播</strong>自然流量，其余 5 个矩阵号均核实在列（<code>inList=True</code>），处于 0 播冷启动观察期。
+          </div>
+        </div>
+      </div>
+
+      <div class="takeaway">
+        <div class="t-idx indigo">03</div>
+        <div>
+          <div class="t-title">OPS + MCP 100% 自动回写，异常与跨周样本严格分层</div>
+          <div class="t-desc">
+            <code>/ops/</code> 草稿库 <code>12/12</code> 已自动对账为 <code>published</code>；<code>11-30</code> 首条 <code>7713783615083072789</code> 已验归属（<code>owned=True</code>）但列表未返，单独标示不混入 0 播均值；<code>11-30</code> 远期取消探测单已剔除。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Side-by-side Inline SVG Charts -->
+    <section class="charts-grid">
+      <!-- Left Chart: Top 5 Playing Videos -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title-wrap">
+            <h2 class="card-title">已起量作品播放量 &amp; 点赞率对比（5 条有播样本）</h2>
+            <span class="chip c-cobalt">王小样 4 条均播 425.8</span>
+          </div>
+          <span class="card-sub">虚线基准：在列均播 184.2 / 已起量均播 368.4</span>
+        </div>
+
+        <div class="svg-box">
+          <svg viewBox="0 0 790 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="5条已起量作品播放与点赞率横向柱状图">
+            <defs>
+              <linearGradient id="barTop" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#1d4ed8" />
+                <stop offset="100%" stop-color="#4f46e5" />
+              </linearGradient>
+              <linearGradient id="barBlue" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#2563eb" />
+                <stop offset="100%" stop-color="#3b82f6" />
+              </linearGradient>
+              <linearGradient id="barGreen" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#059669" />
+                <stop offset="100%" stop-color="#10b981" />
+              </linearGradient>
+            </defs>
+
+            <!-- Plot area: x from 226 to 626 (width 400 = 500 plays => 0.8 px/play) -->
+            <!-- Vertical grid lines: 0, 100, 200, 300, 400, 500 -->
+            <g stroke="#e2e8f0" stroke-width="1">
+              <line x1="226" y1="28" x2="226" y2="222" stroke="#cbd5e1" />
+              <line x1="306" y1="28" x2="306" y2="222" />
+              <line x1="386" y1="28" x2="386" y2="222" />
+              <line x1="466" y1="28" x2="466" y2="222" />
+              <line x1="546" y1="28" x2="546" y2="222" />
+              <line x1="626" y1="28" x2="626" y2="222" />
+            </g>
+
+            <!-- Reference dashed lines: 184.2 -> 226 + 147.36 = 373.4; 368.4 -> 226 + 294.72 = 520.7 -->
+            <line x1="373.4" y1="22" x2="373.4" y2="224" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" />
+            <rect x="323" y="4" width="102" height="17" rx="8.5" fill="#fef3c7" stroke="#f59e0b" stroke-width="0.8" />
+            <text x="374" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="#b45309">在列均播 184.2</text>
+
+            <line x1="520.7" y1="22" x2="520.7" y2="224" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="4 3" />
+            <rect x="466" y="4" width="110" height="17" rx="8.5" fill="#e0e7ff" stroke="#6366f1" stroke-width="0.8" />
+            <text x="521" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="#4338ca">起量均播 368.4</text>
+
+            <!-- Row 1: 476 plays -> 380.8px -->
+            <text x="8" y="49" font-size="11.8" font-weight="700" fill="#0f172a">godox-c100-plan1-final</text>
+            <text x="8" y="63" font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace">王小样 · MCP · 12-03</text>
+            <rect x="226" y="38" width="380.8" height="24" rx="6" fill="url(#barTop)" />
+            <text x="615" y="54" font-size="12" font-weight="800" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace" paint-order="stroke" stroke="#f8fafd" stroke-width="6" stroke-linejoin="round">476 播</text>
+            <text x="668" y="54" font-size="11" font-weight="700" fill="#047857" font-family="SFMono-Regular, Menlo, monospace">27 赞 · 5.67%</text>
+
+            <!-- Row 2: 471 plays -> 376.8px -->
+            <text x="8" y="88" font-size="11.8" font-weight="700" fill="#0f172a">video-01-bilingual</text>
+            <text x="8" y="102" font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace">王小样 · MCP · 12-04</text>
+            <rect x="226" y="77" width="376.8" height="24" rx="6" fill="url(#barBlue)" />
+            <text x="611" y="93" font-size="12" font-weight="800" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" paint-order="stroke" stroke="#f8fafd" stroke-width="6" stroke-linejoin="round">471 播</text>
+            <text x="668" y="93" font-size="11" font-weight="600" fill="#334155" font-family="SFMono-Regular, Menlo, monospace">14 赞 · 2.97%</text>
+
+            <!-- Row 3: 422 plays -> 337.6px -->
+            <text x="8" y="127" font-size="11.8" font-weight="700" fill="#0f172a">faithful-cable-replaced</text>
+            <text x="8" y="141" font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace">王小样 · OPS · 11-30</text>
+            <rect x="226" y="116" width="337.6" height="24" rx="6" fill="url(#barBlue)" opacity="0.92" />
+            <text x="572" y="132" font-size="12" font-weight="800" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" paint-order="stroke" stroke="#f8fafd" stroke-width="6" stroke-linejoin="round">422 播</text>
+            <text x="668" y="132" font-size="11" font-weight="600" fill="#334155" font-family="SFMono-Regular, Menlo, monospace">15 赞 · 3.55%</text>
+
+            <!-- Row 4: 334 plays -> 267.2px -->
+            <text x="8" y="166" font-size="11.8" font-weight="700" fill="#0f172a">video-02-30s-bilingual</text>
+            <text x="8" y="180" font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace">王小样 · OPS · 12-04</text>
+            <rect x="226" y="155" width="267.2" height="24" rx="6" fill="#60a5fa" />
+            <text x="502" y="171" font-size="12" font-weight="800" fill="#0f172a" font-family="SFMono-Regular, Menlo, monospace" paint-order="stroke" stroke="#f8fafd" stroke-width="6" stroke-linejoin="round">334 播</text>
+            <text x="668" y="171" font-size="11" font-weight="600" fill="#334155" font-family="SFMono-Regular, Menlo, monospace"> 7 赞 · 2.10%</text>
+
+            <!-- Row 5: 139 plays -> 111.2px -->
+            <text x="8" y="205" font-size="11.8" font-weight="700" fill="#047857">video-13-30s-bilingual</text>
+            <text x="8" y="219" font-size="10.2" fill="#059669" font-family="SFMono-Regular, Menlo, monospace">melvinliu · OPS · 12-04</text>
+            <rect x="226" y="194" width="111.2" height="24" rx="6" fill="url(#barGreen)" />
+            <text x="346" y="210" font-size="12" font-weight="800" fill="#047857" font-family="SFMono-Regular, Menlo, monospace" paint-order="stroke" stroke="#f8fafd" stroke-width="6" stroke-linejoin="round">139 播</text>
+            <text x="668" y="210" font-size="11" font-weight="600" fill="#047857" font-family="SFMono-Regular, Menlo, monospace">矩阵首破冷启动</text>
+
+            <!-- X Axis ticks -->
+            <g font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" text-anchor="middle">
+              <text x="226" y="240">0</text>
+              <text x="306" y="240">100</text>
+              <text x="386" y="240">200</text>
+              <text x="466" y="240">300</text>
+              <text x="546" y="240">400</text>
+              <text x="626" y="240">500</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="left-note">
+          <span>其余 6 条上周实发：<strong>5 条矩阵新号首发</strong>均核实在列（<code>inList=True</code>，当前 0 播）</span>
+          <span class="chip c-amber">1 条列表未返 · 7713783615083072789（已验归属，不混入 0 播均值）</span>
+        </div>
+      </div>
+
+      <!-- Right Chart: 7-Day Cadence + Sample Stratification -->
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title-wrap">
+            <h2 class="card-title">七日逐日发布节奏（11.30 – 12.06 CST）</h2>
+            <span class="chip c-indigo">周五峰值 8 条</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;font-size:11px;color:#475569;">
+            <span style="display:inline-flex;align-items:center;gap:4px;"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#2563eb;"></i>OPS (9)</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;"><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#6366f1;"></i>MCP (2)</span>
+          </div>
+        </div>
+
+        <div class="svg-box">
+          <svg viewBox="0 0 700 182" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="11月30日至12月6日七日发布数量柱状图">
+            <!-- Plot: y=144 is 0, y=24 is 8 => 15px per video -->
+            <g stroke="#e2e8f0" stroke-width="1">
+              <line x1="40" y1="144" x2="682" y2="144" stroke="#cbd5e1" />
+              <line x1="40" y1="114" x2="682" y2="114" />
+              <line x1="40" y1="84" x2="682" y2="84" />
+              <line x1="40" y1="54" x2="682" y2="54" />
+              <line x1="40" y1="24" x2="682" y2="24" />
+            </g>
+            <g font-size="10.2" fill="#64748b" font-family="SFMono-Regular, Menlo, monospace" text-anchor="end">
+              <text x="32" y="147">0</text>
+              <text x="32" y="117">2</text>
+              <text x="32" y="87">4</text>
+              <text x="32" y="57">6</text>
+              <text x="32" y="27">8</text>
+            </g>
+
+            <!-- 7 days centered at x = 86, 178, 270, 362, 454, 546, 638; bar width = 44 -->
+            <!-- 11-30 Mon: OPS 2 (30px) -->
+            <rect x="64" y="114" width="44" height="30" rx="5" fill="#2563eb" />
+            <text x="86" y="107" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace">2</text>
+            <text x="86" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">11-30</text>
+            <text x="86" y="174" text-anchor="middle" font-size="10" fill="#64748b">周一 · OPS</text>
+
+            <!-- 12-01 Tue: 0 -->
+            <rect x="156" y="140" width="44" height="4" rx="2" fill="#cbd5e1" />
+            <text x="178" y="134" text-anchor="middle" font-size="10.5" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace">0</text>
+            <text x="178" y="160" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">12-01</text>
+            <text x="178" y="174" text-anchor="middle" font-size="10" fill="#94a3b8">周二</text>
+
+            <!-- 12-02 Wed: 0 -->
+            <rect x="248" y="140" width="44" height="4" rx="2" fill="#cbd5e1" />
+            <text x="270" y="134" text-anchor="middle" font-size="10.5" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace">0</text>
+            <text x="270" y="160" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">12-02</text>
+            <text x="270" y="174" text-anchor="middle" font-size="10" fill="#94a3b8">周三</text>
+
+            <!-- 12-03 Thu: MCP 1 (15px) -->
+            <rect x="340" y="129" width="44" height="15" rx="4" fill="#6366f1" />
+            <text x="362" y="122" text-anchor="middle" font-size="11.5" font-weight="800" fill="#4338ca" font-family="SFMono-Regular, Menlo, monospace">1</text>
+            <text x="362" y="160" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">12-03</text>
+            <text x="362" y="174" text-anchor="middle" font-size="10" fill="#4338ca">周四 · MCP</text>
+
+            <!-- 12-04 Fri: OPS 7 (105px: y=39..144) + MCP 1 (15px: y=24..39) = 8 -->
+            <defs>
+              <clipPath id="friBarClip">
+                <rect x="432" y="24" width="44" height="120" rx="5" />
+              </clipPath>
+            </defs>
+            <g clip-path="url(#friBarClip)">
+              <rect x="432" y="39" width="44" height="105" fill="#2563eb" />
+              <rect x="432" y="24" width="44" height="15" fill="#6366f1" />
+              <line x1="432" y1="39" x2="476" y2="39" stroke="#ffffff" stroke-width="1" stroke-opacity="0.7" />
+            </g>
+            <text x="454" y="17" text-anchor="middle" font-size="12" font-weight="800" fill="#1d4ed8" font-family="SFMono-Regular, Menlo, monospace">8 (OPS 7 + MCP 1)</text>
+            <text x="454" y="160" text-anchor="middle" font-size="11" font-weight="800" fill="#1d4ed8">12-04</text>
+            <text x="454" y="174" text-anchor="middle" font-size="10" fill="#1d4ed8">周五 · 7号齐发</text>
+
+            <!-- 12-05 Sat: 0 -->
+            <rect x="524" y="140" width="44" height="4" rx="2" fill="#cbd5e1" />
+            <text x="546" y="134" text-anchor="middle" font-size="10.5" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace">0</text>
+            <text x="546" y="160" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">12-05</text>
+            <text x="546" y="174" text-anchor="middle" font-size="10" fill="#94a3b8">周六</text>
+
+            <!-- 12-06 Sun: 0 -->
+            <rect x="616" y="140" width="44" height="4" rx="2" fill="#cbd5e1" />
+            <text x="638" y="134" text-anchor="middle" font-size="10.5" fill="#94a3b8" font-family="SFMono-Regular, Menlo, monospace">0</text>
+            <text x="638" y="160" text-anchor="middle" font-size="11" font-weight="600" fill="#475569">12-06</text>
+            <text x="638" y="174" text-anchor="middle" font-size="10" fill="#94a3b8">周日</text>
+          </svg>
+        </div>
+
+        <div class="mini-strip">
+          <div class="mini-box">
+            <div class="mb-top">
+              <span class="mb-k">已起量样本</span>
+              <span class="chip c-emerald">5 条 · 45.5%</span>
+            </div>
+            <div class="mb-v">累计 <strong>1,842</strong> 播，均播 <strong>368.4</strong>（王小样 4 条 + melvinliu 1 条）</div>
+          </div>
+          <div class="mini-box">
+            <div class="mb-top">
+              <span class="mb-k">冷启动在列</span>
+              <span class="chip c-slate">5 条 · 45.5%</span>
+            </div>
+            <div class="mb-v">5 个矩阵号首测均核实 <code>inList=True</code>，当前 <strong>0 播</strong></div>
+          </div>
+          <div class="mini-box">
+            <div class="mb-top">
+              <span class="mb-k">列表未返样本</span>
+              <span class="chip c-amber">1 条 · 9.1%</span>
+            </div>
+            <div class="mb-v"><code>7713783615083072789</code> 归属已验，单独列示不混入 0 播</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 10-Account Matrix Grid -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <h2 class="card-title">10 账号矩阵上周动销一览</h2>
+          <span class="chip c-cobalt">7 个活跃出片</span>
+          <span class="chip c-slate">3 个在线储备待发</span>
+        </div>
+        <span class="card-sub">统计口径：上周 W49（11.30–12.06）实发量与播放互动；括号/底栏标注全号历史累计</span>
+      </div>
+
+      <div class="acct-grid">
+        <div class="acct-card flagship">
+          <div class="acct-top">
+            <span class="acct-name">王小样</span>
+            <span class="chip c-cobalt">主力号</span>
+          </div>
+          <div class="acct-handle">@user2797522066056</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">5 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#1d4ed8;">1,703</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            <strong>63 赞</strong>（3.70%）· 3 OPS / 2 MCP<br />
+            4 条在列 + 1 条未返 · 全号 7 作 / 101 赞
+          </div>
+        </div>
+
+        <div class="acct-card breakout">
+          <div class="acct-top">
+            <span class="acct-name">melvinliu</span>
+            <span class="chip c-emerald">破冷启动</span>
+          </div>
+          <div class="acct-handle">@kileycuo0</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#047857;">139</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            <strong>0 赞</strong> · 1 OPS · <code>video-13</code><br />
+            矩阵首获推荐 · 粉丝 2 / 总作 1
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-top">
+            <span class="acct-name">wibly</span>
+            <span class="chip c-slate">在列 0 播</span>
+          </div>
+          <div class="acct-handle">@wibly26</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#64748b;">0</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            0 赞 · 1 OPS · <code>video-12</code><br />
+            已核实在列 · 历史总作 31
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-top">
+            <span class="acct-name">jasmivlji1q</span>
+            <span class="chip c-slate">冷启动</span>
+          </div>
+          <div class="acct-handle">@jasmivlji1q</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#64748b;">0</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            0 赞 · 1 OPS · <code>video-14</code><br />
+            矩阵新号首发 · 核实在列
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-top">
+            <span class="acct-name">taylonppdjl</span>
+            <span class="chip c-slate">冷启动</span>
+          </div>
+          <div class="acct-handle">@taylonppdjl</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#64748b;">0</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            0 赞 · 1 OPS · <code>video-21</code><br />
+            矩阵新号首发 · 核实在列
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-top">
+            <span class="acct-name">bevermfgs4q</span>
+            <span class="chip c-slate">冷启动</span>
+          </div>
+          <div class="acct-handle">@bevermfgs4q</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#64748b;">0</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            0 赞 · 1 OPS · <code>video-27</code><br />
+            矩阵新号首发 · 核实在列
+          </div>
+        </div>
+
+        <div class="acct-card">
+          <div class="acct-top">
+            <span class="acct-name">mrmarpvf6k1</span>
+            <span class="chip c-slate">冷启动</span>
+          </div>
+          <div class="acct-handle">@mrmarpvf6k1</div>
+          <div class="acct-stats">
+            <div>
+              <div class="acct-stat-k">W49 实发</div>
+              <div class="acct-stat-v">1 条</div>
+            </div>
+            <div>
+              <div class="acct-stat-k">W49 播放</div>
+              <div class="acct-stat-v" style="color:#64748b;">0</div>
+            </div>
+          </div>
+          <div class="acct-foot">
+            0 赞 · 1 OPS · <code>video-30</code><br />
+            矩阵新号首发 · 核实在列
+          </div>
+        </div>
+      </div>
+
+      <div class="reserve-bar">
+        <div class="reserve-label">
+          <span class="chip c-emerald">ONLINE · status=1</span>
+          <span>上周未发在线储备账号（3 个 · W49 发 0 条 · 待排期首轮分发）</span>
+        </div>
+        <div class="reserve-pills">
+          <span class="reserve-pill"><span class="g-dot"></span><strong>acewhite80</strong> <span class="mono">@acewhite80</span></span>
+          <span class="reserve-pill"><span class="g-dot"></span><strong>averyclark27</strong> <span class="mono">@averyclark27</span></span>
+          <span class="reserve-pill"><span class="g-dot"></span><strong>eliasfitzmorrisbbj4</strong> <span class="mono">@eliasfitzmorrisbbj4</span></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Complete 11-Row Chronological Video Ledger -->
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <h2 class="card-title">上周 11 条成功实发视频全量台账（2026.11.30 – 12.06 CST）</h2>
+          <span class="chip c-cobalt">按发布时间正序</span>
+        </div>
+        <span class="card-sub">合计 11 条 · 10 条在列（1,842 播 / 63 赞 / 3.42%）· 1 条列表未返</span>
+      </div>
+
+      <table class="ledger">
+        <thead>
+          <tr>
+            <th style="width:32px;">#</th>
+            <th style="width:102px;">发布时间 (CST)</th>
+            <th style="width:142px;">账号</th>
+            <th style="width:62px;">通道</th>
+            <th style="width:248px;">素材文件 / 作品 ID</th>
+            <th style="width:320px;">视频标题</th>
+            <th style="width:78px;text-align:right;">播放</th>
+            <th style="width:94px;text-align:right;">赞 / 评 / 转</th>
+            <th style="width:68px;text-align:right;">点赞率</th>
+            <th>状态与备注</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-missing">
+            <td class="num">01</td>
+            <td class="td-time">11-30 10:20</td>
+            <td class="td-acct"><strong>王小样</strong><span>@user2797522066056</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">merged-review-esmx-v1.mp4</span><span class="w-id">7713783615083072789</span></td>
+            <td class="td-title">Fotos con cara de recuerdo 📷</td>
+            <td class="num"><span class="chip c-amber">列表未返</span></td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="td-note">归属已验（owned=True / oEmbed 200），不混入 0 播均值</td>
+          </tr>
+          <tr>
+            <td class="num">02</td>
+            <td class="td-time">11-30 17:49</td>
+            <td class="td-acct"><strong>王小样</strong><span>@user2797522066056</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">faithful-cable-replaced-es-en-v1.mp4</span><span class="w-id">7713899303055543573</span></td>
+            <td class="td-title">Cable nuevo, misma cámara</td>
+            <td class="num"><strong>422</strong></td>
+            <td class="num">15 / 0 / 0</td>
+            <td class="num">3.55%</td>
+            <td class="td-note">稳定出量 · 周一晚间 OPS 实发</td>
+          </tr>
+          <tr class="row-top">
+            <td class="num">03</td>
+            <td class="td-time">12-03 23:39</td>
+            <td class="td-acct"><strong>王小样</strong><span>@user2797522066056</span></td>
+            <td><span class="chip c-indigo">MCP</span></td>
+            <td class="td-work"><span class="w-file">godox-c100-plan1-final.mp4</span><span class="w-id">7715102608142241032</span></td>
+            <td class="td-title">Mini cámara retro de bolsillo de 65g ✨ Godox C100</td>
+            <td class="num" style="color:#1d4ed8;"><strong>476</strong></td>
+            <td class="num" style="color:#047857;"><strong>27 / 0 / 0</strong></td>
+            <td class="num" style="color:#047857;"><strong>5.67%</strong></td>
+            <td class="td-note"><span class="chip c-cobalt">W49 双冠</span> 65g 黏土风 C100 爆款样本</td>
+          </tr>
+          <tr>
+            <td class="num">04</td>
+            <td class="td-time">12-04 18:06</td>
+            <td class="td-acct"><strong>王小样</strong><span>@user2797522066056</span></td>
+            <td><span class="chip c-indigo">MCP</span></td>
+            <td class="td-work"><span class="w-file">video-01-bilingual.mp4</span><span class="w-id">7715388034719534356</span></td>
+            <td class="td-title">Una cámara pequeñita para grandes recuerdos 📸</td>
+            <td class="num"><strong>471</strong></td>
+            <td class="num">14 / 0 / 0</td>
+            <td class="num">2.97%</td>
+            <td class="td-note">播放亚军 · 双语版首条 MCP 分发</td>
+          </tr>
+          <tr>
+            <td class="num">05</td>
+            <td class="td-time">12-04 20:18</td>
+            <td class="td-acct"><strong>王小样</strong><span>@user2797522066056</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-02-30s-bilingual.mp4</span><span class="w-id">7715422040894901525</span></td>
+            <td class="td-title">Mi cámara de antes nunca cabía en la bolsa 👜</td>
+            <td class="num"><strong>334</strong></td>
+            <td class="num">7 / 0 / 0</td>
+            <td class="num">2.10%</td>
+            <td class="td-note">7 号矩阵批次主力号对照样本</td>
+          </tr>
+          <tr>
+            <td class="num">06</td>
+            <td class="td-time">12-04 20:19</td>
+            <td class="td-acct"><strong>jasmivlji1q</strong><span>@jasmivlji1q</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-14-30s-bilingual.mp4</span><span class="w-id">7715422097056517396</span></td>
+            <td class="td-title">El look noventero del tamaño de unas llaves 🛹</td>
+            <td class="num" style="color:#64748b;">0</td>
+            <td class="num" style="color:#64748b;">0 / 0 / 0</td>
+            <td class="num" style="color:#64748b;">0.00%</td>
+            <td class="td-note">矩阵新号首发 · 冷启动在列（inList=True）</td>
+          </tr>
+          <tr>
+            <td class="num">07</td>
+            <td class="td-time">12-04 20:19</td>
+            <td class="td-acct"><strong>taylonppdjl</strong><span>@taylonppdjl</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-21-30s-bilingual.mp4</span><span class="w-id">7715422133890862357</span></td>
+            <td class="td-title">Parece foto rescatada del álbum familiar 📸</td>
+            <td class="num" style="color:#64748b;">0</td>
+            <td class="num" style="color:#64748b;">0 / 0 / 0</td>
+            <td class="num" style="color:#64748b;">0.00%</td>
+            <td class="td-note">矩阵新号首发 · 冷启动在列（inList=True）</td>
+          </tr>
+          <tr>
+            <td class="num">08</td>
+            <td class="td-time">12-04 20:19</td>
+            <td class="td-acct"><strong>bevermfgs4q</strong><span>@bevermfgs4q</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-27-30s-bilingual.mp4</span><span class="w-id">7715422176827936052</span></td>
+            <td class="td-title">Vibra retro de película deportiva 🏀</td>
+            <td class="num" style="color:#64748b;">0</td>
+            <td class="num" style="color:#64748b;">0 / 0 / 0</td>
+            <td class="num" style="color:#64748b;">0.00%</td>
+            <td class="td-note">矩阵新号首发 · 冷启动在列（inList=True）</td>
+          </tr>
+          <tr>
+            <td class="num">09</td>
+            <td class="td-time">12-04 20:19</td>
+            <td class="td-acct"><strong>mrmarpvf6k1</strong><span>@mrmarpvf6k1</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-30-30s-bilingual.mp4</span><span class="w-id">7715422211590458645</span></td>
+            <td class="td-title">No la ves al momento, hasta que te enamora 🌇</td>
+            <td class="num" style="color:#64748b;">0</td>
+            <td class="num" style="color:#64748b;">0 / 0 / 0</td>
+            <td class="num" style="color:#64748b;">0.00%</td>
+            <td class="td-note">矩阵新号首发 · 冷启动在列（inList=True）</td>
+          </tr>
+          <tr>
+            <td class="num">10</td>
+            <td class="td-time">12-04 20:20</td>
+            <td class="td-acct"><strong>wibly</strong><span>@wibly26</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-12-30s-bilingual.mp4</span><span class="w-id">7715422339076312340</span></td>
+            <td class="td-title">Sin esperar una semana para revelar 📖</td>
+            <td class="num" style="color:#64748b;">0</td>
+            <td class="num" style="color:#64748b;">0 / 0 / 0</td>
+            <td class="num" style="color:#64748b;">0.00%</td>
+            <td class="td-note">历史库账号（总作 31）首测 C100 · 在列 0 播</td>
+          </tr>
+          <tr class="row-breakout">
+            <td class="num">11</td>
+            <td class="td-time">12-04 20:20</td>
+            <td class="td-acct"><strong>melvinliu</strong><span>@kileycuo0</span></td>
+            <td><span class="chip c-cobalt">OPS</span></td>
+            <td class="td-work"><span class="w-file">video-13-30s-bilingual.mp4</span><span class="w-id">7715422525668265236</span></td>
+            <td class="td-title">Cero edición, directo a tu galería 📲</td>
+            <td class="num" style="color:#047857;"><strong>139</strong></td>
+            <td class="num">0 / 0 / 0</td>
+            <td class="num">0.00%</td>
+            <td class="td-note"><span class="chip c-emerald">破冷启动</span> 矩阵新号首个获自然推荐样本</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 6. Footer Reconciliation Strip -->
+    <footer class="footer-bar">
+      <div class="f-item amber">
+        <div class="f-k">剔除项 · 远期探测取消单（1 条）</div>
+        <div class="f-v">
+          <code>11-30 17:56</code> 创建的 <code>mcp-relay-audit-20261130</code>（<code>status=9</code>，定时 <code>2099-02-01</code>）系联调取消单，不计入 W49 实发。
+        </div>
+      </div>
+      <div class="f-item">
+        <div class="f-k">W48 历史边界（11.27 – 11.29）</div>
+        <div class="f-v">
+          主力号 <code>王小样</code> 上上周历史实发 <strong>3 条</strong>（<code>1,415</code> 播 / <code>38</code> 赞 / <code>1</code> 转）+ 3 条取消探测单，已从本周窗口隔离。
+        </div>
+      </div>
+      <div class="f-item indigo">
+        <div class="f-k">W50 今日增量（12.07 已隔离）</div>
+        <div class="f-v">
+          今日 <code>12-07 10:42–11:08 CST</code> 6 个矩阵号通过 MCP 新增发布 <strong>6 条</strong>，归属本周 W50，不计入上周 W49 汇总。
+        </div>
+      </div>
+      <div class="f-item emerald">
+        <div class="f-k">账实闭合校验 · 100% 对齐</div>
+        <div class="f-v">
+          <code>王小样</code> 全号累计 <strong>101 赞</strong> = W48 <code>38</code> 赞 + W49 <code>63</code> 赞；<code>/ops/</code> 草稿库 <code>12/12</code> 已全部自动回写 <code>published</code>。
+        </div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

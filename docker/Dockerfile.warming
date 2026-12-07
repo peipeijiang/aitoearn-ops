@@ -1,0 +1,39 @@
+# One warming account = one container = one exit address.
+# The image carries Chromium and a default-deny egress; it deliberately does
+# not carry a way to run without a proxy, because such a run is a leak.
+FROM python:3.11-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CHROMIUM_EXTRA_ARGS="" \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      chromium \
+      curl \
+      ca-certificates \
+      iptables \
+      iproute2 \
+      tini \
+      fonts-noto-cjk \
+      fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*
+
+# Chromium as root needs --no-sandbox; inside a container with dropped caps and
+# a read-only rootfs the container is the sandbox (documented in docs/warming-cloud.md).
+ENV CHROME_BIN=/usr/bin/chromium
+
+WORKDIR /app
+COPY app ./app
+COPY pyproject.toml requirements*.txt ./
+
+# The browser profile volume; ownership is set here so a bind mount inherits it.
+RUN mkdir -p /data/warming_profiles && chmod 700 /data/warming_profiles
+
+COPY docker/entrypoint.sh /usr/local/bin/warming-entrypoint
+RUN chmod 755 /usr/local/bin/warming-entrypoint
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/warming-entrypoint"]
+# Default: idle so a control plane can attach; P2 replaces this with the worker.
+CMD ["sleep", "infinity"]

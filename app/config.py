@@ -5,6 +5,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _int_env(name: str, default: int) -> int:
     value = os.getenv(name, str(default))
     try:
@@ -40,6 +47,14 @@ class Settings:
     ai_model: str = os.getenv("AITOEARN_AI_MODEL", "DeepSeek-V4.1-Flash")
     max_upload_bytes: int = _int_env("OPS_MAX_UPLOAD_BYTES", 1024 * 1024 * 1024)
     request_timeout_seconds: float = float(os.getenv("OPS_REQUEST_TIMEOUT", "90"))
+    # Warming is opt-in: a session opens a real browser with a real account.
+    warming_enabled: bool = _bool_env("OPS_WARMING_ENABLED", False)
+    warming_interval_seconds: int = max(
+        60, min(86400, _int_env("OPS_WARMING_INTERVAL_SECONDS", 900))
+    )
+    warming_max_sessions_per_tick: int = max(
+        1, min(10, _int_env("OPS_WARMING_MAX_SESSIONS", 3))
+    )
 
     @property
     def db_path(self) -> Path:

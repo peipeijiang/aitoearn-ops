@@ -7,3 +7,5 @@ __pycache__/
 .venv/
 dist/
 
+tmp_cloud_smoke/
+design-demos/

@@ -9,7 +9,7 @@ import time
 import logging
 import secrets
 import unicodedata
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -47,6 +47,10 @@ from .db import (
     utc_now,
 )
 from .auth_viewer import create_viewer_browser
+from . import cloudspace_api, warming_api
+from .warming_scheduler import scheduler_loop as warming_scheduler_loop
+from .warming_store import init_warming_schema
+from .cloudspace import init_cloud_schema, scheduler_loop as cloud_scheduler_loop
 from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
 from .proxy_bridge import mask_proxy_label, parse_proxy_config
 from .proxy_profiles import (
@@ -752,6 +756,8 @@ async def lifespan(_: FastAPI):
     settings.media_dir.mkdir(parents=True, exist_ok=True)
     settings.thumbnail_dir.mkdir(parents=True, exist_ok=True)
     init_db(settings.db_path)
+    init_warming_schema(settings.db_path)
+    init_cloud_schema(settings.db_path)
     recover_authorization_tasks(settings.db_path)
     viewer_capabilities.clear()
     viewer_issued.clear()
@@ -775,6 +781,22 @@ async def lifespan(_: FastAPI):
     cleanup = asyncio.create_task(expire_viewers())
     syncer = asyncio.create_task(sync_active_viewers())
     publish_syncer = asyncio.create_task(sync_publish_status_loop())
+    cloud_stop = asyncio.Event()
+    cloud_runner = asyncio.create_task(
+        cloud_scheduler_loop(settings.db_path, settings.data_dir, stop=cloud_stop)
+    )
+    warming_stop = asyncio.Event()
+    warmer = None
+    if settings.warming_enabled:
+        warmer = asyncio.create_task(
+            warming_scheduler_loop(
+                db_path=settings.db_path,
+                data_dir=settings.data_dir,
+                interval_seconds=settings.warming_interval_seconds,
+                stop=warming_stop,
+                max_sessions=settings.warming_max_sessions_per_tick,
+            )
+        )
     try:
         yield
     finally:
@@ -806,10 +828,19 @@ async def lifespan(_: FastAPI):
         viewer_issued.clear()
         viewer_owners.clear()
         operator_sessions.clear()
+        cloud_stop.set()
+        warming_stop.set()
+        for task in (warmer, cloud_runner):
+            if task is not None:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
 
 
 app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.include_router(warming_api.router)
+app.include_router(cloudspace_api.router)
 
 
 class AuthorizationTaskCreate(BaseModel):

@@ -1,0 +1,528 @@
+[
+  {
+    "key": "tiktok-web-warmup",
+    "version": 1,
+    "name": "TikTok Web 养号",
+    "description": "浏览 TikTok For You 或 Following 信息流，并按内容规则和概率执行点赞",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "feed": {
+          "default": "for-you",
+          "description": "浏览 For You 或 Following 信息流",
+          "type": "string",
+          "enum": [
+            "for-you",
+            "following"
+          ]
+        },
+        "maxDurationSeconds": {
+          "default": 180,
+          "description": "脚本最长执行时间（秒）",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 21600
+        },
+        "maxVideos": {
+          "default": 20,
+          "description": "最多浏览的视频数量",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxLikes": {
+          "default": 5,
+          "description": "最多确认成功的点赞数量，0 表示只浏览不点赞",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "watchDurationSeconds": {
+          "default": {
+            "min": 8,
+            "max": 20
+          },
+          "description": "单条视频随机停留时间范围",
+          "type": "object",
+          "properties": {
+            "min": {
+              "default": 8,
+              "description": "单条视频最短停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "max": {
+              "default": 20,
+              "description": "单条视频最长停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
+          }
+        },
+        "targetRules": {
+          "default": [],
+          "description": "目标内容匹配规则",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "description": "规则名称"
+              },
+              "matchMode": {
+                "default": "any",
+                "description": "规则内任一条件或全部条件命中",
+                "type": "string",
+                "enum": [
+                  "any",
+                  "all"
+                ]
+              },
+              "keywords": {
+                "default": [],
+                "description": "视频文案关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "hashtags": {
+                "default": [],
+                "description": "话题标签关键词，不需要包含 #",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "authorHandles": {
+                "default": [],
+                "description": "作者唯一用户名关键词，不需要包含 @",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "authorDisplayNames": {
+                "default": [],
+                "description": "作者展示名称关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "excludedKeywords": {
+          "default": [],
+          "description": "命中后禁止点赞的排除关键词",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "匹配关键词"
+          }
+        },
+        "targetLikeProbabilityPercent": {
+          "default": 35,
+          "description": "目标内容点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "nonTargetLikeProbabilityPercent": {
+          "default": 5,
+          "description": "非目标内容点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "transitionTimeoutSeconds": {
+          "default": 20,
+          "description": "等待视频完整渲染或切换的超时时间（秒）",
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60
+        },
+        "maxConsecutiveLoadFailures": {
+          "default": 2,
+          "description": "连续加载失败后的停止阈值",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    }
+  },
+  {
+    "key": "facebook-web-home-warmup",
+    "version": 1,
+    "name": "Facebook 首页浏览",
+    "description": "浏览 Facebook Home Feed，并按题材、媒介类型和概率执行有限点赞",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "maxDurationSeconds": {
+          "default": 180,
+          "description": "脚本最长执行时间（秒）",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 21600
+        },
+        "maxItems": {
+          "default": 20,
+          "description": "最多浏览内容数量",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxLikes": {
+          "default": 3,
+          "description": "最多确认成功的点赞数量，0 表示只浏览不点赞",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "dwellDurationSeconds": {
+          "default": {
+            "min": 8,
+            "max": 20
+          },
+          "description": "单条内容随机停留时间范围",
+          "type": "object",
+          "properties": {
+            "min": {
+              "default": 8,
+              "description": "最短停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "max": {
+              "default": 20,
+              "description": "最长停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
+          }
+        },
+        "targetRules": {
+          "default": [],
+          "description": "目标题材匹配规则",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "description": "规则名称"
+              },
+              "matchMode": {
+                "default": "any",
+                "description": "规则内任一条件或全部条件命中",
+                "type": "string",
+                "enum": [
+                  "any",
+                  "all"
+                ]
+              },
+              "keywords": {
+                "default": [],
+                "description": "正文关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "hashtags": {
+                "default": [],
+                "description": "话题标签关键词，不需要包含 #",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "publisherNames": {
+                "default": [],
+                "description": "发布者展示名称关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "excludedKeywords": {
+          "default": [],
+          "description": "命中后禁止点赞的排除关键词",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "匹配关键词"
+          }
+        },
+        "targetLikeProbabilityPercent": {
+          "default": 30,
+          "description": "目标题材点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "nonTargetLikeProbabilityPercent": {
+          "default": 3,
+          "description": "非目标题材点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "transitionTimeoutSeconds": {
+          "default": 20,
+          "description": "等待内容渲染或切换的超时时间（秒）",
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60
+        },
+        "maxConsecutiveLoadFailures": {
+          "default": 2,
+          "description": "连续加载失败后的停止阈值",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "likeContentTypes": {
+          "default": [
+            "reel",
+            "video"
+          ],
+          "description": "允许点赞的媒介类型",
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "reel",
+              "video",
+              "photo",
+              "text",
+              "link"
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "key": "facebook-web-reels-warmup",
+    "version": 1,
+    "name": "Facebook Reels 浏览",
+    "description": "浏览 Facebook Reels，并按题材规则和概率执行有限点赞",
+    "inputSchema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "maxDurationSeconds": {
+          "default": 180,
+          "description": "脚本最长执行时间（秒）",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 21600
+        },
+        "maxItems": {
+          "default": 20,
+          "description": "最多浏览内容数量",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxLikes": {
+          "default": 3,
+          "description": "最多确认成功的点赞数量，0 表示只浏览不点赞",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "dwellDurationSeconds": {
+          "default": {
+            "min": 8,
+            "max": 20
+          },
+          "description": "单条内容随机停留时间范围",
+          "type": "object",
+          "properties": {
+            "min": {
+              "default": 8,
+              "description": "最短停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            },
+            "max": {
+              "default": 20,
+              "description": "最长停留时间（秒）",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120
+            }
+          }
+        },
+        "targetRules": {
+          "default": [],
+          "description": "目标题材匹配规则",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "description": "规则名称"
+              },
+              "matchMode": {
+                "default": "any",
+                "description": "规则内任一条件或全部条件命中",
+                "type": "string",
+                "enum": [
+                  "any",
+                  "all"
+                ]
+              },
+              "keywords": {
+                "default": [],
+                "description": "正文关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "hashtags": {
+                "default": [],
+                "description": "话题标签关键词，不需要包含 #",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              },
+              "publisherNames": {
+                "default": [],
+                "description": "发布者展示名称关键词",
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "匹配关键词"
+                }
+              }
+            },
+            "required": [
+              "name"
+            ]
+          }
+        },
+        "excludedKeywords": {
+          "default": [],
+          "description": "命中后禁止点赞的排除关键词",
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "匹配关键词"
+          }
+        },
+        "targetLikeProbabilityPercent": {
+          "default": 30,
+          "description": "目标题材点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "nonTargetLikeProbabilityPercent": {
+          "default": 3,
+          "description": "非目标题材点赞概率百分比",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "transitionTimeoutSeconds": {
+          "default": 20,
+          "description": "等待内容渲染或切换的超时时间（秒）",
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60
+        },
+        "maxConsecutiveLoadFailures": {
+          "default": 2,
+          "description": "连续加载失败后的停止阈值",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    }
+  }
+]

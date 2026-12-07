@@ -1,0 +1,327 @@
+"""Run one warming session against a live platform surface.
+
+The loop is deliberately separate from the browser: :func:`run_session` decides
+what happens and records it, a ``WarmingSurface`` does it.  That split is what
+lets the cadence and failure rules be tested without a session, and it keeps
+every platform-specific selector inside :class:`PlaywrightWarmingSurface`.
+
+Hard rules baked into this module:
+
+* only the action kinds registered in :mod:`app.warming` can run, so follow,
+  comment, direct message and publish are not expressible;
+* every attempt is written to ``warming_actions`` before the next one starts;
+* a login wall ends the session as ``needs_login`` instead of retrying blindly;
+* three consecutive action failures end the session as ``failed``.
+"""
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Protocol
+from urllib.parse import urlsplit
+
+from app.warming import WarmingPlan, choose_action
+from app.warming_store import record_action
+
+MAX_ACTIONS_PER_SESSION = 60
+MAX_CONSECUTIVE_FAILURES = 3
+ACTION_TIMEOUT_SECONDS = 90
+
+
+def is_login_path(url: str) -> bool:
+    """True when the URL path is a login route.
+
+    Segment equality, not substring: ``/login.html`` and ``/logged-in`` are not
+    a login wall, and a false positive silently ends a session.
+    """
+    path = urlsplit(url or "").path
+    return any(segment == "login" for segment in path.split("/"))
+
+
+class LoginRequired(Exception):
+    """The surface found a login wall; the account needs re-authorization."""
+
+
+class WarmingSurface(Protocol):
+    async def open_session(self) -> None: ...
+
+    async def perform(self, kind: str, params: dict[str, Any]) -> str: ...
+
+    async def close(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class SessionOutcome:
+    status: str  # succeeded | failed | needs_login
+    actions_done: int
+    actions_failed: int
+    error: str | None = None
+
+
+async def run_session(
+    *,
+    store_path: Path,
+    run_id: str,
+    plan: WarmingPlan,
+    surface: WarmingSurface,
+    rng: random.Random | None = None,
+    params_by_kind: dict[str, dict[str, Any]] | None = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    action_timeout: float = ACTION_TIMEOUT_SECONDS,
+    max_actions: int = MAX_ACTIONS_PER_SESSION,
+) -> SessionOutcome:
+    """Drive one session until the time budget runs out or the surface fails."""
+    rng = rng or random.Random()
+    deadline = clock() + plan.session_seconds(rng)
+    done = failed = 0
+    consecutive = 0
+    seq = 0
+
+    try:
+        await surface.open_session()
+    except LoginRequired as exc:
+        return SessionOutcome("needs_login", 0, 0, str(exc) or "login wall")
+    except Exception as exc:  # noqa: BLE001 - the reason is recorded verbatim
+        return SessionOutcome("failed", 0, 0, f"open_session: {exc}")
+
+    try:
+        while seq < max_actions and clock() < deadline:
+            try:
+                kind, params = choose_action(plan.weights, rng, params_by_kind)
+            except ValueError as exc:
+                return SessionOutcome("failed", done, failed, str(exc))
+
+            seq += 1
+            started = clock()
+            try:
+                detail = await asyncio.wait_for(
+                    surface.perform(kind, params), timeout=action_timeout
+                )
+            except LoginRequired as exc:
+                record_action(
+                    store_path, run_id=run_id, seq=seq, kind=kind, params=params,
+                    outcome="failed", duration_ms=int((clock() - started) * 1000),
+                    detail=f"login required: {exc}",
+                )
+                return SessionOutcome("needs_login", done, failed + 1, str(exc) or "login wall")
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                consecutive += 1
+                record_action(
+                    store_path, run_id=run_id, seq=seq, kind=kind, params=params,
+                    outcome="failed", duration_ms=int((clock() - started) * 1000),
+                    detail=f"{type(exc).__name__}: {exc}",
+                )
+                if consecutive >= MAX_CONSECUTIVE_FAILURES:
+                    return SessionOutcome(
+                        "failed", done, failed,
+                        f"{consecutive} consecutive action failures, last: {exc}",
+                    )
+                await sleep(rng.uniform(2, 5))
+                continue
+
+            done += 1
+            consecutive = 0
+            record_action(
+                store_path, run_id=run_id, seq=seq, kind=kind, params=params,
+                outcome="done", duration_ms=int((clock() - started) * 1000),
+                detail=str(detail or "")[:500],
+            )
+    finally:
+        try:
+            await surface.close()
+        except Exception:  # noqa: BLE001 - closing must never mask the outcome
+            pass
+
+    return SessionOutcome("succeeded", done, failed, None)
+
+
+class PlaywrightWarmingSurface:
+    """A logged-in TikTok session driven like a person would use it.
+
+    Everything platform-specific lives here.  The profile directory is the
+    account's identity: cookies, localStorage and IndexedDB persist there, so a
+    warmed account keeps its session between runs without re-entering a password.
+    """
+
+    def __init__(
+        self,
+        *,
+        profile_dir: Path,
+        context_options: dict[str, Any],
+        launch_args: list[str],
+        init_script: str | None = None,
+        proxy: dict[str, Any] | None = None,
+        headless: bool = True,
+        home_url: str = "https://www.tiktok.com/foryou",
+        rng: random.Random | None = None,
+    ) -> None:
+        self.profile_dir = profile_dir
+        self.context_options = dict(context_options)
+        self.launch_args = list(launch_args)
+        self.init_script = init_script
+        self.proxy = proxy
+        self.headless = headless
+        self.home_url = home_url
+        self.rng = rng or random.Random()
+        self._playwright = None
+        self._context = None
+        self._page = None
+
+    # -- lifecycle --------------------------------------------------------
+    async def open_session(self) -> None:
+        from playwright.async_api import async_playwright  # imported lazily on purpose
+
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self._playwright = await async_playwright().start()
+        # Context options are launch options for a persistent context; anything
+        # Playwright does not accept there (window geometry) is injected by the
+        # profile's init script instead.
+        allowed = {
+            "viewport", "screen", "device_scale_factor", "is_mobile", "has_touch",
+            "locale", "timezone_id", "color_scheme", "reduced_motion",
+            "forced_colors", "user_agent", "extra_http_headers",
+            "http_credentials", "geolocation", "permissions",
+        }
+        launch: dict[str, Any] = {
+            **{k: v for k, v in self.context_options.items() if k in allowed},
+            "user_data_dir": str(self.profile_dir),
+            "headless": self.headless,
+            "args": self.launch_args,
+        }
+        if self.proxy:
+            launch["proxy"] = self.proxy
+        self._context = await self._playwright.chromium.launch_persistent_context(**launch)
+        self._context.set_default_timeout(20_000)
+        if self.init_script:
+            await self._context.add_init_script(self.init_script)
+        pages = self._context.pages
+        self._page = pages[0] if pages else await self._context.new_page()
+        await self._page.goto(self.home_url, wait_until="domcontentloaded")
+        await self._settle(1.5, 3.5)
+        await self._assert_logged_in()
+
+    async def close(self) -> None:
+        for closer in (
+            getattr(self._context, "close", None),
+            getattr(self._playwright, "stop", None),
+        ):
+            if closer is None:
+                continue
+            try:
+                await closer()
+            except Exception:  # noqa: BLE001
+                pass
+        self._context = self._page = self._playwright = None
+
+    # -- login detection --------------------------------------------------
+    async def _assert_logged_in(self) -> None:
+        page = self._page
+        if page is None:
+            raise LoginRequired("no page")
+        if is_login_path(page.url or ""):
+            raise LoginRequired("redirected to /login")
+        wall = page.locator('[data-e2e="login-button"], [data-e2e="login-modal"]')
+        if await wall.count() and await wall.first.is_visible():
+            raise LoginRequired("login prompt visible")
+
+    # -- actions ----------------------------------------------------------
+    async def perform(self, kind: str, params: dict[str, Any]) -> str:
+        handler = {
+            "browse_feed": self._browse_feed,
+            "watch": self._watch,
+            "like": self._like,
+            "search": self._search,
+            "pause": self._pause,
+        }.get(kind)
+        if handler is None:
+            raise ValueError(f"no handler for action {kind!r}")
+        return await handler(params)
+
+    async def _browse_feed(self, params: dict[str, Any]) -> str:
+        page = self._require_page()
+        low = int(params.get("dwell_min_ms", 1200))
+        high = int(params.get("dwell_max_ms", 6000))
+        scrolls = int(params.get("scrolls", 3))
+        moved = 0
+        for _ in range(max(1, scrolls)):
+            await self._human_move()
+            delta = self.rng.randint(420, 900)
+            await page.mouse.wheel(0, delta)
+            moved += 1
+            await self._settle(min(low, high) / 1000, max(low, high) / 1000)
+        return f"scrolled {moved}x"
+
+    async def _watch(self, params: dict[str, Any]) -> str:
+        seconds = float(params.get("seconds", 8))
+        jitter = seconds * self.rng.uniform(-0.15, 0.25)
+        await self._settle(max(1.0, seconds + jitter), max(1.5, seconds + jitter + 0.5))
+        await self._human_move()
+        return f"watched {seconds:.0f}s"
+
+    async def _like(self, params: dict[str, Any]) -> str:
+        chance = float(params.get("chance", 0.6))
+        if self.rng.random() > chance:
+            return "skipped like"
+        page = self._require_page()
+        icon = page.locator('[data-e2e="like-icon"]')
+        if not await icon.count():
+            return "no like control on page"
+        box = await icon.first.bounding_box()
+        if not box:
+            return "like control not visible"
+        await self._human_move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        await icon.first.click()
+        await self._settle(0.4, 1.2)
+        return "liked"
+
+    async def _search(self, params: dict[str, Any]) -> str:
+        page = self._require_page()
+        query = str(params["query"])
+        await page.goto(
+            f"https://www.tiktok.com/search?q={query}",
+            wait_until="domcontentloaded",
+        )
+        await self._settle(1.5, 3.0)
+        await self._assert_logged_in()
+        await self._human_move()
+        await page.mouse.wheel(0, self.rng.randint(300, 700))
+        await self._settle(1.0, 2.5)
+        return f"searched {query!r}"
+
+    async def _pause(self, params: dict[str, Any]) -> str:
+        seconds = float(params.get("seconds", 20))
+        await self._settle(seconds, seconds + 2)
+        return f"paused {seconds:.0f}s"
+
+    # -- helpers ----------------------------------------------------------
+    @property
+    def page(self):
+        """The live page, for callers that only need to look at it (screenshots)."""
+        return self._require_page()
+
+    def _require_page(self):
+        if self._page is None:
+            raise RuntimeError("session is not open")
+        return self._page
+
+    async def _settle(self, low: float, high: float) -> None:
+        if high < low:
+            low, high = high, low
+        await asyncio.sleep(self.rng.uniform(low, high))
+
+    async def _human_move(self, x: float | None = None, y: float | None = None) -> None:
+        page = self._page
+        if page is None:
+            return
+        viewport = page.viewport_size or {"width": 1024, "height": 768}
+        target_x = x if x is not None else self.rng.uniform(120, viewport["width"] - 120)
+        target_y = y if y is not None else self.rng.uniform(120, viewport["height"] - 120)
+        try:
+            await page.mouse.move(target_x, target_y, steps=self.rng.randint(6, 18))
+        except Exception:  # noqa: BLE001 - a failed hover is not a session failure
+            pass

@@ -1,0 +1,32 @@
+# Tencent Cloud CVM / Lighthouse deployment.
+# One service block = one warming account. `scripts/run_warming_account.sh`
+# renders this file per account; do not scale a single block to N accounts —
+# an account is a container, a volume and an exit address.
+services:
+  warming:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.warming
+    image: aitoearn-warming:p0
+    container_name: "warming-${WARMING_ACCOUNT:?set WARMING_ACCOUNT}"
+    env_file: [.env.warming]
+    environment:
+      WARMING_PROXY: "${WARMING_PROXY:?set WARMING_PROXY}"
+      WARMING_EXPECTED_IP: "${WARMING_EXPECTED_IP:-}"
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+      - /run:size=16m
+      - /root:size=64m
+    shm_size: 1gb
+    pids_limit: 512
+    mem_limit: 2g
+    cpus: 1.0
+    volumes:
+      - "./data/warming_profiles/${WARMING_ACCOUNT}:/data/warming_profiles"
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "3"}
+    restart: unless-stopped
