@@ -99,7 +99,9 @@ docker exec aitoearn-nginx nginx -s reload
 
 Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38f4177edb167638dd371887b79c49b515b5a08fd98a7ffb0dc0635c`。公网 Ops 页面、健康接口和新版 JavaScript 均返回 200。SQLite 完整性检查通过，保留 44 条授权任务及 1 个工作区。
 
-在禁用外网的正式镜像中，两条合成任务收到匹配的授权结果后自动完成，并释放各自的浏览器。同名旧映射保持等待。真实 TikTok 登录和授权回调尚未验收。回退脚本为 `.ops-auth-5d3c382.aX8gD8/rollback.sh`。
+在禁用外网的正式镜像中，两条合成任务收到匹配的授权结果后自动完成，并释放各自的浏览器。同名旧映射保持等待。回退脚本为 `.ops-auth-5d3c382.aX8gD8/rollback.sh`。
+
+2026-12-08 用真实账号完成端到端验收（`main-46e70cb`）：账号密码登录、2FA TOTP、中文同意页的「继续」、OAuth 回调、本地账号映射逐段走通，4 个账号全部绑定成功且本地授权状态为 1；其中 2 个账号并发执行。同一轮发现并修掉一个状态缺陷：任务在等待绑定时写入的 `attention_reason` 会留到完成之后，接口出现「已完成 + 正在等待同步」的自相矛盾。`set_authorization_review` 现在在同一条语句里清空该字段，`tests/test_batch_auto_login.py:168` 守住这个行为。
 
 ## 验证记录
 
