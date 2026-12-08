@@ -4,14 +4,19 @@
 # ///
 from __future__ import annotations
 
+import logging
 import mimetypes
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, AsyncIterator, Literal
 from urllib.parse import urlsplit
 
+import anyio
 import httpx
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
@@ -29,7 +34,123 @@ AccountId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 DraftId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
 LocalPath = Annotated[str, Field(min_length=1, description="Absolute video path on the machine running this MCP.")]
 
-mcp = FastMCP("aitoearn-publish")
+logger = logging.getLogger(__name__)
+
+
+def remote_mcp_settings() -> tuple[str, str] | None:
+    url = os.getenv("AITOEARN_MCP_URL", "").strip()
+    api_key = os.getenv("AITOEARN_MCP_API_KEY", "").strip()
+    if not url and not api_key:
+        return None
+    try:
+        parts = urlsplit(url)
+        allowed_scheme = parts.scheme == "https" or (
+            parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        )
+        valid = (
+            allowed_scheme
+            and parts.hostname
+            and parts.username is None
+            and parts.password is None
+            and not parts.query
+            and not parts.fragment
+            and api_key
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise ValueError(
+            "Set AITOEARN_MCP_URL to the self-hosted HTTPS MCP endpoint and set "
+            "AITOEARN_MCP_API_KEY (HTTP is allowed on loopback)."
+        )
+    return url, api_key
+
+
+@asynccontextmanager
+async def remote_session(url: str, api_key: str) -> AsyncIterator[ClientSession]:
+    async with httpx.AsyncClient(
+        headers={"x-api-key": api_key},
+        follow_redirects=False,
+        timeout=httpx.Timeout(150.0, connect=5.0),
+    ) as client:
+        async with streamable_http_client(url, http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                yield session
+
+
+class AiToEarnMCP(FastMCP):
+    """Expose the local publisher and self-hosted tools in one MCP tool list."""
+
+    async def list_tools(self) -> list[types.Tool]:
+        local = await super().list_tools()
+        try:
+            settings = remote_mcp_settings()
+        except ValueError as exc:
+            logger.warning("%s Local publish tools are still available.", exc)
+            return local
+        if settings is None:
+            return local
+
+        tools = {tool.name: tool for tool in local}
+        seen_cursors: set[str] = set()
+        cursor = None
+        try:
+            with anyio.fail_after(10):
+                async with remote_session(*settings) as session:
+                    while True:
+                        page = await session.list_tools(cursor=cursor)
+                        for tool in page.tools:
+                            tools.setdefault(tool.name, tool)
+                        cursor = page.nextCursor
+                        if not cursor:
+                            break
+                        if cursor in seen_cursors:
+                            raise ValueError("Remote MCP repeated a tool list cursor.")
+                        seen_cursors.add(cursor)
+        except Exception:
+            logger.warning(
+                "Could not list AiToEarn remote MCP tools. Check the endpoint and API key. "
+                "Local publish tools are still available."
+            )
+            return local
+        return list(tools.values())
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any]
+    ) -> list[types.ContentBlock] | dict[str, Any] | types.CallToolResult:
+        if any(tool.name == name for tool in await super().list_tools()):
+            return await super().call_tool(name, arguments)
+
+        settings = remote_mcp_settings()
+        if settings is None:
+            raise ValueError(
+                "Set AITOEARN_MCP_URL and AITOEARN_MCP_API_KEY to use remote AiToEarn tools."
+            )
+        try:
+            with anyio.fail_after(150):
+                async with remote_session(*settings) as session:
+                    # Return the upstream result intact, without a tool-list request after a write.
+                    return await session.send_request(
+                        types.ClientRequest(
+                            types.CallToolRequest(
+                                params=types.CallToolRequestParams(name=name, arguments=arguments)
+                            )
+                        ),
+                        types.CallToolResult,
+                    )
+        except TimeoutError:
+            raise RuntimeError(
+                "AiToEarn remote MCP timed out. If the call changed state, check the result before retrying."
+            ) from None
+        except Exception:
+            raise RuntimeError(
+                "AiToEarn remote MCP request failed. Check the endpoint and API key. "
+                "If the call changed state, check the result before retrying."
+            ) from None
+
+
+mcp = AiToEarnMCP("aitoearn")
 
 
 class PublishStatus(BaseModel):

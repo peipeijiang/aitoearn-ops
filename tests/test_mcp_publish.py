@@ -17,6 +17,12 @@ DRAFT_ID = "a" * 32
 FLOW_ID = "ops-aaaaaaaaaa-fake"
 VIDEO = b"fixture video bytes"
 ACCOUNT_ID = "tiktok-test"
+REMOTE_KEY = "integration-test-key"
+REMOTE_TOOLS = [
+    {"name": name, "description": "Read-only report data", "inputSchema": {"type": "object"},
+     "annotations": {"readOnlyHint": True}}
+    for name in ("listChannelPublishRecords", "listChannelWorks", "getChannelAccountAnalytics", "getChannelWorkAnalytics")
+]
 
 
 @contextmanager
@@ -53,7 +59,9 @@ def mock_ops(*, publish_status: int = 200):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
             requests.append(("POST", self.path, body))
-            if self.path == "/ops/api/drafts":
+            if self.path == "/ops/mcp":
+                self.handle_mcp(json.loads(body))
+            elif self.path == "/ops/api/drafts":
                 self.send_json(201, {"item": {"id": DRAFT_ID, "title": "video", "status": "draft"}})
             elif self.path == f"/ops/api/drafts/{DRAFT_ID}/ai":
                 self.send_json(200, {"title": "Generated title", "body": "Generated caption", "tags": ["#test"]})
@@ -68,6 +76,38 @@ def mock_ops(*, publish_status: int = 200):
                     })
             else:
                 self.send_json(404, {"detail": "missing route"})
+
+        def handle_mcp(self, request):
+            if self.headers.get("x-api-key") != REMOTE_KEY:
+                self.send_json(401, {"detail": "invalid key"})
+                return
+            method = request["method"]
+            if method == "initialize":
+                result = {
+                    "protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "report-data", "version": "1"},
+                }
+            elif method == "notifications/initialized":
+                self.send_response(202)
+                self.end_headers()
+                return
+            elif method == "tools/list":
+                result = (
+                    {"tools": REMOTE_TOOLS[2:]}
+                    if request.get("params", {}).get("cursor") == "next"
+                    else {"tools": REMOTE_TOOLS[:2], "nextCursor": "next"}
+                )
+            elif method == "tools/call":
+                name = request["params"]["name"]
+                result = {
+                    "content": [{"type": "text", "text": "report data"}],
+                    "structuredContent": {"tool": name, "arguments": request["params"].get("arguments")},
+                    "isError": name == "getChannelWorkAnalytics",
+                }
+            else:
+                self.send_json(400, {"detail": "unexpected MCP method"})
+                return
+            self.send_json(200, {"jsonrpc": "2.0", "id": request["id"], "result": result})
 
         def do_PATCH(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -85,12 +125,12 @@ def mock_ops(*, publish_status: int = 200):
         thread.join()
 
 
-def exercise(base_url, action):
+def exercise(base_url, action, *, remote_env=None):
     async def run():
         params = StdioServerParameters(
             command=sys.executable,
             args=[str(SCRIPT)],
-            env={"AITOEARN_OPS_BASE_URL": base_url},
+            env={"AITOEARN_OPS_BASE_URL": base_url, **(remote_env or {})},
         )
         with anyio.fail_after(15):
             async with stdio_client(params) as (read, write):
@@ -101,7 +141,7 @@ def exercise(base_url, action):
     return anyio.run(run)
 
 
-def test_publish_local_video_with_ai_then_read_status_over_stdio(tmp_path):
+def test_unified_mcp_discovers_tools_reads_report_data_and_simulates_publish(tmp_path):
     video = tmp_path / "Mi cámara.mp4"
     video.write_bytes(VIDEO)
 
@@ -110,6 +150,13 @@ def test_publish_local_video_with_ai_then_read_status_over_stdio(tmp_path):
         assert tools["list_video_publish_accounts"].annotations.readOnlyHint
         assert tools["get_video_publish_status"].annotations.readOnlyHint
         assert not tools["publish_local_video"].annotations.readOnlyHint
+        for remote in REMOTE_TOOLS:
+            assert tools[remote["name"]].annotations.readOnlyHint
+            assert tools[remote["name"]].inputSchema == remote["inputSchema"]
+        for name in ("listChannelPublishRecords", "getChannelAccountAnalytics", "getChannelWorkAnalytics"):
+            result = await session.call_tool(name, {"accountId": ACCOUNT_ID})
+            assert result.structuredContent == {"tool": name, "arguments": {"accountId": ACCOUNT_ID}}
+            assert result.isError == (name == "getChannelWorkAnalytics")
         accounts = await session.call_tool("list_video_publish_accounts", {})
         assert not accounts.isError, accounts
         assert accounts.structuredContent["result"] == [
@@ -132,7 +179,9 @@ def test_publish_local_video_with_ai_then_read_status_over_stdio(tmp_path):
         assert status.structuredContent["work_link"] == "https://www.tiktok.com/@example/video/1"
 
     with mock_ops() as (base_url, requests):
-        exercise(base_url, call)
+        exercise(base_url, call, remote_env={
+            "AITOEARN_MCP_URL": f"{base_url}/mcp", "AITOEARN_MCP_API_KEY": REMOTE_KEY,
+        })
 
     upload = next(body for method, path, body in requests if method == "POST" and path == "/ops/api/drafts")
     assert VIDEO in upload
@@ -184,3 +233,15 @@ def test_refuses_to_contact_an_implicit_deployment():
         assert "AITOEARN_OPS_BASE_URL" in result.content[0].text
 
     exercise("", call)
+
+
+def test_remote_auth_failure_leaves_local_tools_available():
+    async def call(session):
+        names = {tool.name for tool in (await session.list_tools()).tools}
+        assert names == {"list_video_publish_accounts", "publish_local_video", "get_video_publish_status"}
+        assert not (await session.call_tool("list_video_publish_accounts", {})).isError
+
+    with mock_ops() as (base_url, _):
+        exercise(base_url, call, remote_env={
+            "AITOEARN_MCP_URL": f"{base_url}/mcp", "AITOEARN_MCP_API_KEY": "wrong-test-key",
+        })
