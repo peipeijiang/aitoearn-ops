@@ -26,8 +26,11 @@ def test_authorization_task_is_visible_after_restart(tmp_path, monkeypatch):
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
         establish_session(client)
         task["status"] = "expired"
-        assert client.get("/api/authorization-tasks").json()["items"] == [task]
-        assert client.get(f"/api/authorization-tasks/{task['id']}").json()["item"] == task
+        stable = {k: v for k, v in task.items() if k not in ("outcome", "human_seconds_left")}
+        listed = {k: v for k, v in client.get("/api/authorization-tasks").json()["items"][0].items() if k not in ("outcome", "human_seconds_left")}
+        assert listed == stable
+        single = {k: v for k, v in client.get(f"/api/authorization-tasks/{task['id']}").json()["item"].items() if k not in ("outcome", "human_seconds_left")}
+        assert single == stable
         assert client.get("/api/authorization-tasks/missing").status_code == 404
 
 
@@ -539,3 +542,51 @@ def test_viewer_idle_timeout_environment_bounds():
         env = dict(os.environ, OPS_VIEWER_IDLE_SECONDS=raw)
         output = subprocess.check_output([sys.executable, '-c', 'from app.config import settings; print(settings.viewer_idle_seconds)'], env=env, text=True)
         assert output.strip() == expected
+
+
+def test_attach_viewer_rebinds_a_window_left_open_across_a_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
+        created = client.post("/api/authorization-tasks", json={})
+        task = created.json()["item"]
+        # No browser yet: the window must be told to reopen from the row.
+        assert client.post(f"/api/authorization-tasks/{task['id']}/viewer/attach").status_code == 409
+        main.viewer_sessions[task["id"]] = {"closing": False, "activity": main.time.monotonic()}
+        main.viewer_capabilities[task["id"]] = "capability-after-retry"
+        try:
+            attached = client.post(f"/api/authorization-tasks/{task['id']}/viewer/attach")
+            assert attached.status_code == 200
+            assert attached.headers["Cache-Control"] == "no-store"
+            assert attached.json()["viewer_capability"] == "capability-after-retry"
+            # The endpoint is not a capability bypass: another operator cannot
+            # reach it without a session cookie.
+            client.headers.pop("Cookie", None)
+            assert client.post(f"/api/authorization-tasks/{task['id']}/viewer/attach").status_code == 403
+        finally:
+            main.viewer_sessions.pop(task["id"], None)
+            main.viewer_capabilities.pop(task["id"], None)
+
+
+def test_attach_viewer_refuses_a_different_operator(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        owner = establish_session(client)
+        created = client.post("/api/authorization-tasks", json={})
+        task = created.json()["item"]
+        main.viewer_sessions[task["id"]] = {"closing": False, "activity": main.time.monotonic()}
+        main.viewer_capabilities[task["id"]] = "capability-after-retry"
+        main.viewer_owners[task["id"]] = owner
+        try:
+            second = TestClient(main.app, headers={"Origin": "http://testserver"})
+            assert second.post("/api/authorization-session").status_code == 200
+            token = second.cookies[main.OPERATOR_COOKIE]
+            response = second.post(
+                f"/api/authorization-tasks/{task['id']}/viewer/attach",
+                headers={"Cookie": f"{main.OPERATOR_COOKIE}={token}"},
+            )
+            assert response.status_code == 403
+        finally:
+            main.viewer_sessions.pop(task["id"], None)
+            main.viewer_capabilities.pop(task["id"], None)
+            main.viewer_owners.pop(task["id"], None)

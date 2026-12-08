@@ -922,7 +922,20 @@ async function loadAuthorizationTasks() {
         head.append(badge);
       }
       info.append(head);
+      if (item.outcome?.sentence) {
+        const line = document.createElement("span");
+        line.className = "auth-task-desc";
+        line.textContent = item.outcome.sentence;
+        info.append(line);
+        if (item.outcome.action) {
+          const next = document.createElement("span");
+          next.className = "auth-task-desc is-next";
+          next.textContent = item.outcome.action;
+          info.append(next);
+        }
+      }
       const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
+      if (item.status === "expired" && item.attention_reason) reasons.expired = item.attention_reason;
       if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
       if (item.status === "completed" && item.review_reason) reasons.completed = item.review_reason;
       if (item.status === "failed" && item.attention_reason) reasons.failed = item.attention_reason;
@@ -1559,7 +1572,34 @@ async function refreshFrame() {
     frame.hidden = false;
     setAuthViewerLoading(false);
     authTimer = setTimeout(refreshFrame, 1000);
-  } catch (error) { $("#auth-viewer-status").textContent = error.message; }
+  } catch (error) {
+    if (await reattachAuthViewer()) return;
+    $("#auth-viewer-status").textContent = error.message;
+  }
+}
+async function reattachAuthViewer() {
+  // A retry replaces the browser and its capability.  Rebind once so the
+  // window the operator already has open follows the new session instead of
+  // sitting on "画面已关闭" until they close and reopen it.
+  if (!activeAuth || activeAuth.ending || activeAuth.reattaching || activeAuth.reattached) return false;
+  const current = activeAuth;
+  current.reattaching = true;
+  try {
+    const result = await authRequest(current.id, "viewer/attach", "");
+    if (activeAuth !== current || !result || !result.viewer_capability) return false;
+    current.secret = result.viewer_capability;
+    current.reattached = true;
+    authSecrets.set(current.id, result.viewer_capability);
+    try { sessionStorage.setItem(`auth:${current.id}`, result.viewer_capability); } catch {}
+    setAuthViewerLoading(false);
+    $("#auth-viewer-status").textContent = "已重新连接授权画面";
+    setTimeout(refreshFrame, 800);
+    return true;
+  } catch (error) {
+    return false;
+  } finally {
+    current.reattaching = false;
+  }
 }
 function authInput(action) {
   if (!activeAuth || activeAuth.ending || activeAuth.starting) return;

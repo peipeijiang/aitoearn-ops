@@ -37,6 +37,19 @@ class Settings:
     ).rstrip("/")
     viewer_idle_seconds: int = max(60, min(86400, _int_env("OPS_VIEWER_IDLE_SECONDS", 1800)))
     viewer_limit: int = max(1, min(20, _int_env("OPS_VIEWER_LIMIT", 10)))
+    # A batch slot is a real Chromium and a real login.  Two knobs keep a
+    # 20-row CSV from turning into 20 simultaneous sign-ins on one egress IP:
+    # starts are spaced, and a task parked on a human check gives its slot back
+    # after this long instead of blocking the queue for viewer_idle_seconds.
+    auto_stagger_seconds: float = max(
+        0.0, min(60.0, float(os.getenv("OPS_AUTO_STAGGER_SECONDS", "4")))
+    )
+    # How long a parked browser waits for a human before the slot is handed
+    # back.  The browser itself stays until human_hold_seconds.
+    auto_hold_seconds: int = max(30, min(3600, _int_env("OPS_AUTO_HOLD_SECONDS", 90)))
+    human_hold_seconds: int = max(
+        120, min(7200, _int_env("OPS_HUMAN_HOLD_SECONDS", 1800))
+    )
     proxy_controller_base: str = os.getenv(
         "OPS_AUTH_PROXY_CONTROLLER", "http://aitoearn-auth-proxy:9090"
     ).rstrip("/")
