@@ -1,8 +1,10 @@
-# Relay 频道列表建连补丁
+# 腾讯云 Relay 频道列表补丁
 
-自建频道管理通过 Relay 读取官网账号资料。腾讯云生产容器实测默认单地址建连等待为 250 ms。将频道列表接口的单地址等待调整为 4 秒，并增加连接复用与 15 秒的请求超时。现有的定时同步也通过该接口读取账号。
+Relay 的频道列表接口每次最多接受 20 个账号 ID。一次提交 21 个或更多 ID 会触发参数校验错误，自建频道管理会把整批标为离线。补丁将带 ID 筛选的请求按每批最多 20 个 ID 拆分，再合并结果。
 
-从容器读取当前生效的脱敏版 `relay-client.service.js` 到专用临时目录。在该目录核对基线并生成候选文件。`PATCH` 为本目录下 `relay-client.patch` 的绝对路径。
+频道列表请求沿用 4 秒单地址建连等待、连接复用和 15 秒请求超时。其他 Relay 客户端请求使用腾讯云部署的 IPv4 设置。
+
+在临时目录准备脱敏后、尚未应用网络补丁的 `relay-client.service.js`。使用以下命令检查基线并生成待部署的文件。`PATCH` 为本目录下 `relay-client.patch` 的绝对路径。
 
 ```bash
 printf '%s  %s\n' ce81c704a013ca079d9bdab18d0cf660e20990892702a3326e29ea92f097dcd6 relay-client.service.js | sha256sum -c - &&
@@ -11,8 +13,8 @@ printf '%s  %s\n' ce81c704a013ca079d9bdab18d0cf660e20990892702a3326e29ea92f097dc
   node --check relay-client.service.js
 ```
 
-生产发布前备份当前挂载文件。沿用现有脱敏挂载与 Compose 配置，只重建 `aitoearn-server`。核对频道列表连续返回真实昵称与在线状态，确认定时同步恢复。回滚时恢复备份并重建同一个服务。
+备份当前挂载文件。将生成的文件替换到脱敏挂载目录，重建 `aitoearn-server`，并重载 Nginx。核对公网频道列表中的账号数量、昵称和状态。确认账号同步定时器至少成功运行一轮。回滚时恢复备份，再重建同一服务并重载 Nginx。
 
-在腾讯云容器中单独加载候选文件，通过同一 Relay 配置连续执行 5 次只读查询，每次均返回 10 个在线的 TikTok 频道。单次耗时约 0.9–2.0 秒。现有账号同步的 6 项测试通过。
+2026-12-08 腾讯云上线后，公网接口连续两次返回 23 个在线 TikTok 频道，昵称全部恢复。随后一轮账号同步定时器退出码为 0。回滚脚本位于部署目录下的 `.relay-channel-ids.8j0Xcl/rollback.sh`。
 
-频道状态展示及验收记录见 [#13](https://github.com/peipeijiang/aitoearn-ops/issues/13)。
+此前的建连故障见 [#13](https://github.com/peipeijiang/aitoearn-ops/issues/13)。
