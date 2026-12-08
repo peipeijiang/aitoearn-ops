@@ -87,6 +87,14 @@ docker exec aitoearn-nginx nginx -s reload
 2. 服务器 Git 若报 `dubious ownership`，先确认目录所有者和执行账号，再为该用户配置准确的 `safe.directory`。
 3. 宿主机 8090 由 X-MinimaxH3 使用。用 HTTPS 8080 检查 Web 和 Ops。
 
+### 2026-12-08 Server Relay 恢复
+
+腾讯云容器到 `aitoearn.ai` 的默认双栈连接超时，IPv6 返回网络不可达。自建频道服务把所有未能读取的 Relay 账号显示为离线，昵称退回 Relay ID。
+
+使用 `deploy/log-redaction/build.py --relay-ipv4 BASELINE_DIR OUTPUT_DIR` 生成补丁。该选项仅将 Server Relay 客户端和 Relay 转发层的 HTTPS 请求固定为 IPv4。线上只替换 `log-redaction-patch/` 内对应的两个文件，重建 `aitoearn-server`，然后重载 Nginx。原后端镜像不变。回退脚本为 `.relay-ipv4.WRQ3iz/rollback.sh`。
+
+切换后，容器内接口和公网 HTTPS 频道接口均返回 10 条原有 TikTok 绑定，全部在线，且没有 Relay ID 占位昵称。授权入口和会话查询均返回 200，同一新会话处于 `pending`。Relay 同步定时器也已恢复正常退出。
+
 ## 验证记录
 
 - Python 全量测试为 **223 passed / 1 skipped**。三个脚本用真实 Chromium 在合成信息流中各识别两条、确认一次点赞。分别在本地和腾讯云的正式 Ops 镜像中通过，后者使用禁用外网的容器。可用 `.venv/bin/python scripts/smoke_cloudspace.py` 重跑。
