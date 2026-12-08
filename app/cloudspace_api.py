@@ -13,7 +13,8 @@ from playwright.async_api import Error as BrowserError
 from app import cloud_browser, cloudspace, rpa_schema
 from app.automations import platform_of, runnable
 from app.cloud_access import require_cloud_operator
-from app.cloud_network import DURATIONS, list_proxies, normalize_proxy, public_workspace
+from app.cloud_network import normalize_proxy, public_workspace, system_proxy_catalog, test_system_proxy
+from app.cloud_proxy_routes import ProxyRouteError
 
 router = APIRouter(prefix="/api/cloud-spaces", tags=["cloud-spaces"], dependencies=[Depends(require_cloud_operator)])
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -36,7 +37,7 @@ class SpaceIn(BaseModel):
     platform: Literal["tiktok", "facebook"] | None = None
     proxy: dict[str, Any] | None = None
     viewport: dict[str, int] | None = None
-    timeout_seconds: int | None = Field(None, validation_alias=AliasChoices("timeout_seconds", "timeoutSeconds"))
+    timeout_seconds: int | None = Field(None, strict=True, validation_alias=AliasChoices("timeout_seconds", "timeoutSeconds"))
 
 
 def _changes(body: SpaceIn, previous: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -48,9 +49,11 @@ def _changes(body: SpaceIn, previous: dict[str, Any] | None = None) -> dict[str,
         changes["name"] = name
     if "platform" in changes and changes["platform"] is None:
         raise HTTPException(400, "Select a platform")
-    if "timeout_seconds" in changes and changes["timeout_seconds"] not in DURATIONS:
-        if not previous or changes["timeout_seconds"] != previous["timeout_seconds"]:
-            raise HTTPException(400, "Select a supported duration")
+    if "timeout_seconds" in changes:
+        timeout = changes["timeout_seconds"]
+        if not (timeout is not None and 300 <= timeout <= 21600 and timeout % 60 == 0):
+            if not previous or timeout != previous["timeout_seconds"]:
+                raise HTTPException(400, "Session duration must be a whole number from 5 to 360 minutes")
     if "viewport" in changes:
         view = changes["viewport"] or {}
         if set(view) != {"width", "height"} or not (320 <= view["width"] <= 3840 and 240 <= view["height"] <= 2160):
@@ -123,11 +126,22 @@ def list_all_executions(page: int = Query(1, ge=1), pageSize: int = Query(20, ge
 
 
 @router.get("/proxies")
-def system_proxies() -> dict[str, Any]:
+async def system_proxies(response: Response) -> dict[str, Any]:
+    response.headers.update(NO_CACHE)
+    return await system_proxy_catalog()
+
+
+@router.post("/proxies/{proxy_id}/test")
+async def system_proxy_test(proxy_id: str, response: Response) -> dict[str, Any]:
+    response.headers.update(NO_CACHE)
     try:
-        return {"proxies": list_proxies()}
-    except ValueError:
-        raise HTTPException(503, "The system proxy directory is misconfigured") from None
+        return await test_system_proxy(proxy_id)
+    except ProxyRouteError as exc:
+        raise _route_error(exc) from None
+
+
+def _route_error(exc: ProxyRouteError) -> HTTPException:
+    return HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)})
 
 
 @router.get("")
@@ -175,6 +189,8 @@ async def start_workspace(space_id: str) -> dict[str, Any]:
         return await cloudspace.start_space(db_path, data_dir, space_id)
     except KeyError:
         raise HTTPException(404, "workspace not found") from None
+    except ProxyRouteError as exc:
+        raise _route_error(exc) from None
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from None
 

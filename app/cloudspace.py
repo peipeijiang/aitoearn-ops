@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app import cloud_browser, cloud_execution
-from app.cloud_network import browser_proxy
+from app.cloud_network import browser_proxy, is_batch_route
+from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError
 from app.automations import WarmingScript, platform_of
 from app.browser_profile import build_profile
 from app.db import connect, utc_now
@@ -463,6 +464,7 @@ def fire_schedule(path: Path, schedule_id: str, *, due_at: datetime | None = Non
 # browser lifecycle
 # --------------------------------------------------------------------------
 LIVE: dict[str, Any] = {}
+_PINNED_PROXIES: dict[str, PinnedRoute] = {}
 _LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _EXECUTIONS: dict[str, asyncio.Task] = {}
 _CANCEL_REQUESTED: set[asyncio.Task] = set()
@@ -481,7 +483,15 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
     from app.warming_runner import FacebookWarmingSurface, PlaywrightWarmingSurface
 
     profile = data_dir / "cloud_spaces" / space["id"]
-    proxy = browser_proxy(space.get("proxy"))
+    network = space.get("proxy") or {}
+    # A batch node's Playwright options are assigned after its private listener is ready.
+    batch = network.get("type") == "proxy" and is_batch_route(network.get("id"))
+    try:
+        proxy = browser_proxy(network) if not batch else None
+    except ValueError:
+        raise ProxyRouteError(
+            "proxy_unavailable", "This workspace proxy is unavailable. Check its network settings.",
+        ) from None
     viewport = space.get("viewport") or {"width": 1920, "height": 1080}
     browser_env = dict(os.environ)
     browser_env.setdefault("OPS_BROWSER_LOCALE", "en-US")
@@ -525,8 +535,12 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
             return {"space_id": space_id, "status": "running", "reused": True}
         set_space_status(path, space_id, "starting")
         surface = None
+        pinned_proxy = None
         try:
             surface = _surface_for(space, data_dir, headless=headless, manual=manual)
+            pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
+            if pinned_proxy is not None:
+                _PINNED_PROXIES[space_id] = pinned_proxy
             await asyncio.wait_for(surface.open_session(), timeout=90)
             LIVE[space_id] = surface
             cloud_browser.opened(space, surface, lambda: stop_space(path, space_id),
@@ -538,9 +552,17 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
             if surface is not None:
                 with contextlib.suppress(Exception):
                     await surface.close()
+            await _close_pinned_proxy(space_id)
             if isinstance(exc, asyncio.CancelledError):
                 set_space_status(path, space_id, "stopped")
                 raise
+            if isinstance(exc, ProxyRouteError):
+                set_space_status(path, space_id, "failed", error=str(exc))
+                raise
+            if pinned_proxy is not None:
+                message = "Browser did not start with this node. Test the node or select another one."
+                set_space_status(path, space_id, "failed", error=message)
+                raise ProxyRouteError("proxy_browser_failed", message) from None
             message = "Browser did not start. Check the workspace network and retry."
             set_space_status(path, space_id, "failed", error=message)
             logging.getLogger(__name__).warning("Cloud workspace %s startup failed (%s)", space_id, type(exc).__name__)
@@ -548,6 +570,12 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         if manual:
             _MANUAL.add(space_id)
         return {"space_id": space_id, "status": "running", "reused": False}
+
+
+async def _close_pinned_proxy(space_id: str) -> None:
+    pinned = _PINNED_PROXIES.pop(space_id, None)
+    if pinned is not None:
+        await pinned.close()
 
 
 async def _close_space(path: Path, space_id: str) -> None:
@@ -562,7 +590,10 @@ async def _close_space(path: Path, space_id: str) -> None:
         if surface is not None:
             await surface.close()
     finally:
-        set_space_status(path, space_id, "stopped")
+        try:
+            await _close_pinned_proxy(space_id)
+        finally:
+            set_space_status(path, space_id, "stopped")
 
 
 async def stop_space(path: Path, space_id: str) -> dict[str, Any]:

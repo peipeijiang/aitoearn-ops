@@ -45,9 +45,17 @@ async function api(path = "", method = "GET", body) {
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const known = { 401: "会话未通过认证，请重新打开已登录的 Ops 页面。", 403: "无权执行此操作。" };
+    const known = { 401: "云工作区登录已过期，请刷新页面后重新登录。", 403: "无权执行此操作。" };
     const detail = payload?.detail;
-    const message = typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((item) => item.msg).join("；") : "";
+    const routeMessages = {
+      proxy_unavailable: "原节点已不可用，请刷新列表并重新选择。",
+      proxy_runtime_unavailable: "服务器缺少系统代理组件，请联系管理员。",
+      proxy_start_failed: "无法启动该代理，请选择其他节点。",
+      proxy_test_failed: "通过该节点未能连接 TikTok，请重试或选择其他节点。",
+      proxy_browser_failed: "浏览器未能通过该节点启动，请先测试节点。",
+    };
+    const message = typeof detail === "string" ? detail : Array.isArray(detail)
+      ? detail.map((item) => item.msg).join("；") : routeMessages[detail?.code] || detail?.message;
     throw new Error(known[response.status] || message || "请求失败（HTTP " + response.status + "）");
   }
   return payload;
@@ -243,29 +251,132 @@ async function chooseMode(mode) {
   $("#mode-dialog").showModal();
 }
 
+function proxySource(proxy) {
+  return proxy.profile_id || "configured";
+}
+
+function proxyLatency(proxy) {
+  const delay = proxy?.delay_ms;
+  const latency = Number.isFinite(delay) && delay > 0;
+  return { label: latency ? delay + " ms" : "暂无延迟数据", status: !latency ? "" : delay <= 500 ? "fast" : delay <= 1200 ? "mid" : "slow" };
+}
+
+function proxyGroups({ proxies, profiles }) {
+  const groups = new Map(profiles.map((profile) => [profile.id, { ...profile, nodes: [] }]));
+  for (const proxy of proxies) {
+    groups.get(proxySource(proxy))?.nodes.push(proxy);
+  }
+  return [...groups.values()].filter((group) => group.nodes.length);
+}
+
+function proxyGroupLabel(group) {
+  return (group.id === "legacy" ? "管理员配置" : group.name === "Batch login" ? "批量登录默认订阅" : group.name) + (group.active ? " · 批量登录当前订阅" : "");
+}
+
+function renderProxySummary() {
+  const fields = workspaceForm.elements;
+  const draft = state.workspaceDialog;
+  const selected = draft?.proxies?.find((item) => item.id === fields.proxy_id.value);
+  const test = $("#test-system-proxy");
+  const pending = selected && draft.pendingTests?.has(selected.id);
+  test.disabled = !selected?.testable || pending;
+  test.textContent = pending ? "测试中…" : "测试节点";
+  const result = selected && draft.testResults?.get(selected.id);
+  const feedback = $("#workspace-proxy-test-result");
+  feedback.dataset.failed = Boolean(result?.failed);
+  notice(feedback, result?.message || "");
+  const host = $("#system-proxy-summary");
+  host.hidden = !selected;
+  if (!selected) return;
+  $("#system-proxy-chosen").textContent = selected.name;
+  const latency = proxyLatency(selected);
+  const pill = $("#system-proxy-latency");
+  pill.textContent = latency.label;
+  pill.dataset.status = latency.status;
+}
+
+function renderProxyNodes(selectedId = "") {
+  const fields = workspaceForm.elements;
+  const nodes = (state.workspaceDialog.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
+  options(fields.proxy_id, [["", "请选择节点"], ...nodes.map((item) => {
+    const { label, status } = proxyLatency(item);
+    return [item.id, status ? item.name + " · " + label : item.name];
+  })], selectedId);
+  if (fields.proxy_id.selectedIndex < 0) fields.proxy_id.selectedIndex = 0;
+  fields.proxy_id.disabled = !nodes.length;
+  renderProxySummary();
+}
+
 async function updateProxyFields() {
   const fields = workspaceForm.elements;
-  const selected = state.workspaceDialog;
+  const draft = state.workspaceDialog;
   const type = fields.proxy_type.value;
   $("#system-proxy-fields").hidden = type !== "proxy";
   $("#external-proxy-fields").hidden = type !== "external";
-  fields.server.required = type === "external" && !selected.keepExternal;
+  fields.server.required = type === "external" && !draft.keepExternal;
   fields.proxy_id.required = type === "proxy";
   fields.proxy_id.disabled = type !== "proxy";
   if (type !== "proxy") return;
-  const proxyId = fields.proxy_id.value || selected.space?.proxy?.id;
-  $("#workspace-proxy-note").textContent = "正在读取系统代理…";
+  const revision = (draft.proxyRevision || 0) + 1;
+  draft.proxyRevision = revision;
+  const stillOpen = () => draft === state.workspaceDialog && fields.proxy_type.value === "proxy"
+    && draft.proxyRevision === revision && $("#workspace-dialog").open;
+  const nodeId = fields.proxy_id.value || draft.selectedProxyId;
+  const previousSource = fields.proxy_source.value;
+  const note = $("#workspace-proxy-note");
+  $("#system-proxy-options").hidden = true;
+  $("#system-proxy-summary").hidden = true;
+  notice($("#workspace-proxy-test-result"));
+  fields.proxy_id.disabled = true;
+  options(fields.proxy_id, []);
+  notice(note, "正在读取 Ops 节点…");
   try {
-    const { proxies } = await api("/proxies");
-    if (state.workspaceDialog !== selected || fields.proxy_type.value !== "proxy") return;
-    const items = proxies.map(({ id, name }) => [id, name]);
-    if (proxyId && !items.some(([id]) => String(id) === String(proxyId))) items.push([proxyId, "当前代理（未列出）"]);
-    options(fields.proxy_id, [["", "请选择代理"], ...items], proxyId || "");
-    $("#workspace-proxy-note").textContent = items.length ? "" : "管理员尚未配置系统代理。请选择其他网络或联系管理员。";
+    const catalog = await api("/proxies");
+    if (!stillOpen()) return;
+    const { proxies, warning } = catalog;
+    draft.proxies = proxies;
+    for (const proxy of proxies) {
+      const measured = draft.testResults.get(proxy.id)?.delay;
+      if (measured) proxy.delay_ms = measured;
+    }
+    const sources = proxyGroups(catalog);
+    const node = proxies.find((proxy) => proxy.id === nodeId);
+    const initial = node ? proxySource(node) : sources.find((group) => group.id === previousSource)?.id || sources[0]?.id;
+    options(fields.proxy_source, sources.map((group) => [group.id, proxyGroupLabel(group) + "（" + group.nodes.length + "）"]), initial);
+    $("#system-proxy-options").hidden = !proxies.length;
+    renderProxyNodes(node?.id);
+    notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换网络类型。"
+      : !proxies.length ? "暂无可用节点。请检查 Ops 账号批量登录的订阅，或配置外部代理。"
+      : warning ? "部分管理员配置的代理无法读取，请检查配置。" : "");
   } catch {
-    if (state.workspaceDialog !== selected || fields.proxy_type.value !== "proxy") return;
-    options(fields.proxy_id, proxyId ? [[proxyId, "当前代理"]] : [["", "无法读取代理"]]);
-    $("#workspace-proxy-note").textContent = "系统代理加载失败。切换网络选项可重试。";
+    if (!stillOpen()) return;
+    draft.proxies = [];
+    notice(note, "读取节点失败。请刷新重试。");
+  }
+}
+
+async function testSelectedProxy() {
+  const draft = state.workspaceDialog;
+  const fields = workspaceForm.elements;
+  const id = fields.proxy_id.value;
+  const selected = draft.proxies.find((proxy) => proxy.id === id);
+  if (!selected?.testable || draft.pendingTests.has(id)) return;
+  draft.pendingTests.add(id);
+  draft.testResults.delete(id);
+  renderProxySummary();
+  try {
+    const { delay_ms } = await api("/proxies/" + encodeURIComponent(id) + "/test", "POST");
+    const current = draft.proxies.find((proxy) => proxy.id === id);
+    if (current) current.delay_ms = delay_ms;
+    draft.testResults.set(id, { delay: delay_ms, message: "已连通 TikTok，耗时 " + delay_ms + " ms。" });
+  } catch (error) {
+    draft.testResults.set(id, { failed: true, message: error.message });
+  } finally {
+    draft.pendingTests.delete(id);
+    if (draft === state.workspaceDialog && $("#workspace-dialog").open
+      && fields.proxy_type.value === "proxy" && !fields.proxy_id.disabled) {
+      renderProxyNodes(fields.proxy_id.value);
+    }
   }
 }
 
@@ -274,15 +385,23 @@ function openWorkspace(space = null, mode = null) {
   const fields = workspaceForm.elements;
   const existing = space?.proxy;
   const type = existing?.type || (existing?.server ? "external" : "none");
-  state.workspaceDialog = { space, mode, keepExternal: type === "external" };
+  state.workspaceDialog = {
+    space, mode, keepExternal: type === "external", selectedProxyId: existing?.id,
+    testResults: new Map(), pendingTests: new Set(),
+  };
   fields.name.value = space?.name || "";
   fields.platform.value = space?.platform || mode?.platform || "tiktok";
   fields.platform.disabled = Boolean(mode);
-  const timeout = String(space?.timeout_seconds || 3600);
-  if (!Array.from(fields.timeout_seconds.options).some((item) => item.value === timeout)) fields.timeout_seconds.add(new Option(minutes(space), timeout));
-  fields.timeout_seconds.value = timeout;
+  const duration = (space?.timeout_seconds ?? 3600) / 60;
+  fields.timeout_minutes.value = Number.isInteger(duration) && duration >= 5 && duration <= 360 ? String(duration) : "";
+  // Leave a pre-existing duration untouched until the operator chooses a new one.
+  fields.timeout_minutes.required = Boolean(fields.timeout_minutes.value) || !space;
+  fields.timeout_minutes.placeholder = fields.timeout_minutes.required ? "" : "当前 " + minutes(space);
+  updateDurationPresets();
   fields.proxy_type.value = type;
   fields.proxy_id.replaceChildren();
+  fields.proxy_source.replaceChildren();
+  $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
   $("#external-proxy-note").textContent = type === "external" ? "留空保留当前外部代理。要更换代理或认证，请重新填写地址和所需凭据。" : "";
   $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
   notice($(".form-error", workspaceForm));
@@ -294,12 +413,13 @@ function openWorkspace(space = null, mode = null) {
 function workspacePayload() {
   const fields = workspaceForm.elements;
   const draft = state.workspaceDialog;
-  const payload = { name: fields.name.value.trim(), platform: fields.platform.value, timeout_seconds: Number(fields.timeout_seconds.value) };
+  const payload = { name: fields.name.value.trim(), platform: fields.platform.value };
+  if (fields.timeout_minutes.value !== "") payload.timeout_seconds = Number(fields.timeout_minutes.value) * 60;
   if (!payload.name) throw new Error("请输入工作区名称。");
   const type = fields.proxy_type.value;
   if (type === "none") payload.proxy = { type };
   if (type === "proxy") {
-    if (!fields.proxy_id.value) throw new Error("请选择系统代理。");
+    if (fields.proxy_id.disabled || !fields.proxy_id.value) throw new Error("请选择可用的代理节点。");
     payload.proxy = { type, id: fields.proxy_id.value };
   }
   if (type === "external" && (fields.server.value.trim() || !draft.keepExternal || fields.username.value || fields.password.value)) {
@@ -341,14 +461,29 @@ async function showProxies() {
   const dialog = $("#proxy-dialog");
   if (!dialog.open) dialog.showModal();
   try {
-    const { proxies } = await api("/proxies");
-    host.replaceChildren(...proxies.map(({ name }) => {
-      const row = document.createElement("div");
-      row.className = "choice-row";
-      row.textContent = name;
-      return row;
+    const catalog = await api("/proxies");
+    host.replaceChildren(...proxyGroups(catalog).map((group) => {
+      const section = document.createElement("section");
+      section.className = "proxy-group";
+      const heading = document.createElement("h3");
+      heading.textContent = proxyGroupLabel(group);
+      section.append(heading);
+      for (const proxy of group.nodes) {
+        const row = document.createElement("div");
+        row.className = "choice-row";
+        const title = document.createElement("strong");
+        title.textContent = proxy.name;
+        const latency = document.createElement("span");
+        latency.className = "latency-pill";
+        const { label, status } = proxyLatency(proxy);
+        latency.textContent = label;
+        latency.dataset.status = status;
+        row.append(title, latency);
+        section.append(row);
+      }
+      return section;
     }));
-    if (!proxies.length) host.textContent = "当前没有可用的系统代理。";
+    if (!catalog.proxies.length) host.textContent = "暂无可用节点，请检查 Ops 账号批量登录的订阅。";
   } catch {
     host.replaceChildren("无法读取系统代理。", button("重试", showProxies));
   }
@@ -457,7 +592,7 @@ const activeTab = () => state.session?.tabs.find((tab) => tab.id === state.sessi
 const targetIds = () => ({ session_id: state.session?.session_id, page_id: activeTab()?.id });
 const sameTarget = (a, b) => a?.session_id === b.session_id && a?.page_id === b.page_id;
 const browserReady = () => Boolean(state.session?.session_id && !state.busyExecution && !lifecyclePending && !tabPending);
-const inputReady = () => browserReady() && Boolean(activeTab() && state.stream?.ready && !state.stream.screenshot);
+const inputReady = () => browserReady() && Boolean(activeTab() && state.stream?.ready);
 
 function setSession(session) {
   const previous = targetIds();
@@ -514,7 +649,7 @@ function renderBrowserControls() {
     $("#stage-title").textContent = state.stream?.failed ? "画面暂不可用" : stageTitle;
     $("#stage-copy").textContent = state.stream?.failed ? "请选择「重连画面」重试。" : state.session && !tab ? "用工具栏的加号打开一个标签页。" : "在工作区内完成登录。停止后会保留浏览器配置。";
   }
-  const label = state.busyExecution ? "脚本控制浏览器 · 可在执行记录中停止" : state.stream?.screenshot ? "截图模式 · 暂停远程输入" : state.stream?.ready ? "实时画面 · 点击画面后输入" : state.stream?.failed ? "画面连接失败" : tab ? "连接中" : "等待会话";
+  const label = state.busyExecution ? "脚本控制浏览器 · 可在执行记录中停止" : state.stream?.screenshot && state.stream.ready ? "截图模式 · 仍可点击、输入和滚动" : state.stream?.ready ? "实时画面 · 点击后输入，滚轮可滚动" : state.stream?.failed ? "画面连接失败" : tab ? "连接中" : "等待会话";
   const streamLabel = $("#stream-label");
   if (streamLabel.textContent !== label) streamLabel.textContent = label;
 }
@@ -550,7 +685,7 @@ function startStream() {
     image.hidden = false;
     $("#stage-empty").hidden = true;
     renderBrowserControls();
-    if (stream.screenshot) stream.timer = setTimeout(takeScreenshot, 4000);
+    if (stream.screenshot) stream.timer = setTimeout(takeScreenshot, 1000);
   };
   const takeScreenshot = () => {
     if (state.stream !== stream) return;
@@ -599,11 +734,25 @@ async function changeTab(action, pageId = activeTab()?.id, url) {
 }
 
 let inputQueue = Promise.resolve();
+let pendingWheel = null;
 function sendInput(payload) {
   if (!inputReady()) return;
   const target = targetIds();
   const revision = sessionRevision;
+  if (payload.type === "scroll" && pendingWheel?.revision === revision && sameTarget(pendingWheel.target, target)) {
+    const last = pendingWheel.payload;
+    if (Math.hypot(last.x - payload.x, last.y - payload.y) <= 12
+        && last.delta * payload.delta >= 0 && last.deltaX * payload.deltaX >= 0
+        && Math.abs(last.delta + payload.delta) <= 1200 && Math.abs(last.deltaX + payload.deltaX) <= 1200) {
+      last.delta += payload.delta;
+      last.deltaX += payload.deltaX;
+      return;
+    }
+  }
+  const queued = { payload, target, revision };
+  pendingWheel = payload.type === "scroll" ? queued : null;
   inputQueue = inputQueue.then(async () => {
+    if (pendingWheel === queued) pendingWheel = null;
     if (!inputReady() || revision !== sessionRevision || !sameTarget(target, targetIds())) return;
     try { await api(spacePath + "/input", "POST", { ...target, ...payload }); }
     catch (error) {
@@ -666,26 +815,43 @@ function wireRemoteInput() {
     sendInput({ type: "scroll", x: point[0], y: point[1], deltaX: clamp(event.deltaX), delta: clamp(event.deltaY) });
   }, { passive: false });
   const remoteKeys = new Set(["Enter", "Backspace", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Delete", "Home", "End", "PageUp", "PageDown"]);
+  let pointerFocused = false;
+  image.addEventListener("pointerdown", () => { pointerFocused = document.activeElement === keyboard; });
+  keyboard.addEventListener("blur", () => { pointerFocused = false; });
   keyboard.addEventListener("keydown", (event) => {
     if (!inputReady() || event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Tab" && pointerFocused && !(event.metaKey || event.ctrlKey || event.altKey)) {
+      event.preventDefault();
+      sendInput({ type: "key", key: event.shiftKey ? "Shift+Tab" : "Tab" });
+      return;
+    }
+    if (event.key === "Escape" && pointerFocused) $("#send-tab").focus({ preventScroll: true });
     if (remoteKeys.has(event.key) && !(event.metaKey || event.ctrlKey || event.altKey)) {
       event.preventDefault();
       sendInput({ type: "key", key: event.key });
-    } else if ((event.metaKey || event.ctrlKey) && ["a", "z"].includes(event.key)) {
+    } else if ((event.metaKey || event.ctrlKey) && ["a", "z"].includes(event.key.toLowerCase()) && !event.shiftKey && !event.altKey) {
       event.preventDefault();
       sendInput({ type: "key", key: "ControlOrMeta+" + event.key.toUpperCase() });
     }
   });
-  const sendText = () => {
-    const text = keyboard.value;
-    keyboard.value = "";
+  const forwardText = (text) => {
     const characters = Array.from(text);
     for (let index = 0; index < characters.length; index += 1000) {
       sendInput({ type: "text", text: characters.slice(index, index + 1000).join("") });
     }
   };
+  const sendText = () => {
+    const text = keyboard.value;
+    keyboard.value = "";
+    forwardText(text);
+  };
+  keyboard.addEventListener("paste", (event) => {
+    if (!inputReady() || !event.clipboardData) return;
+    event.preventDefault();
+    forwardText(event.clipboardData.getData("text/plain"));
+  });
   keyboard.addEventListener("input", (event) => { if (!event.isComposing) sendText(); });
-  keyboard.addEventListener("compositionend", sendText);
+  keyboard.addEventListener("compositionend", () => queueMicrotask(sendText));
 }
 
 const fieldNames = {
@@ -1185,7 +1351,29 @@ setCloudLink($("#cloud-home"), overviewHref());
 $("#new-workspace").onclick = () => openWorkspace();
 $("#proxy-list").onclick = showProxies;
 $("#mode-create").onclick = () => { $("#mode-dialog").close(); openWorkspace(null, state.mode); };
-workspaceForm.elements.proxy_type.onchange = updateProxyFields;
+for (const radio of $$('input[name="proxy_type"]', workspaceForm)) radio.onchange = updateProxyFields;
+$("#refresh-system-proxies").onclick = updateProxyFields;
+$("#test-system-proxy").onclick = testSelectedProxy;
+workspaceForm.elements.proxy_source.onchange = () => {
+  state.workspaceDialog.selectedProxyId = "";
+  renderProxyNodes();
+};
+workspaceForm.elements.proxy_id.onchange = () => {
+  state.workspaceDialog.selectedProxyId = workspaceForm.elements.proxy_id.value;
+  renderProxySummary();
+};
+function updateDurationPresets() {
+  for (const preset of $$("[data-minutes]", workspaceForm)) {
+    preset.setAttribute("aria-pressed", String(preset.dataset.minutes === workspaceForm.elements.timeout_minutes.value));
+  }
+}
+workspaceForm.elements.timeout_minutes.oninput = updateDurationPresets;
+for (const preset of $$("[data-minutes]", workspaceForm)) {
+  preset.onclick = () => {
+    workspaceForm.elements.timeout_minutes.value = preset.dataset.minutes;
+    updateDurationPresets();
+  };
+}
 $("#workspace-dialog").addEventListener("close", () => {
   workspaceForm.elements.password.value = "";
 });

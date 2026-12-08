@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<base href="__OPS_BASE__/" />
+<title>登录云工作区 · AiToEarn Ops</title>
+<link rel="stylesheet" href="static/styles.css" />
+<link rel="stylesheet" href="static/cloud.css" />
+<script src="static/cloud-login.js" defer></script>
+</head>
+<body class="cloud-body">
+<main class="cloud-main">
+  <section class="surface cloud-login" aria-labelledby="login-title">
+    <h1 id="login-title">登录云工作区</h1>
+    <form id="cloud-login">
+      <label class="field">用户名<input name="username" autocomplete="username" maxlength="80" required autofocus /></label>
+      <div id="pairing-fields" __PAIRING_HIDDEN__>
+        <label class="field">设备授权码<input name="code" autocomplete="one-time-code" maxlength="100" spellcheck="false" /><small>首次在当前浏览器登录时，请向部署管理员获取一次性授权码。</small></label>
+      </div>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button class="primary-button" type="submit">进入云工作区</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>

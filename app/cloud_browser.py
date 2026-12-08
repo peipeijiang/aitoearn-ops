@@ -16,7 +16,20 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
+from app.cloud_network import is_batch_route
+from app.cloud_proxy_routes import PinnedRoute, get_route
+
 logger = logging.getLogger(__name__)
+
+
+async def attach_pinned_proxy(space: dict[str, Any], surface: Any) -> PinnedRoute | None:
+    network = space.get("proxy") or {}
+    route_id = network.get("id")
+    if network.get("type") != "proxy" or not is_batch_route(route_id):
+        return None
+    pinned = PinnedRoute(await asyncio.to_thread(get_route, route_id))
+    surface.proxy = await pinned.start()
+    return pinned
 
 
 class SessionUnavailable(RuntimeError):

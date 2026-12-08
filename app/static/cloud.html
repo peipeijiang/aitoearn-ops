@@ -123,16 +123,38 @@
 <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
   <form id="workspace-form">
     <div class="dialog-head"><h2 id="workspace-dialog-title">创建工作区</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
+    <p id="workspace-dialog-copy" class="muted"></p>
+    <div class="workspace-settings-body">
     <label class="field">名称<input name="name" type="text" maxlength="80" required /></label>
-    <div class="field-row">
-      <label class="field">平台<select name="platform"><option value="tiktok">TikTok</option><option value="facebook">Facebook</option></select></label>
-      <label class="field">会话时长<select name="timeout_seconds"><option value="900">15 分钟</option><option value="1800">30 分钟</option><option value="3600">60 分钟</option><option value="7200">120 分钟</option><option value="14400">240 分钟</option><option value="21600">360 分钟</option></select></label>
+    <label class="field">平台<select name="platform"><option value="tiktok">TikTok</option><option value="facebook">Facebook</option></select></label>
+    <label class="field">会话时长（分钟）<input name="timeout_minutes" type="number" min="5" max="360" step="1" required /><small>自定义 5–360 分钟，或选择快捷时长。</small></label>
+    <div class="duration-presets" aria-label="快捷时长">
+      <button type="button" data-minutes="15">15 分钟</button><button type="button" data-minutes="30">30 分钟</button><button type="button" data-minutes="60">60 分钟</button><button type="button" data-minutes="120">120 分钟</button><button type="button" data-minutes="240">240 分钟</button><button type="button" data-minutes="360">360 分钟</button>
     </div>
-    <label class="field">网络<select name="proxy_type"><option value="none">默认网络</option><option value="proxy">系统代理</option><option value="external">外部代理</option></select></label>
-    <div id="system-proxy-fields" hidden>
-      <label class="field">代理<select name="proxy_id"></select></label>
-      <p id="workspace-proxy-note" class="muted" role="status"></p>
-    </div>
+    <fieldset class="network-options">
+      <legend>网络</legend>
+      <div class="network-cards">
+        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认网络<small>使用服务器出口</small></span></label>
+        <label><input type="radio" name="proxy_type" value="proxy" /><span>系统代理<small>从 Ops 节点中选择</small></span></label>
+        <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>手动填写 HTTP 代理</small></span></label>
+      </div>
+    </fieldset>
+    <section id="system-proxy-fields" class="system-proxy-panel" aria-labelledby="system-proxy-title" hidden>
+      <div class="system-proxy-head">
+        <div><h3 id="system-proxy-title">Ops 系统代理</h3><p class="muted">与 Ops 批量登录共用节点目录。每个工作区单独选择出口。</p></div>
+        <button id="refresh-system-proxies" type="button" class="quiet-button">刷新列表</button>
+      </div>
+      <div id="system-proxy-options" class="field-row" hidden>
+        <label class="field">订阅来源<select name="proxy_source"></select></label>
+        <label class="field">代理节点<select name="proxy_id"></select></label>
+      </div>
+      <div id="system-proxy-summary" class="system-proxy-summary" hidden>
+        <div class="selected-proxy"><strong id="system-proxy-chosen"></strong><span id="system-proxy-latency" class="latency-pill"></span></div>
+        <button type="button" id="test-system-proxy" class="ghost-button">测试节点</button>
+      </div>
+      <p id="workspace-proxy-note" class="muted" role="status" hidden></p>
+      <p id="workspace-proxy-test-result" class="muted" role="status" hidden></p>
+    </section>
     <div id="external-proxy-fields" hidden>
       <label class="field">HTTP 代理地址<input name="server" type="text" placeholder="http://proxy.example:8080" maxlength="300" autocomplete="off" /><small>请输入以 http:// 开头并带端口的地址。无需认证时，用户名和密码可以留空。</small></label>
       <div class="field-row">
@@ -142,7 +164,8 @@
       <p id="external-proxy-note" class="muted"></p>
     </div>
     <p class="form-error" role="alert" hidden></p>
-    <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存</button></div>
+    </div>
+    <div class="dialog-foot"><span class="muted workspace-save-note">网络配置在下次启动时生效。</span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
   </form>
 </dialog>
 
@@ -154,7 +177,7 @@
 
 <dialog id="proxy-dialog" aria-labelledby="proxy-dialog-title">
   <div class="dialog-head"><h2 id="proxy-dialog-title">系统代理</h2><button class="quiet-button" data-dismiss>关闭</button></div>
-  <p class="muted">在工作区设置里选择管理员配置的代理。需要新增出口时，请联系部署管理员。</p>
+  <p class="muted">查看 Ops 批量登录订阅和管理员配置的节点。可在工作区设置中选择出口。</p>
   <div id="available-proxies" aria-live="polite"></div>
 </dialog>
 

@@ -10,7 +10,13 @@
 - 这套配置保证浏览器身份内部一致。它不等于完整仿真真实设备。当前没有把 TLS 指纹、字体集合、Canvas、WebGL 物理 GPU、音频指纹和网络栈指纹变成真实设备的可验证副本。
 - 会话面板提供实时画面、截图备用、地址栏、标签和远程输入。画面与输入关联会话 ID 和当前标签。脚本持有控制权时，操作者可停止执行后再输入。
 - 执行记录保存脚本和参数、触发来源、状态、已处理条目、确认点赞数和错误。登录墙与验证码会标记为 `needs_login`。计划以一次性时间或带时区的五字段 Cron 保存，服务每 60 秒检查到期计划。同工作区有执行时延后尝试，Cron 恢复后按当前时间推进。一条计划触发在同一 SQLite 事务内创建执行并推进计划状态。
-- 当前为单运营者部署。工作区共享 Ops Basic Auth 账号，Web 登录后仍需 Ops 凭据。系统代理由管理员配置。浏览器运行容器应通过部署网络策略限制对内部服务、宿主机和实例元数据的访问。地址栏的输入校验仅覆盖直接输入，页面的重定向及子资源仍取决于网络策略。
+- 当前为单运营者部署。Cloud 使用下文的设备授权或 Ops Basic Auth。浏览器运行容器应通过部署网络策略限制对内部服务、宿主机和实例元数据的访问。地址栏的输入校验仅覆盖直接输入，页面的重定向及子资源仍取决于网络策略。
+
+## 选择系统代理
+
+在 **新建或编辑工作区 → 网络 → 系统代理** 中选择订阅来源及节点。默认显示 Ops 批量登录当前订阅，其他已保存订阅也可以选。可刷新目录和测试所选节点。测试显示访问固定测试地址的延迟，失败时可以重试或选择其他节点。
+
+Cloud 读取批量登录挂载目录下的订阅配置和 Mihomo 已落盘的节点缓存。程序只读取目录，已运行的工作区通过自己的本地 Mihomo 进程使用选定的节点。批量登录切换节点不影响这个出口。工作区下次启动时重新解析保存的节点引用，节点被移除后需要重新选择。外部代理和管理员手动配置的代理仍可使用。
 
 ## 页面与接口
 
@@ -19,6 +25,7 @@
 | `/{locale}/cloud-space`、`/{locale}/cloud-space/{id}` | 自建 Web 主侧栏入口与详情。通过同源 iframe 连接 Ops，支持刷新、前进后退和复制模式深链接。 |
 | `/ops/cloud-space`、`/ops/cloud-space/{id}` | 独立 Ops 入口。本地直连去掉 `/ops`，旧 `/cloud` 链接自动跳转。 |
 | `/api/cloud-spaces`、`/{id}`、`/proxies` | 工作区管理与系统代理目录。以下 API 路径同样相对于 `/api/cloud-spaces`。 |
+| `POST /proxies/{id}/test` | 使用所选节点探测固定地址，返回 `{id, delay_ms}`。 |
 | `/{id}/start`、`/stop`、`/session`、`/tabs`、`/input` | 起停、会话状态、标签操作、远程输入。除 `/session` 外均在工作区下以 POST 调用。 |
 | `/{id}/stream`、`/{id}/screenshot` | MJPEG 流和截图。 |
 | `/rpa/scripts`、`/{id}/rpa/executions`、`/{id}/rpa/schedules` | 脚本参数、执行与排程。 |
@@ -39,9 +46,13 @@ docker build -t aitoearn-web:cloud-space project/aitoearn-web
 
 | 变量 | 用途 |
 | --- | --- |
-| `OPS_CLOUD_USERNAME`、`OPS_CLOUD_PASSWORD` | 启用并保护工作区。默认用户名为 `operator`。密码为空时 Cloud 请求返回 503。 |
+| `OPS_CLOUD_USERNAME` | 单运营者用户名，默认 `operator`。 |
+| `OPS_CLOUD_DEVICE_KEY` | 启用设备授权。使用独立生成的随机密钥，长度至少 32 字符。轮换此值会使已授权浏览器重新配对。 |
+| `OPS_CLOUD_PASSWORD` | 可选 Basic Auth 兼容认证。若未设置密码或设备授权密钥，Cloud 返回 503。 |
 | `OPS_CLOUD_CHANNELS_URL` | 云浏览器可访问的自建 Web 入口。例如 `https://<host>:8080/zh-CN/cloud-channels`。按钮在当前 profile 内打开该地址并复用 Web 原生频道管理。 |
 | `OPS_CLOUD_SYSTEM_PROXIES` | 可选 JSON 对象，以 ID 为键。每项含 `name`、`server`，可选 `username`、`password`。如 `{"test":{"name":"Test proxy","server":"http://proxy.example:8080"}}`。 |
+
+设备授权启用后，管理员可在服务器执行 `docker exec aitoearn-ops python -m app.cloud_access`，在私下把一次性授权码交给运营者。授权码有效期 10 分钟，使用后即失效。后续在已授权浏览器内输入用户名即可进入。设备授权有效期为 30 天，Cloud 控制会话有效期为 12 小时。独立的 TikTok 或 Facebook 网页登录在各工作区内完成。
 
 ## 部署到腾讯云
 

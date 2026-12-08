@@ -50,7 +50,7 @@ from .auth_viewer import create_viewer_browser
 from . import cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
-from .cloud_access import require_cloud_operator
+from . import cloud_access
 from .cloudspace import init_cloud_schema, recover_cloud, shutdown_cloud, scheduler_loop as cloud_scheduler_loop
 from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
 from .proxy_bridge import mask_proxy_label, parse_proxy_config
@@ -1304,15 +1304,42 @@ async def legacy_cloud(request: Request, space_id: str = "") -> RedirectResponse
     return RedirectResponse(f"{_cloud_base(request)}/cloud-space{suffix}{query}")
 
 
-@app.get("/cloud-space", dependencies=[Depends(require_cloud_operator)], include_in_schema=False)
-@app.get("/cloud-space/{space_id}", dependencies=[Depends(require_cloud_operator)], include_in_schema=False)
+CLOUD_PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+class CloudLoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    code: str = Field("", max_length=100)
+
+
+@app.post("/api/cloud-login", status_code=204, include_in_schema=False)
+def cloud_login(request: Request, body: CloudLoginIn) -> Response:
+    cookies = cloud_access.device_login(request, body.username, body.code)
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    for name, (value, lifetime) in cookies.items():
+        response.set_cookie(name, value, max_age=lifetime, path=_cloud_base(request) or "/",
+                            secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@app.get("/cloud-space", include_in_schema=False)
+@app.get("/cloud-space/{space_id}", include_in_schema=False)
 async def cloud_page(request: Request, space_id: str = "") -> HTMLResponse:
+    try:
+        cloud_access.require_cloud_operator(request)
+    except HTTPException as exc:
+        if exc.status_code != 401 or not cloud_access.device_login_enabled():
+            raise
+        trusted = cloud_access.device_is_trusted(request)
+        html = (STATIC_DIR / "cloud-login.html").read_text(encoding="utf-8")
+        html = html.replace("__PAIRING_HIDDEN__", "hidden" if trusted else "")
+        return HTMLResponse(html.replace("__OPS_BASE__", _cloud_base(request)), headers=CLOUD_PAGE_HEADERS)
     html = (STATIC_DIR / "cloud.html").read_text(encoding="utf-8").replace("__OPS_BASE__", _cloud_base(request))
-    return HTMLResponse(html, headers={
-        "Cache-Control": "no-store",
-        "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
-        "Referrer-Policy": "no-referrer",
-    })
+    return HTMLResponse(html, headers=CLOUD_PAGE_HEADERS)
 
 
 @app.get("/api/health")
