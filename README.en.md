@@ -12,7 +12,7 @@
 [![MCP Relay](https://img.shields.io/badge/MCP-Relay_patch-EA5A3C?style=for-the-badge)](deploy/aitoearn-mcp-relay/)
 [![MIT License](https://img.shields.io/badge/License-MIT-2F855A?style=for-the-badge)](LICENSE)
 
-Give Codex a local video, the account, and your caption and timing preferences. `aitoearn-publish` uploads it, submits the job, and checks the result. The web workbench also manages assets, batch OAuth authorization, and cloud workspaces. The remote AiToEarn MCP provides account and post analytics.
+Give Codex a local video, the account, and your caption and timing preferences. Use the single `aitoearn` MCP entry to publish, check status, and query account and post analytics. The web workbench also manages assets, batch OAuth authorization, and cloud workspaces.
 
 [Publish from Codex](#publish-from-codex) · [Capabilities](#capabilities) · [Report templates](#weekly-report-and-video-performance) · [Server setup](#deployment-and-setup)
 
@@ -21,17 +21,19 @@ Give Codex a local video, the account, and your caption and timing preferences. 
 Use a running self-hosted AiToEarn and Ops instance, an authorized TikTok account, Codex, `uv`, and a local clone of this repository. For a new deployment, see [server setup](#deployment-and-setup). Run `command -v uv` to find its executable path. Set the actual paths and your server address in `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.aitoearn-publish]
+[mcp_servers.aitoearn]
 command = "/absolute/path/to/uv"
 args = ["run", "--script", "/absolute/path/to/aitoearn-ops/scripts/mcp_publish.py"]
 startup_timeout_sec = 30
 tool_timeout_sec = 720
 
-[mcp_servers.aitoearn-publish.env]
+[mcp_servers.aitoearn.env]
 AITOEARN_OPS_BASE_URL = "https://YOUR_HOST:PORT/ops"
+AITOEARN_MCP_URL = "https://YOUR_HOST:PORT/api/unified/mcp"
+AITOEARN_MCP_API_KEY = "YOUR_SELF_HOSTED_MCP_API_KEY"
 ```
 
-Restart Codex and run `list_video_publish_accounts` to check account access. Attach the video or give Codex an absolute path it can read, then ask:
+To upgrade, replace the old remote `aitoearn` entry with the configuration above and remove the old `aitoearn-publish` entry. Restart Codex. Run `list_video_publish_accounts` to check account access and `listChannelPlatforms` to check the remote tools. Attach the video or give Codex an absolute path it can read, then ask:
 
 > Use AiToEarn MCP to post this video to [TikTok account]. Write a Mexican Spanish caption and tags based on the footage. Submit now with private visibility, then share the link when the platform confirms publication.
 
@@ -47,13 +49,13 @@ Local publishing defaults to `SELF_ONLY`. Set `PUBLIC_TO_EVERYONE` explicitly fo
 
 | Capability | What it does | Where to use it |
 | --- | --- | --- |
-| Local video publishing | File upload, visual captions, immediate or scheduled submission, account selection, and status lookup | `aitoearn-publish` MCP or the [CLI](#publish-with-the-local-cli) |
+| Local video publishing | File upload, visual captions, immediate or scheduled submission, account selection, and status lookup | `aitoearn` MCP or the [CLI](#publish-with-the-local-cli) |
 | Asset workbench | Media library, deduplication, thumbnails, metadata, filters, caption editing, and status recovery | `/ops/` |
 | Remote MCP | Publish URLs, reschedule, cancel, read publish records and works, manage drafts and media, query platform parameters and analytics | [`aitoearn` MCP](#install-the-mcp-relay-patch) |
 | TikTok authorization | Single and batch tasks, authorization viewer, operator takeover, retry, cancellation, and result checks | Batch authorization in `/ops/`. [Authorization viewer guide](docs/authorization-viewer.md) |
 | Proxies and cloud workspaces | Mihomo subscription or YAML management, node selection and latency tests, persistent browser sessions, remote control, execution history, and schedules | [Cloud Workspace](docs/cloud.md) |
 | Relay maintenance | [Account mapping sync](deploy/relay-account-sync/), [channel connection patch](deploy/relay-channel-connect/), and [log redaction](deploy/log-redaction/) | Follow each deployment guide |
-| Analytics and reporting | Account and video metrics, offline weekly report and video performance templates | Remote MCP and [report templates](reports/templates/) |
+| Analytics and reporting | Account and video metrics, offline weekly report and video performance templates | `aitoearn` MCP and [report templates](reports/templates/) |
 
 Create authorization tasks in the batch workbench at `/ops/`, then check their results or take over the authorization viewer. Open cloud workspaces at `/ops/cloud-space` or from the main sidebar after applying the optional Web patch. Each workspace keeps a separate Chromium profile. Workspaces share host resources.
 
@@ -194,25 +196,14 @@ deploy/aitoearn-mcp-relay/verify.sh
 
 The installer backs up existing overrides, recreates only `aitoearn-server`, and uses `--pull never` to avoid an accidental image upgrade.
 
-Codex configuration:
-
-```toml
-[mcp_servers.aitoearn]
-url = "https://YOUR_HOST:PORT/api/unified/mcp"
-startup_timeout_sec = 30
-
-[mcp_servers.aitoearn.http_headers]
-x-api-key = "YOUR_SELF_HOSTED_MCP_API_KEY"
-```
-
-The remote `aitoearn` MCP uses the self-hosted `x-api-key`. Keep the separate Relay key on the server. Run `listChannelPlatforms` to check the connection.
+The unified entry connects to the server MCP at `AITOEARN_MCP_URL` with the self-hosted MCP API key configured above. Keep the separate Relay key on the server.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    B["Browser / aitoearn-publish MCP"]:::client
-    M["Remote aitoearn MCP client"]:::client
+    B["Browser"]:::client
+    M["Codex / aitoearn MCP"]:::client
     C["Local publish CLI"]:::client
     N["Nginx
 /ops/ and /api/unified/mcp"]:::edge
@@ -264,7 +255,7 @@ TikTok currently does not support comment listing or creation, engagement functi
 > [!WARNING]
 > Protect the general Ops asset and publishing API with a trusted network or an authenticated proxy. Cloud workspace authentication and authorization viewer sessions cover their own endpoints. HTTPS encrypts transport.
 
-- Web/API publishing defaults to `PUBLIC_TO_EVERYONE`. The local CLI and `aitoearn-publish` default to `SELF_ONLY`.
+- Web/API publishing defaults to `PUBLIC_TO_EVERYONE`. The local CLI and the local video tool in `aitoearn` default to `SELF_ONLY`.
 - `/media/` and thumbnails currently have no access control and use long-lived caching.
 - Do not expose Ops directly to the public internet.
 - Status and metrics come from AiToEarn and TikTok APIs. A zero value immediately after publishing may be data lag.

@@ -5,8 +5,8 @@
 
 ## 生成一份新报告
 
-1. 下载或克隆仓库。将对应的 HTML、`report.css` 和 `report.js` 放在同一目录。两个模板共用样式和渲染脚本。
-2. 编辑 HTML 中的 `report-data` JSON。填写统计周期、采集时点、账号和视频记录，再替换结论及备注。使用真实数据时将 `sample` 设为 `false`。保留 JSON 的双引号，正文里的 `<` 写成 `\u003c`。
+1. 通过 Codex 的 [`aitoearn` MCP](../../README.md#在-codex-发布视频) 按本期日期和时区取数。用 `listChannelPublishRecords` 核对任务状态和实发时间，用 `listChannelWorks` 核对作品 ID。再用 `getChannelAccountAnalytics` 和 `getChannelWorkAnalytics` 读取账号与单条作品指标。
+2. 将对应的 HTML、`report.css` 和 `report.js` 放在同一目录。编辑 HTML 中的 `report-data` JSON，填写统计周期、采集时点、账号和视频记录，再替换结论及备注。使用真实数据时将 `sample` 设为 `false`。保留 JSON 的双引号，正文里的 `<` 写成 `\u003c`。
 3. 在浏览器中直接打开本地 HTML。页面离线计算汇总和图表。用浏览器的全文截图功能导出一张 PNG，例如在 Chrome 开发者工具命令菜单选择 “Capture full size screenshot”。建议先把浏览器视口调到约 1,680 像素宽。
 
 ## 填写数据
