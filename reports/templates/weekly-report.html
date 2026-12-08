@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TikTok 矩阵与工程周报</title>
+  <link rel="stylesheet" href="report.css">
+  <script defer src="report.js"></script>
+</head>
+<body data-report="weekly">
+  <main id="report" class="poster">
+    <noscript>启用 JavaScript 后即可离线显示这份周报。</noscript>
+  </main>
+  <!-- 复制模板后，仅修改此 JSON 数据块。数据口径见同目录 README.md。 -->
+  <script type="application/json" id="report-data">
+{
+  "sample": true,
+  "period": {"label": "示例周", "start": "2026-04-06", "end": "2026-04-12", "timezone": "Asia/Shanghai"},
+  "snapshot": "2026-04-13T10:00:00+08:00",
+  "sources": "AiToEarn MCP · GitHub",
+  "intro": "按平台账号核对本周实发、作品互动和工程交付。以下数据用于演示统计口径。",
+  "insights": [
+    {"title": "开场直接展示成片", "body": "两条开场即展示样片的视频位于播放榜前列。下周沿用其开场节奏，并增加对照样本。", "tag": "内容"},
+    {"title": "主账号覆盖三种题材", "body": "桌面、口袋和低光测试已分散到三个发布日。下一周按题材保留一致的采样时点。", "tag": "账号"},
+    {"title": "发布状态可用素材 ID 回查", "body": "模拟测试覆盖提交结果不明的分支。发布台账与作品数据使用独立状态字段。", "tag": "工程"}
+  ],
+  "accounts": [
+    {"id": "demo-a", "name": "示例账号 A", "handle": "@demo-a", "state": "在线", "followers": 42, "totalWorks": 16},
+    {"id": "demo-b", "name": "示例账号 B", "handle": "@demo-b", "state": "在线", "followers": 17, "totalWorks": 8},
+    {"id": "demo-c", "name": "示例账号 C", "handle": "@demo-c", "state": "在线", "followers": 5, "totalWorks": 4},
+    {"id": "demo-d", "name": "示例账号 D", "handle": "@demo-d", "state": "待授权", "followers": null, "totalWorks": null},
+    {"id": "demo-e", "name": "示例账号 E", "handle": "@demo-e", "state": "在线", "followers": 0, "totalWorks": 0}
+  ],
+  "videos": [
+    {"id": "demo-work-01", "date": "2026-04-06T10:30:00+08:00", "account": "demo-a", "title": "桌面拍摄测试", "stage": "published", "views": 536, "likes": 25, "comments": 1, "shares": 2},
+    {"id": "demo-work-02", "date": "2026-04-07T19:20:00+08:00", "account": "demo-a", "title": "口袋尺寸对比", "stage": "published", "views": 381, "likes": 13, "comments": 0, "shares": 1},
+    {"id": "demo-work-03", "date": "2026-04-07T19:30:00+08:00", "account": "demo-b", "title": "窗边光线对比", "stage": "published", "views": 145, "likes": 5, "comments": 0, "shares": 0},
+    {"id": "demo-work-04", "date": "2026-04-09T18:30:00+08:00", "account": "demo-b", "title": "骑行随拍片段", "stage": "published", "views": 0, "likes": 0, "comments": 0, "shares": 0},
+    {"id": "demo-work-05", "date": "2026-04-09T19:40:00+08:00", "account": "demo-c", "title": "傍晚街拍样片", "stage": "published", "views": null, "likes": null, "comments": null, "shares": null, "note": "作品列表未返回"},
+    {"id": "demo-work-06", "date": "2026-04-10T20:30:00+08:00", "account": "demo-a", "title": "低光拍摄实测", "stage": "published", "views": 256, "likes": 12, "comments": 1, "shares": 0},
+    {"id": "demo-work-07", "date": "2026-04-10T20:40:00+08:00", "account": "demo-c", "title": "样片色彩练习", "stage": "published", "views": 87, "likes": 3, "comments": 0, "shares": 0},
+    {"id": "demo-task-08", "date": "2026-04-12T20:00:00+08:00", "account": "demo-b", "title": "静物对比备选稿", "stage": "queued", "note": "待平台确认"}
+  ],
+  "engineering": {
+    "commitsByDay": {"2026-04-06": 3, "2026-04-07": 5, "2026-04-08": 2, "2026-04-09": 4, "2026-04-10": 3, "2026-04-11": 0, "2026-04-12": 0},
+    "milestones": [
+      {"title": "MCP 本地视频入口", "body": "从本地素材提交指定账号，并记录素材 ID。", "tag": "已完成"},
+      {"title": "作品数据回填", "body": "在发布台账区分零播放与平台未返回。", "tag": "已完成"},
+      {"title": "定时发布回归", "body": "覆盖时区、可见范围及提交超时。", "tag": "已完成"}
+    ],
+    "tools": ["账号查询", "本地视频发布", "发布状态回查", "作品指标读取"]
+  },
+  "risks": [
+    {"title": "作品指标不齐", "body": "已实发但未返回指标的作品仍计入实发，不进入播放和点赞率样本。", "tag": "口径"},
+    {"title": "发布提交超时", "body": "使用原素材 ID 检查状态，确认结果后再决定是否重试。", "tag": "待观察"}
+  ],
+  "actions": [
+    {"title": "复测开场样片", "body": "同题材留一条对照，发布满 24 小时后采集。", "tag": "内容组"},
+    {"title": "复核未返回记录", "body": "保留原发布时间和作品 ID，等下一次快照再补录。", "tag": "运营组"}
+  ]
+}
+  </script>
+</body>
+</html>

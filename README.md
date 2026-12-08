@@ -4,7 +4,7 @@
 
 # AiToEarn Ops
 
-> 为自建 [AiToEarn](https://github.com/yikart/AiToEarn) 增加本地素材管理、视觉文案生成、TikTok 发布和 Relay-aware MCP 运维能力。
+> 从 Codex 发布本地 TikTok 视频，在自建 [AiToEarn](https://github.com/yikart/AiToEarn) 中管理账号、素材和发布记录。
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.116-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -12,19 +12,59 @@
 [![MCP Relay](https://img.shields.io/badge/MCP-Relay_patch-EA5A3C?style=for-the-badge)](deploy/aitoearn-mcp-relay/)
 [![MIT License](https://img.shields.io/badge/License-MIT-2F855A?style=for-the-badge)](LICENSE)
 
-AiToEarn Ops 是运行在现有 AiToEarn 部署旁边的独立创作与发布层。它把视频和元数据保存在自己的 SQLite 与媒体目录中，使用 AiToEarn 已配置的多模态模型理解画面、生成文案，再通过 AiToEarn Flow 发布到 TikTok。
+把本地视频交给 Codex，指定账号、文案和发布时间。`aitoearn-publish` 负责上传、提交和回查结果。浏览器工作台还支持素材管理、批量 OAuth 授权和云工作区。账号与作品分析由 AiToEarn MCP 提供。
 
-仓库还包含 [MCP Relay 补丁](deploy/aitoearn-mcp-relay/)，用于修复自建实例中官方 Relay 账号的 MCP 发布、任务管理、作品读取和数据分析。
+[在 Codex 发布视频](#在-codex-发布视频) · [功能范围](#功能范围) · [报表模板](#周报和视频效果统计) · [服务端安装](#部署与安装)
+
+## 在 Codex 发布视频
+
+需要已运行的自建 AiToEarn 和 Ops、已授权的 TikTok 账号，以及本机的 Codex、`uv` 和本仓库副本。新部署先看[服务端安装](#部署与安装)。通过 `command -v uv` 查找可执行文件路径。在 `~/.codex/config.toml` 填入实际路径和自建地址：
+
+```toml
+[mcp_servers.aitoearn-publish]
+command = "/absolute/path/to/uv"
+args = ["run", "--script", "/absolute/path/to/aitoearn-ops/scripts/mcp_publish.py"]
+startup_timeout_sec = 30
+tool_timeout_sec = 720
+
+[mcp_servers.aitoearn-publish.env]
+AITOEARN_OPS_BASE_URL = "https://YOUR_HOST:PORT/ops"
+```
+
+重启 Codex，先调用 `list_video_publish_accounts` 验证账号读取。添加视频文件或提供本机可读的绝对路径，然后告诉 Codex：
+
+> 用 AiToEarn MCP 把这个视频发到「TikTok 账号名」。按视频画面写墨西哥西语文案和标签，设为仅自己可见，立即提交。确认发布后给我作品链接。
+
+| 工具 | 用法 |
+| --- | --- |
+| `list_video_publish_accounts` | 把账号昵称和用户名对应到实际渠道 ID |
+| `publish_local_video` | 按本地路径上传一条视频，指定账号、可见性和时间，可选 AI 文案 |
+| `get_video_publish_status` | 按 `draft_id` 查询发布状态及可用作品链接 |
+
+本地发布默认 `SELF_ONLY`。公开发布时明确指定 `PUBLIC_TO_EVERYONE`。定时发布使用带时区的 ISO 8601 时间。多条视频分别调用，每条指定对应账号。`queued` 表示已受理，`published` 表示平台已确认。结果为 `unknown` 时，保存 `draft_id` 并查询状态后再决定是否重试。日常操作全程在 Codex 完成，上传和回写仍由服务端 Ops API 处理。
+
+## 功能范围
+
+| 功能 | 已实现 | 从哪里使用 |
+| --- | --- | --- |
+| 本地视频发布 | 文件上传、视觉文案、立即或定时提交、多账号选择、状态回查 | `aitoearn-publish` MCP，或 [CLI](#从本地-cli-发布) |
+| 素材工作台 | 素材库、去重、封面和元数据、筛选、文案编辑及发布状态回收 | `/ops/` |
+| 远程 MCP | URL 素材发布、改期、取消、发布记录、作品、草稿与媒体、平台参数和分析 | [`aitoearn` MCP](#安装-mcp-relay-补丁) |
+| TikTok 授权 | 单个与批量任务、授权画面、人工接管、失败重试、取消与结果核对 | `/ops/` 的批量授权工作台。[授权画面说明](docs/authorization-viewer.md) |
+| 代理与云工作区 | 管理 Mihomo 订阅或 YAML、选节点和测速。按工作区保留浏览器会话、远程操作、执行记录和排程 | [Cloud Workspace](docs/cloud.md) |
+| Relay 运维 | [账号映射同步](deploy/relay-account-sync/)、[渠道连接修复](deploy/relay-channel-connect/)和[日志脱敏](deploy/log-redaction/) | 部署管理员按各补丁说明操作 |
+| 分析与周报 | 账号与作品指标、周报和视频效果统计离线模板 | 远程 MCP 和 [报表模板](reports/templates/) |
+
+在 `/ops/` 的批量授权工作台新建授权任务，按状态检查结果或接管授权画面。云工作区可从 `/ops/cloud-space` 进入。安装自建 Web 侧栏补丁后，也可以从主导航打开。每个工作区保留独立的 Chromium 用户目录，多个工作区共享宿主机资源。
 
 ![AiToEarn Ops 素材台](docs/assets/ops-workspace.png)
 
-## 三个入口
+## 周报和视频效果统计
 
-| 入口 | 适合场景 | 默认行为 |
-| --- | --- | --- |
-| Web 素材台 | 上传、预览、生成文案和交互式发布 | API/UI 默认 `PUBLIC_TO_EVERYONE` |
-| 本地发布 CLI | 直接把 Mac 或本机视频文件交给 Ops 发布 | 默认 `SELF_ONLY`，可显式公开 |
-| MCP Relay 补丁 | 让 Codex 等 MCP 客户端操作官方 Relay 账号 | 不改变 AiToEarn 核心 Web 镜像 |
+- [周报模板](reports/templates/weekly-report.html)包含发布概况、作品表现、账号矩阵、Git 工程进展和下周行动。
+- [视频效果统计模板](reports/templates/video-performance.html)包含实发量、播放互动、逐日节奏、账号覆盖和作品台账。
+
+克隆仓库后，保留 `reports/templates/` 内的共享文件。按 [模板说明](reports/templates/) 替换 HTML 内的示例数据，用浏览器打开。使用 `listChannelPublishRecords`、`listChannelWorks`、`getChannelAccountAnalytics` 和 `getChannelWorkAnalytics` 取数。模板离线渲染，区分实际零值、指标缺失和作品列表未返回。
 
 ## 核心能力
 
@@ -69,7 +109,7 @@ python scripts/publish_local.py /absolute/path/video.mp4 --ai
 
 完整逐工具状态见 [CAPABILITY_MATRIX.md](deploy/aitoearn-mcp-relay/CAPABILITY_MATRIX.md)。
 
-## 快速开始
+## 部署与安装
 
 ### 前置条件
 
@@ -90,7 +130,6 @@ cd /path/to/AiToEarn
 git clone https://github.com/peipeijiang/aitoearn-ops.git
 cd aitoearn-ops
 cp .env.example .env
-./install.sh
 ```
 
 编辑 `.env` 中的 `OPS_PUBLIC_BASE_URL`，使其同时满足：
@@ -98,10 +137,10 @@ cp .env.example .env
 1. 浏览器能够访问。
 2. AiToEarn AI 容器能够访问，因为该地址会进入多模态图片消息。
 
-安装完成后打开：
+保存 `.env` 后运行 `./install.sh`。安装完成后打开：
 
 ```text
-http://YOUR_HOST:8080/ops/
+https://YOUR_HOST:PORT/ops/
 ```
 
 安装器会构建 Ops 容器、幂等写入 `/ops/` Nginx 路由、执行 `nginx -t`、失败回滚并等待健康检查。
@@ -128,7 +167,7 @@ python scripts/publish_local.py /absolute/path/video.mp4 \
   --privacy PUBLIC_TO_EVERYONE
 ```
 
-指定账号与定时时间：
+指定账号与定时时间，替换示例账号 ID 和未来发布时间：
 
 ```bash
 python scripts/publish_local.py /absolute/path/video.mp4 \
@@ -136,7 +175,7 @@ python scripts/publish_local.py /absolute/path/video.mp4 \
   --title "Título" \
   --body "Texto del video" \
   --tags "#retro #digicam" \
-  --publish-at 2026-12-01T12:00:00+08:00
+  --publish-at 2099-01-01T12:00:00+08:00
 ```
 
 仅上传到素材库：
@@ -159,20 +198,21 @@ Codex 配置示例：
 
 ```toml
 [mcp_servers.aitoearn]
-url = "http://YOUR_HOST:8080/api/unified/mcp"
+url = "https://YOUR_HOST:PORT/api/unified/mcp"
 startup_timeout_sec = 30
 
 [mcp_servers.aitoearn.http_headers]
 x-api-key = "YOUR_SELF_HOSTED_MCP_API_KEY"
 ```
 
-车间里的 MCP 工具名为 `aitoearn`，工具命名空间为 `mcp__aitoearn`。
+远程 `aitoearn` MCP 使用自建 `x-api-key`。Relay Key 由服务器单独保管。连接后用 `listChannelPlatforms` 验证平台查询。
 
 ## 架构
 
 ```mermaid
 flowchart TD
-    B["Browser / MCP client"]:::client
+    B["Browser / aitoearn-publish MCP"]:::client
+    M["Remote aitoearn MCP client"]:::client
     C["Local publish CLI"]:::client
     N["Nginx
 /ops/ and /api/unified/mcp"]:::edge
@@ -190,6 +230,8 @@ vision and copy"]:::runtime
     B --> N
     N --> O
     C --> N
+    M --> N
+    N --> A
     O --> D
     O --> A
     O --> I
@@ -203,7 +245,7 @@ vision and copy"]:::runtime
     classDef external fill:#f5e4df,stroke:#cb7a68,color:#7a392d
 ```
 
-Ops 使用独立 SQLite 和媒体目录，不写入 AiToEarn MongoDB，也不替换 AiToEarn Web 镜像。长期登录令牌从只读初始化卷读取，不进入浏览器。
+Ops 使用独立 SQLite 和媒体目录。普通发布沿用现有 AiToEarn Web 镜像，云工作区的侧栏入口可选装 Web 补丁。长期登录令牌从只读初始化卷读取，不进入浏览器。
 
 ## MCP 能力快照
 
@@ -220,9 +262,9 @@ TikTok 当前不支持通过该 API 查询或创建评论、执行互动函数�
 ## 安全与运行边界
 
 > [!WARNING]
-> Ops 当前没有登录、权限隔离或多租户能力。任何能访问 `/ops/` 的人都可以查看账号、上传文件、删除草稿和创建发布任务。请仅在可信网络中运行，或在前置代理增加认证。
+> Ops 的通用素材与发布 API 需要可信网络或前置访问控制。Cloud 工作区认证和授权画面会话仅保护各自入口。HTTPS 负责传输加密。
 
-- Web/API 发布默认是 `PUBLIC_TO_EVERYONE`；本地 CLI 默认是 `SELF_ONLY`。
+- Web/API 发布默认 `PUBLIC_TO_EVERYONE`。本地 CLI 和 `aitoearn-publish` 默认 `SELF_ONLY`。
 - `/media/` 与缩略图地址当前没有访问控制，并使用长期缓存。
 - 不要把 Ops 直接暴露到公网。
 - 发布状态和平台指标来自 AiToEarn/TikTok API，短时间内的零值可能是数据回填延迟。
@@ -301,7 +343,7 @@ deploy/aitoearn-mcp-relay/verify.sh
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pytest -q
 ```
 
@@ -312,7 +354,7 @@ pytest -q
 - 当前发布版本仅面向 TikTok 视频。TikTok 图文需要至少两张图片，Ops 暂未提供完整图文发布流程。
 - MCP 与 Ops 素材台使用两套独立草稿数据。
 - TikTok 评论、互动和已发布内容更新不支持。
-- 未实现登录、RBAC、素材访问签名和操作审计。
+- 通用 Ops 素材接口没有多租户 RBAC 或素材访问签名。云工作区使用单运营者认证。
 - 仓库当前没有 CI、版本标签或公开在线 Demo。
 
 ## Relay 已授权账号同步

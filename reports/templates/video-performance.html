@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TikTok 视频效果统计</title>
+  <link rel="stylesheet" href="report.css">
+  <script defer src="report.js"></script>
+</head>
+<body data-report="video">
+  <main id="report" class="poster">
+    <noscript>启用 JavaScript 后即可离线显示视频统计。</noscript>
+  </main>
+  <!-- 复制模板后，仅修改此 JSON 数据块。数据口径见同目录 README.md。 -->
+  <script type="application/json" id="report-data">
+{
+  "sample": true,
+  "period": {"label": "示例周", "start": "2026-04-06", "end": "2026-04-12", "timezone": "Asia/Shanghai"},
+  "snapshot": "2026-04-13T10:00:00+08:00",
+  "sources": "AiToEarn MCP · 作品分析",
+  "intro": "同一周内已实发作品的采样结果。报告列出逐日节奏、账号覆盖和每条作品的统计状态。",
+  "insights": [
+    {"title": "直接展示样片的版本领跑", "body": "桌面拍摄测试在本周样本中播放最多，下一轮保留同样的开场。", "tag": "表现"},
+    {"title": "周五发片最集中", "body": "同一晚提交的三条视频均实发，仍需增加样本判断时段表现。", "tag": "节奏"},
+    {"title": "缺失指标单独保留", "body": "零播放来自平台实际返回值。作品未返回指标时，台账单独标注。", "tag": "数据"}
+  ],
+  "accounts": [
+    {"id": "demo-a", "name": "示例账号 A", "handle": "@demo-a", "state": "在线"},
+    {"id": "demo-b", "name": "示例账号 B", "handle": "@demo-b", "state": "在线"},
+    {"id": "demo-c", "name": "示例账号 C", "handle": "@demo-c", "state": "在线"},
+    {"id": "demo-d", "name": "示例账号 D", "handle": "@demo-d", "state": "在线"},
+    {"id": "demo-e", "name": "示例账号 E", "handle": "@demo-e", "state": "待授权"}
+  ],
+  "videos": [
+    {"id": "demo-work-11", "date": "2026-04-06T10:30:00+08:00", "account": "demo-a", "title": "桌面拍摄测试", "stage": "published", "views": 624, "likes": 31, "comments": 3, "shares": 2},
+    {"id": "demo-work-12", "date": "2026-04-07T19:20:00+08:00", "account": "demo-a", "title": "口袋尺寸对比", "stage": "published", "views": 452, "likes": 17, "comments": 0, "shares": 1},
+    {"id": "demo-work-13", "date": "2026-04-08T18:30:00+08:00", "account": "demo-b", "title": "窗边光线对比", "stage": "published", "views": 0, "likes": 0, "comments": 0, "shares": 0},
+    {"id": "demo-work-14", "date": "2026-04-10T19:40:00+08:00", "account": "demo-c", "title": "傍晚街拍样片", "stage": "published", "views": null, "likes": null, "comments": null, "shares": null, "note": "作品列表未返回"},
+    {"id": "demo-work-15", "date": "2026-04-10T20:30:00+08:00", "account": "demo-a", "title": "低光拍摄实测", "stage": "published", "views": 339, "likes": 16, "comments": 1, "shares": 0},
+    {"id": "demo-work-16", "date": "2026-04-10T20:40:00+08:00", "account": "demo-c", "title": "样片色彩练习", "stage": "published", "views": 131, "likes": 4, "comments": 0, "shares": 0},
+    {"id": "demo-work-17", "date": "2026-04-12T21:10:00+08:00", "account": "demo-b", "title": "博物馆随拍", "stage": "published", "views": 38, "likes": 1, "comments": 0, "shares": 0},
+    {"id": "demo-task-18", "date": "2026-04-12T21:20:00+08:00", "account": "demo-b", "title": "手持远景备选稿", "stage": "failed", "note": "演示失败任务统计"}
+  ],
+  "notes": [
+    {"title": "快照口径", "body": "同一作品使用本次快照的累计指标。不同快照之间的变化需要另算。"},
+    {"title": "发布时间", "body": "按指定时区和作品实发时间划归统计周。失败、取消和处理中任务另列。"},
+    {"title": "数据缺口", "body": "保留未返回项。播放为零时不计算分母为零的点赞率。"}
+  ]
+}
+  </script>
+</body>
+</html>
