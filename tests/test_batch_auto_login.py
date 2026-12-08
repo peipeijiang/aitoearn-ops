@@ -104,7 +104,7 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
         return {'sessionId': session_id, 'status': 'pending'}
 
     async def list_accounts():
-        return [{'id': 'local-1', 'type': 'tiktok', 'relayAccountRef': 'relay-1', 'account': 'ok1', 'uid': 'u1'}]
+        return [{'id': 'local-1', 'type': 'tiktok', 'relayAccountRef': 'relay-1', 'account': 'ok1', 'uid': 'u1', 'status': 1}]
 
     async def auth_status(account_id):
         return {'status': 1}
@@ -147,7 +147,7 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
             items = listing.json()['items']
             by_note = {item['note']: item for item in items}
             if (
-                by_note['顺畅账号1']['status'] == 'awaiting_review'
+                by_note['顺畅账号1']['status'] == 'completed'
                 and by_note['验证码账号2']['attention_required'] == 1
                 and by_note['排队账号3']['status'] == 'waiting'
             ):
@@ -162,10 +162,8 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
         assert items[0]['note'] == '验证码账号2'
         assert items[0]['attention_required'] == 1
         assert '验证码' in (items[0]['attention_reason'] or '')
-        assert items[1]['note'] == '顺畅账号1'
-        assert items[1]['status'] == 'awaiting_review'
-        assert items[2]['note'] == '排队账号3'
-        assert items[2]['status'] == 'waiting'
+        assert by_note['顺畅账号1']['status'] == 'completed'
+        assert by_note['排队账号3']['status'] == 'waiting'
 
         # Verify passwords never landed in SQLite.
         with sqlite3.connect(tmp_path / 'ops.sqlite3') as conn:
@@ -702,6 +700,8 @@ def test_batch_auto_login_retries_transient_relay_error_and_staggers(tmp_path, m
         return {'sessionId': session_id, 'status': 'pending'}
 
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3))
+    # The fixture keeps all three browsers open, so host load must not hide a slot.
+    monkeypatch.setattr(main, 'compute_smart_concurrency', lambda limit: {'recommended': limit})
     monkeypatch.setattr(main, 'AUTH_START_MIN_INTERVAL_SECONDS', 0.05)
     monkeypatch.setattr(main, 'AUTH_START_RETRY_DELAYS', (0.02, 0.02, 0.02))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)

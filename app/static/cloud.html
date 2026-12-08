@@ -3,111 +3,215 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Cloud 云工作区 · AiToEarn Ops</title>
-<link rel="stylesheet" href="/static/styles.css" />
-<link rel="stylesheet" href="/static/cloud.css" />
+<base href="__OPS_BASE__/" />
+<title>云工作区 · AiToEarn Ops</title>
+<link rel="stylesheet" href="static/styles.css" />
+<link rel="stylesheet" href="static/cloud.css" />
 </head>
 <body class="cloud-body">
-<div class="cloud-shell">
-  <aside class="cloud-rail" aria-label="主导航">
-    <div class="rail-brand"><span class="rail-dot"></span>AiToEarn<b>ops</b></div>
-    <nav class="rail-nav">
-      <a href="/" class="rail-link">素材与发布</a>
-      <a href="/cloud" class="rail-link is-current" aria-current="page">Cloud 云工作区</a>
-      <a href="/docs" class="rail-link is-muted">API 文档</a>
+<header class="cloud-header" hidden>
+  <div class="header-inner">
+    <a class="cloud-brand" href="./"><span class="brand-square" aria-hidden="true">A</span> AiToEarn <b>Ops</b></a>
+    <nav aria-label="Ops 导航"><a href="./">素材与发布</a><a id="cloud-home" href="cloud-space" aria-current="page">云工作区</a></nav>
+    <a class="header-docs" href="docs">API 文档</a>
+  </div>
+</header>
+
+<main class="cloud-main">
+  <div id="app-error" class="notice error" role="alert" hidden></div>
+  <section id="overview" aria-labelledby="overview-title" hidden>
+    <div class="page-head">
+      <div><h1 id="overview-title">云工作区</h1><p>为每个平台账号保留独立的浏览器、登录状态和网络设置。</p></div>
+      <div class="actions">
+        <a class="ghost-button" href="https://docs.aitoearn.ai/zh/help/cloud-workspace/index.md" target="_blank" rel="noopener noreferrer">完整指南 ↗</a>
+        <button class="ghost-button" id="proxy-list">系统代理</button>
+        <button class="primary-button" id="new-workspace">＋ 创建工作区</button>
+      </div>
+    </div>
+    <nav class="section-nav" aria-label="工作区功能">
+      <a id="browser-view" href="cloud-space">云浏览器</a>
+      <a id="automation-view" href="cloud-space?view=automation">账号自动化</a>
     </nav>
-    <div class="rail-foot">
-      <button class="ghost-button btn-sm" id="new-workspace">+ 新建工作区</button>
+    <div id="browser-overview" hidden>
+      <section id="guide" class="guide" aria-labelledby="guide-title" hidden>
+        <div class="guide-heading"><h2 id="guide-title">开始使用云浏览器</h2><button id="dismiss-guide" class="quiet-button" type="button">收起指引</button></div>
+        <ol>
+          <li><strong>创建工作区</strong><span>选择平台、会话时长和网络。</span></li>
+          <li><strong>启动并登录</strong><span>在云浏览器里登录平台并完成验证。</span></li>
+          <li><strong>连接频道或运行脚本</strong><span>在工作区里打开「我的频道」或「自动化」。</span></li>
+        </ol>
+      </section>
+      <section class="surface directory" aria-labelledby="directory-title">
+        <div class="surface-head"><h2 id="directory-title">工作区列表</h2><span id="space-count" class="muted"></span></div>
+        <div id="space-list" aria-live="polite"><p class="empty">正在加载工作区…</p></div>
+      </section>
     </div>
-  </aside>
-
-  <main class="cloud-main">
-    <header class="cloud-top">
-      <div class="ws-picker">
-        <label class="visually-hidden" for="space-select">工作区</label>
-        <select id="space-select" class="ws-select"></select>
-        <span class="ws-status" id="ws-status" data-state="stopped">stopped</span>
-      </div>
-      <div class="top-actions">
-        <button class="ghost-button" id="toggle-panel" aria-pressed="true">Automation</button>
-        <button class="ghost-button" id="refresh-shot" title="刷新截图">↗</button>
-        <button class="primary-button" id="start-stop">Start</button>
-      </div>
-    </header>
-
-    <section class="cloud-stage" aria-label="工作区画面">
-      <div class="stage-empty" id="stage-empty">
-        <div class="stage-cloud" aria-hidden="true">☁</div>
-        <h2>云工作区未运行</h2>
-        <p>启动后这里是这台浏览器的画面。登录态保存在工作区自己的 profile 里，停止不会丢。</p>
-        <button class="primary-button" id="stage-start">Start</button>
-      </div>
-      <img id="stage-shot" class="stage-shot" alt="云工作区截图" hidden />
-      <div class="stage-bar">
-        <span id="stage-hint">没有在跑的工作区</span>
-        <span id="stage-time"></span>
-      </div>
+    <section id="automation-overview" aria-labelledby="mode-title" hidden>
+      <div class="section-head"><h2 id="mode-title">选择运行模式</h2><p>选择一个工作区，打开对应的脚本表单。</p></div>
+      <div id="mode-cards" class="mode-cards"></div>
     </section>
-  </main>
+  </section>
 
-  <aside class="cloud-panel" id="automation-panel" aria-label="自动化">
-    <header class="panel-head">
-      <h2>Automation</h2>
-      <button class="icon-btn" id="panel-close" aria-label="收起面板">✕</button>
-    </header>
-    <div class="panel-tabs" role="tablist">
-      <button class="tab is-active" role="tab" aria-selected="true" data-tab="run">Run script</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="records">Execution records</button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="schedules">Schedules</button>
+  <section id="detail" aria-labelledby="space-title" hidden>
+    <a id="back-to-list" class="back-link" href="cloud-space">← 返回工作区</a>
+    <div class="page-head">
+      <div>
+        <div class="title-line"><h1 id="space-title">正在加载工作区…</h1><span id="space-status" class="pill" role="status" hidden></span></div>
+        <p id="space-meta"></p>
+      </div>
+      <div class="actions">
+        <button id="open-channels" class="ghost-button" disabled>我的频道</button>
+        <button id="open-settings" class="ghost-button" disabled>工作区设置</button>
+        <button id="lifecycle" class="primary-button" disabled>启动工作区</button>
+      </div>
     </div>
-
-    <section class="panel-body" data-panel="run">
-      <h3 class="panel-title">Run automation script</h3>
-      <p class="panel-note">脚本复用当前工作区；没在跑就先起，跑完不自动停。</p>
-      <div id="script-cards" class="script-cards"></div>
-      <form id="run-form" class="run-form" hidden>
-        <div id="run-fields" class="fields"></div>
-        <div class="run-actions">
-          <span class="run-error" id="run-error" role="status"></span>
-          <button type="submit" class="primary-button" id="run-now">Run now</button>
+    <p id="channel-note" class="muted channel-note">先在云浏览器里登录平台。「我的频道」会在同一个云浏览器中打开新标签页。</p>
+    <div id="session-error" class="notice error" role="alert" hidden></div>
+    <div id="detail-error" class="notice error" role="alert" hidden></div>
+    <div class="detail-grid">
+      <section class="browser-window" aria-label="远程浏览器">
+        <div class="browser-toolbar">
+          <div class="browser-tabs-row"><div id="browser-tabs" class="browser-tabs" role="group" aria-label="浏览器标签页"></div><button id="new-tab" class="browser-button" aria-label="新建标签页" title="新建标签页" disabled>＋</button></div>
+          <form id="address-form" class="address-bar">
+            <button type="button" id="page-back" class="browser-button" aria-label="浏览器后退" title="后退" disabled>←</button>
+            <button type="button" id="page-reload" class="browser-button" aria-label="刷新网页" title="刷新网页" disabled>↻</button>
+            <input name="address" type="text" aria-label="远程浏览器地址" placeholder="输入网页地址" autocomplete="off" inputmode="url" required disabled />
+            <button id="page-go" class="browser-button" type="submit" disabled>前往</button>
+          </form>
         </div>
-      </form>
-    </section>
-
-    <section class="panel-body" data-panel="records" hidden>
-      <h3 class="panel-title">Executions</h3>
-      <div id="records" class="records"><p class="panel-note">还没有执行记录。</p></div>
-    </section>
-
-    <section class="panel-body" data-panel="schedules" hidden>
-      <h3 class="panel-title">Schedules</h3>
-      <form id="schedule-form" class="schedule-form">
-        <div class="field-row">
-          <label>类型
-            <select name="kind">
-              <option value="one_time">一次性</option>
-              <option value="cron">周期（cron）</option>
-            </select>
-          </label>
-          <label>时间
-            <input type="datetime-local" name="at" />
-          </label>
+        <div id="stage" class="cloud-stage">
+          <div id="stage-empty" class="stage-empty"><h2 id="stage-title">正在查询会话</h2><p id="stage-copy">工作区启动后，浏览器画面会在这里显示。</p></div>
+          <img id="stage-shot" draggable="false" alt="远程浏览器画面" hidden />
+          <textarea id="remote-keyboard" class="remote-keyboard" rows="1" aria-label="向远程浏览器输入文字" autocomplete="off" autocapitalize="off" spellcheck="false" disabled placeholder="输入文字到远程浏览器"></textarea>
         </div>
-        <label class="field-block">cron 表达式
-          <input type="text" name="cron" placeholder="*/30 * * * *" />
-        </label>
-        <label class="field-block">脚本
-          <select name="script_id" id="schedule-script"></select>
-        </label>
-        <div class="run-actions">
-          <span class="run-error" id="schedule-error" role="status"></span>
-          <button type="submit" class="primary-button">加入排程</button>
+        <div class="browser-foot">
+          <span id="stream-label" role="status">等待会话</span><span id="session-countdown"></span>
+          <div class="actions"><button id="send-tab" class="browser-button" disabled>发送 Tab</button><button id="reconnect" class="browser-button" disabled>重连画面</button></div>
         </div>
-      </form>
-      <div id="schedules" class="records"><p class="panel-note">没有排程。</p></div>
+      </section>
+
+      <section class="surface automation-panel" aria-labelledby="panel-title">
+        <div class="surface-head"><h2 id="panel-title">自动化</h2></div>
+        <div class="panel-tabs" role="tablist" aria-label="自动化功能">
+          <button id="pane-tab-run" role="tab" aria-controls="pane-run" aria-selected="true" data-tab="run">运行脚本</button>
+          <button id="pane-tab-records" role="tab" aria-controls="pane-records" aria-selected="false" tabindex="-1" data-tab="records">执行记录</button>
+          <button id="pane-tab-schedules" role="tab" aria-controls="pane-schedules" aria-selected="false" tabindex="-1" data-tab="schedules">排程</button>
+        </div>
+        <div class="panel-body" id="pane-run" role="tabpanel" aria-labelledby="pane-tab-run">
+          <p id="scripts-state" class="muted" role="status">正在加载脚本目录…</p>
+          <form id="run-form" hidden>
+            <label class="field">脚本<select id="run-script" name="script"></select></label>
+            <p id="script-description" class="muted"></p>
+            <div id="run-fields"></div>
+            <div class="panel-footer"><button id="run-now" class="primary-button" type="submit">运行脚本</button></div>
+          </form>
+        </div>
+        <div class="panel-body" id="pane-records" role="tabpanel" aria-labelledby="pane-tab-records" hidden>
+          <div class="panel-controls"><label class="field">状态<select id="history-filter"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">执行中</option><option value="succeeded">成功</option><option value="failed">失败</option><option value="needs_login">需要登录</option><option value="stopped">已停止</option></select></label><button id="refresh-history" class="quiet-button">刷新</button></div>
+          <div id="records"></div>
+          <div id="history-pages" class="panel-controls" hidden><button id="previous-page" class="ghost-button">上一页</button><span id="history-page"></span><button id="next-page" class="ghost-button">下一页</button></div>
+        </div>
+        <div class="panel-body" id="pane-schedules" role="tabpanel" aria-labelledby="pane-tab-schedules" hidden>
+          <div class="panel-controls"><button id="add-schedule" class="primary-button" disabled>＋ 新建排程</button><button id="refresh-schedules" class="quiet-button">刷新</button></div>
+          <div id="schedules"></div>
+        </div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
+  <form id="workspace-form">
+    <div class="dialog-head"><h2 id="workspace-dialog-title">创建工作区</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
+    <p id="workspace-dialog-copy" class="muted"></p>
+    <div class="workspace-settings-body">
+    <label class="field">名称<input name="name" type="text" maxlength="80" required /></label>
+    <label class="field">平台<select name="platform"><option value="tiktok">TikTok</option><option value="facebook">Facebook</option></select></label>
+    <label class="field">会话时长（分钟）<input name="timeout_minutes" type="number" min="5" max="360" step="1" required /><small>自定义 5–360 分钟，或选择快捷时长。</small></label>
+    <div class="duration-presets" aria-label="快捷时长">
+      <button type="button" data-minutes="15">15 分钟</button><button type="button" data-minutes="30">30 分钟</button><button type="button" data-minutes="60">60 分钟</button><button type="button" data-minutes="120">120 分钟</button><button type="button" data-minutes="240">240 分钟</button><button type="button" data-minutes="360">360 分钟</button>
+    </div>
+    <fieldset class="network-options">
+      <legend>网络</legend>
+      <div class="network-cards">
+        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认网络<small>使用服务器出口</small></span></label>
+        <label><input type="radio" name="proxy_type" value="proxy" /><span>系统代理<small>从 Ops 节点中选择</small></span></label>
+        <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>手动填写 HTTP 代理</small></span></label>
+      </div>
+    </fieldset>
+    <section id="system-proxy-fields" class="system-proxy-panel" aria-labelledby="system-proxy-title" hidden>
+      <div class="system-proxy-head">
+        <div><h3 id="system-proxy-title">Ops 系统代理</h3><p class="muted">与 Ops 批量登录共用节点目录。每个工作区单独选择出口。</p></div>
+        <button id="refresh-system-proxies" type="button" class="quiet-button">刷新列表</button>
+      </div>
+      <div id="system-proxy-options" class="field-row" hidden>
+        <label class="field">订阅来源<select name="proxy_source"></select></label>
+        <label class="field">代理节点<select name="proxy_id"></select></label>
+      </div>
+      <div id="system-proxy-summary" class="system-proxy-summary" hidden>
+        <div class="selected-proxy"><strong id="system-proxy-chosen"></strong><span id="system-proxy-latency" class="latency-pill"></span></div>
+        <button type="button" id="test-system-proxy" class="ghost-button">测试节点</button>
+      </div>
+      <p id="workspace-proxy-note" class="muted" role="status" hidden></p>
+      <p id="workspace-proxy-test-result" class="muted" role="status" hidden></p>
     </section>
-  </aside>
-</div>
-<script src="/static/cloud.js" type="module"></script>
+    <div id="external-proxy-fields" hidden>
+      <label class="field">HTTP 代理地址<input name="server" type="text" placeholder="http://proxy.example:8080" maxlength="300" autocomplete="off" /><small>请输入以 http:// 开头并带端口的地址。无需认证时，用户名和密码可以留空。</small></label>
+      <div class="field-row">
+        <label class="field">代理用户名（可选）<input name="username" type="text" maxlength="300" autocomplete="off" /></label>
+        <label class="field">代理密码（可选）<input name="password" type="password" maxlength="300" autocomplete="new-password" /></label>
+      </div>
+      <p id="external-proxy-note" class="muted"></p>
+    </div>
+    <p class="form-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-foot"><span class="muted workspace-save-note">网络配置在下次启动时生效。</span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
+  </form>
+</dialog>
+
+<dialog id="mode-dialog" aria-labelledby="mode-dialog-title">
+  <div class="dialog-head"><h2 id="mode-dialog-title">选择工作区</h2><button class="quiet-button" data-dismiss>关闭</button></div>
+  <div id="mode-spaces"></div>
+  <div class="dialog-foot"><button class="primary-button" id="mode-create">＋ 创建工作区</button></div>
+</dialog>
+
+<dialog id="proxy-dialog" aria-labelledby="proxy-dialog-title">
+  <div class="dialog-head"><h2 id="proxy-dialog-title">系统代理</h2><button class="quiet-button" data-dismiss>关闭</button></div>
+  <p class="muted">查看 Ops 批量登录订阅和管理员配置的节点。可在工作区设置中选择出口。</p>
+  <div id="available-proxies" aria-live="polite"></div>
+</dialog>
+
+<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
+  <form id="confirm-form">
+    <div class="dialog-head"><h2 id="confirm-title">确认操作</h2></div>
+    <p id="confirm-copy"></p><p class="form-error" role="alert" hidden></p>
+    <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss autofocus>取消</button><button type="submit" class="danger-button" id="confirm-submit">删除</button></div>
+  </form>
+</dialog>
+
+<dialog id="execution-dialog" aria-labelledby="execution-title">
+  <div class="dialog-head"><h2 id="execution-title">执行详情</h2><button class="quiet-button" data-dismiss>关闭</button></div>
+  <div id="execution-detail" aria-live="polite"></div>
+</dialog>
+
+<dialog id="schedule-dialog" aria-labelledby="schedule-title">
+  <form id="schedule-form">
+    <label class="field">排程名称<input name="name" maxlength="80" required></label>
+    <div class="dialog-head"><h2 id="schedule-title">新建排程</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
+    <div class="field-row">
+      <label class="field">脚本<select name="script_id" required></select></label>
+      <label class="field">类型<select name="kind"><option value="one_time">一次性</option><option value="cron">周期（Cron）</option></select></label>
+    </div>
+    <label class="field" id="schedule-once">运行时间（本机时间）<input name="at" type="datetime-local" /></label>
+    <div class="field-row" id="schedule-cron" hidden>
+      <label class="field">Cron 表达式<input name="cron" type="text" placeholder="0 9 * * 1-5" /></label>
+      <label class="field">IANA 时区<input name="timezone" type="text" placeholder="Asia/Shanghai" /></label>
+    </div>
+    <div id="schedule-fields"></div>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
+  </form>
+</dialog>
+<script src="static/cloud.js" type="module"></script>
 </body>
 </html>

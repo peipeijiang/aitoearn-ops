@@ -1,3 +1,6 @@
+# Pinned Mihomo binary for Cloud workspace proxy routes.
+FROM metacubex/mihomo:v1.19.34@sha256:4c2495d705f152897a58eac410350f243835fd01ce2fe44949a571faa824d532 AS cloud-proxy
+
 FROM python:3.12-slim
 
 ARG DEBIAN_MIRROR=https://mirrors.cloud.tencent.com/debian
@@ -20,6 +23,7 @@ ARG PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
 RUN pip install --no-cache-dir --timeout 120 --retries 5 \
     --index-url "$PIP_INDEX_URL" -r requirements.txt \
     && playwright install --with-deps chromium
+COPY --from=cloud-proxy /mihomo /usr/local/bin/mihomo
 COPY app ./app
 
 RUN useradd --create-home --uid 10001 ops \

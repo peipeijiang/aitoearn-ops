@@ -22,6 +22,7 @@
           <span class="topbar-meta">DeepSeek 多帧文案</span>
         </div>
         <div class="top-actions">
+          <a class="text-link" href="cloud-space">云工作区</a>
           <a class="text-link" href="https://152.136.42.128:8080/" target="_blank" rel="noreferrer">返回 AiToEarn ↗</a>
         </div>
       </div>
@@ -363,10 +364,10 @@
         <button type="button" class="ghost-button" id="auth-scroll-down" title="画面向下滚动">下滚</button>
         <button type="button" class="ghost-button" id="auth-reload" title="重新加载远程浏览器当前页面">刷新页面</button>
         <button type="button" class="secondary-button" id="auth-auto-login" title="检测当前页面并自动填入账号密码；遇到验证码或 2FA 会提示">自动登录</button>
-        <button type="button" class="secondary-button" id="auth-authorize" title="直接点击页面上的 Continue / Authorize 按钮">确认授权</button>
+        <button type="button" class="secondary-button" id="auth-authorize" title="直接点击页面上的 继续 / Continue / 授权 / 允许 按钮">点「继续 / 授权」</button>
       </div>
       <div class="auth-actions-row">
-        <button type="button" class="primary-button" id="auth-finish">完成操作，等待核对</button>
+        <span>收到授权回调后自动核对账号</span>
         <button type="button" class="secondary-button" id="auth-cancel">取消任务</button>
         <button type="button" class="ghost-button" id="auth-return">返回列表</button>
       </div>
@@ -471,7 +472,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261204-publish-sync-v2" defer></script>
+    <script src="static/app.js?v=20261208-auth-binding" defer></script>
   </body>
 </html>
 

@@ -1,11 +1,11 @@
 """Tests for cloud workspaces: store, cron subset, execution loop, HTTP surface.
 
-No real browser: the execution test injects a fake surface, and the API test
-replaces the task spawner so a queued execution stays queued until driven.
+Feed behavior and browser sessions are covered by the separate Chromium suites.
 """
 from __future__ import annotations
 
 import asyncio
+from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -75,7 +75,8 @@ def test_executions_are_listed_per_space_and_block_concurrency(db):
 # --------------------------------------------------------------------------
 # schedules
 # --------------------------------------------------------------------------
-def test_one_time_schedule_fires_once_and_disables(db):
+def test_one_time_schedule_fires_once_and_disables(db, monkeypatch):
+    monkeypatch.setattr(cloudspace, "launch_execution", lambda *_args, **_kwargs: None)
     space = cloudspace.create_space(db["db"], name="dd")
     at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     schedule = cloudspace.create_schedule(
@@ -87,6 +88,7 @@ def test_one_time_schedule_fires_once_and_disables(db):
     assert len(created) == 1
     assert cloudspace.get_schedule(db["db"], schedule["id"])["enabled"] == 0
     assert cloudspace.get_execution(db["db"], created[0])["trigger"] == "schedule"
+    assert asyncio.run(cloudspace.tick(db["db"], db["dir"])) == []
 
 
 def test_cron_schedule_advances_instead_of_disabling(db):
@@ -95,7 +97,8 @@ def test_cron_schedule_advances_instead_of_disabling(db):
         db["db"], space_id=space["id"], script_id="tiktok-web-warmup", params={}, kind="cron", cron="*/15 * * * *"
     )
     now = datetime.fromisoformat(schedule["next_run_at"]) + timedelta(seconds=1)
-    cloudspace.advance_schedule(db["db"], schedule, now)
+    assert cloudspace.fire_schedule(db["db"], schedule["id"], due_at=now)
+    assert cloudspace.fire_schedule(db["db"], schedule["id"], due_at=now) is None
     row = cloudspace.get_schedule(db["db"], schedule["id"])
     assert row["enabled"] == 1
     assert datetime.fromisoformat(row["next_run_at"]) > now
@@ -110,61 +113,6 @@ def test_due_schedule_is_skipped_while_an_execution_is_in_flight(db):
 
 
 # --------------------------------------------------------------------------
-# execution loop
-# --------------------------------------------------------------------------
-class FakeSurface:
-    def __init__(self):
-        self.kinds: list[tuple[str, dict]] = []
-        self.closed = False
-
-    async def open_session(self) -> None:
-        return None
-
-    async def perform(self, kind: str, params: dict) -> str:
-        self.kinds.append((kind, params))
-        return "done"
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-def test_execution_uses_non_target_like_rate_and_stops_at_max_items(db, monkeypatch):
-    surface = FakeSurface()
-    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: surface)
-    space = cloudspace.create_space(db["db"], name="dd")
-    execution = cloudspace.create_execution(
-        db["db"], space_id=space["id"], script_id="tiktok-web-warmup",
-        params={"maxVideos": 2, "maxDurationSeconds": 30, "nonTargetLikeProbabilityPercent": 0},
-    )
-    status = asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"]))
-    row = cloudspace.get_execution(db["db"], execution["id"])
-
-    assert status == "succeeded" and row["status"] == "succeeded"
-    assert row["items_done"] == 2
-    assert row["likes_done"] == 0
-    assert surface.closed is True
-    likes = [params for kind, params in surface.kinds if kind == "like"]
-    assert all(params["chance"] == 0 for params in likes)
-
-
-def test_execution_fails_after_three_consecutive_failures(db, monkeypatch):
-    class Broken(FakeSurface):
-        async def perform(self, kind: str, params: dict) -> str:
-            self.kinds.append((kind, params))
-            return "failed"
-
-    surface = Broken()
-    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: surface)
-    space = cloudspace.create_space(db["db"], name="dd")
-    execution = cloudspace.create_execution(
-        db["db"], space_id=space["id"], script_id="tiktok-web-warmup", params={"maxDurationSeconds": 30, "maxVideos": 50}
-    )
-    asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"]))
-    row = cloudspace.get_execution(db["db"], execution["id"])
-    assert row["status"] == "failed" and len(surface.kinds) == 3
-
-
-# --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
 @pytest.fixture()
@@ -172,7 +120,12 @@ def api(db, monkeypatch):
     monkeypatch.setattr(cloudspace_api, "_paths", lambda: (db["db"], db["dir"]))
     app = FastAPI()
     app.include_router(cloudspace_api.router)
-    return {"client": TestClient(app), "db": db}
+    monkeypatch.setenv("OPS_CLOUD_USERNAME", "operator")
+    monkeypatch.setenv("OPS_CLOUD_PASSWORD", "test-password")
+    client = TestClient(app, base_url="https://testserver")
+    token = b64encode(b"operator:test-password").decode()
+    client.headers["Authorization"] = f"Basic {token}"
+    return {"client": client, "db": db}
 
 
 def test_api_creates_and_lists_workspaces(api):
@@ -212,26 +165,6 @@ def test_api_rejects_unknown_script_and_bad_cron(api):
     assert bad_cron.status_code == 400
 
 
-def test_prose_outcomes_are_classified_not_counted_as_failures(db, monkeypatch):
-    """The browser surface answers in prose; only real failures raise the counter."""
-    class Prose(FakeSurface):
-        async def perform(self, kind: str, params: dict) -> str:
-            self.kinds.append((kind, params))
-            return "scrolled 3x" if kind == "browse_feed" else "no like control on page"
-
-    surface = Prose()
-    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: surface)
-    space = cloudspace.create_space(db["db"], name="dd")
-    execution = cloudspace.create_execution(
-        db["db"], space_id=space["id"], script_id="tiktok-web-warmup",
-        params={"maxVideos": 4, "maxDurationSeconds": 30},
-    )
-    status = asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"]))
-    assert status == "succeeded"
-    assert cloudspace.get_execution(db["db"], execution["id"])["items_done"] == 4
-
-
-# --------------------------------------------------------------------------
 # content targeting
 # --------------------------------------------------------------------------
 def test_rule_match_any_and_all():
@@ -261,57 +194,6 @@ def test_excluded_keywords_veto_and_empty_rule_never_matches():
     assert targeter.judge(ItemSignals(text="任何内容")).targeted is False
 
 
-def test_targeted_rate_only_applies_after_a_match(db, monkeypatch):
-    from app.targeting import ItemSignals
-
-    class Signalling(FakeSurface):
-        def __init__(self, text):
-            super().__init__()
-            self.text = text
-
-        async def item_signals(self):
-            return ItemSignals(text=self.text)
-
-    class DoubleRoll:
-        """First roll picks 'like'; later rolls decide the like. 0.0 passes."""
-
-        def __init__(self):
-            self.calls = 0
-
-        def random(self):
-            self.calls += 1
-            return 0.0
-
-        def randint(self, a, b):
-            return a
-
-        def uniform(self, a, b):
-            return a
-
-        def choice(self, population):
-            return population[0]
-
-        def choices(self, population, weights=None, k=1):
-            return [population[0]] * k
-
-    surface = Signalling("coffee review")
-    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: surface)
-    space = cloudspace.create_space(db["db"], name="dd")
-    execution = cloudspace.create_execution(
-        db["db"], space_id=space["id"], script_id="tiktok-web-warmup",
-        params={
-            "maxVideos": 1, "maxDurationSeconds": 20, "maxLikes": 1,
-            "targetRules": [{"name": "咖啡", "keywords": ["coffee"]}],
-            "targetLikeProbabilityPercent": 100, "nonTargetLikeProbabilityPercent": 0,
-        },
-    )
-    asyncio.run(cloudspace.run_execution(db["db"], execution["id"], data_dir=db["dir"], rng=DoubleRoll()))
-    row = cloudspace.get_execution(db["db"], execution["id"])
-    assert row["status"] == "succeeded"
-    # A like only happens when the item matched the rule, at the targeted rate.
-    assert row["likes_done"] in (0, 1)
-
-
 def test_api_stream_requires_a_running_workspace(api):
     space = api["client"].post("/api/cloud-spaces", json={"name": "dd"}).json()
     response = api["client"].get(f"/api/cloud-spaces/{space['id']}/stream")
@@ -323,27 +205,93 @@ def test_facebook_scripts_are_runnable_now(api):
     assert all(script["runnable"] for script in scripts)
 
 
-def test_facebook_platform_gets_the_facebook_surface(db, monkeypatch):
-    from app import warming_runner
+def test_upgrade_preserves_execution_records_and_schedule_ids(db):
+    path = db["db"]
+    space = cloudspace.create_space(path, name="Before upgrade")
+    schedule = cloudspace.create_schedule(path, space_id=space["id"], script_id="tiktok-web-warmup",
+                                          params={}, kind="cron", cron="0 9 * * *")
+    with cloudspace.connect(path) as conn:
+        conn.execute("DROP TABLE cloud_executions")
+        old_ddl = cloudspace.EXECUTION_TABLE.replace(", 'stopped'", "")
+        conn.execute(old_ddl)
+        conn.execute("""INSERT INTO cloud_executions
+            (id, space_id, script_id, trigger, status, scheduled_at, items_done, likes_done, schedule_id)
+            VALUES ('ex_old', ?, 'tiktok-web-warmup', 'schedule', 'succeeded', '2026-12-07', 7, 2, ?)
+        """, (space["id"], schedule["id"]))
+    before = cloudspace.get_execution(path, "ex_old")
+    for _ in range(2):
+        cloudspace.init_cloud_schema(path)
+        assert cloudspace.get_execution(path, "ex_old") == before
+        assert cloudspace.get_schedule(path, schedule["id"]) == schedule
+    with cloudspace.connect(path) as conn:
+        names = {row[1] for row in conn.execute("PRAGMA index_list(cloud_executions)")}
+        assert {"idx_cloud_exec_space", "idx_cloud_exec_status"} <= names
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    queued = cloudspace.fire_schedule(path, schedule["id"])
+    assert asyncio.run(cloudspace.stop_execution(path, queued))["status"] == "stopped"
 
-    captured = {}
 
-    class FakeFacebook(warming_runner.FacebookWarmingSurface):
-        def __init__(self, **kwargs):
-            captured.update(kwargs)
+def test_stop_while_browser_opens_is_idempotent(db, monkeypatch):
+    path = db["db"]
 
-        async def open_session(self):
-            return None
+    async def scenario():
+        opening, closing, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-        async def close(self):
-            return None
+        class Surface:
+            async def open_session(self):
+                opening.set()
+                await asyncio.Future()
 
-        async def perform(self, kind, params):
-            return "done"
+            async def close(self):
+                closing.set()
+                await release.wait()
 
-    monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", None)
-    monkeypatch.setattr(warming_runner, "FacebookWarmingSurface", FakeFacebook)
-    space = cloudspace.create_space(db["db"], name="fb", platform="facebook")
-    asyncio.run(cloudspace.start_space(db["db"], db["dir"], space["id"]))
-    assert captured["home_url"].rstrip("/") == "https://www.facebook.com"
-    asyncio.run(cloudspace.stop_space(db["db"], space["id"]))
+        monkeypatch.setattr(cloudspace, "SURFACE_FACTORY", lambda **_: Surface())
+        space = cloudspace.create_space(path, name="Starting")
+        execution = cloudspace.create_execution(path, space_id=space["id"], script_id="tiktok-web-warmup", params={})
+        cloudspace.launch_execution(path, db["dir"], execution["id"])
+        await opening.wait()
+        first = asyncio.create_task(cloudspace.stop_execution(path, execution["id"]))
+        await closing.wait()
+        second = asyncio.create_task(cloudspace.stop_execution(path, execution["id"]))
+        await asyncio.sleep(0)
+        assert not first.done() and not second.done()
+        release.set()
+        assert [row["status"] for row in await asyncio.gather(first, second)] == ["stopped", "stopped"]
+        assert cloudspace.get_space(path, space["id"])["status"] == "stopped"
+
+    asyncio.run(asyncio.wait_for(scenario(), timeout=3))
+
+
+def test_schedule_names_and_platform_consistency(api):
+    client = api["client"]
+    space = client.post("/api/cloud-spaces", json={"name": "test"}).json()
+    workspace = "/api/cloud-spaces/" + space["id"]
+    endpoint = workspace + "/rpa/schedules"
+    config = {"scriptKey": "tiktok-web-warmup", "name": "Daily", "kind": "cron", "cron": "0 9 * * *"}
+    result = client.post(endpoint, json=config)
+    assert result.status_code == 201, result.text
+    assert result.json()["name"] == "Daily"
+    schedule = endpoint + "/" + result.json()["id"]
+    assert client.patch(workspace, json={"platform": "facebook"}).status_code == 409
+    assert client.put(schedule, json={**config, "name": "After rename"}).json()["name"] == "After rename"
+    assert client.post(schedule + "/pause").json()["enabled"] == 0
+    assert client.post(schedule + "/resume").json()["enabled"] == 1
+    assert client.delete(schedule).status_code == 200
+    assert client.patch(workspace, json={"platform": "facebook"}).status_code == 200
+    assert client.post(endpoint, json=config).status_code == 400
+
+
+@pytest.mark.parametrize("params", [
+    {"watchDurationSeconds": {"min": 20, "max": 8}},
+    {"maxVideos": 1, "maxLikes": 2},
+    {"nonTargetLikeProbabilityPercent": 90},
+    {"targetRules": [{"name": "No matchers"}]},
+])
+def test_cloud_rejects_inconsistent_run_and_schedule_inputs(api, params):
+    client = api["client"]
+    space = client.post("/api/cloud-spaces", json={"name": "constraints"}).json()
+    root = "/api/cloud-spaces/" + space["id"] + "/rpa"
+    payload = {"scriptKey": "tiktok-web-warmup", "input": params}
+    assert client.post(root + "/executions", json=payload).status_code == 400
+    assert client.post(root + "/schedules", json={**payload, "kind": "cron", "cron": "0 9 * * *"}).status_code == 400

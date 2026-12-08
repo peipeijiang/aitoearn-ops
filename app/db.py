@@ -410,14 +410,6 @@ def retry_authorization_task(
     return get_authorization_task(path, task_id) if updated else None
 
 
-def set_authorization_completed(path: Path, task_id: str, reason: str) -> bool:
-    with connect(path) as conn:
-        return bool(conn.execute(
-            "UPDATE authorization_tasks SET status = 'completed', review_reason = ?, attention_required = 0, attention_reason = NULL, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE id = ? AND status = 'awaiting_review'",
-            (reason, task_id),
-        ).rowcount)
-
-
 def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str) -> bool:
     with connect(path) as conn:
         return bool(conn.execute(

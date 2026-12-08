@@ -1,4 +1,6 @@
 from dataclasses import replace
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,20 +8,33 @@ from fastapi.testclient import TestClient
 import app.main as main
 
 
-def test_session_identity_completes_when_local_account_matches(tmp_path, monkeypatch):
+def test_approved_session_binds_automatically_when_its_mapping_arrives(tmp_path, monkeypatch):
+    mapping_visible = threading.Event()
+    closed = threading.Event()
+
     class Browser:
         async def start(self, url): pass
-        async def close(self): pass
-    async def start(): return {'url': 'https://auth.example/', 'sessionId': 's1'}
+        async def close(self): closed.set()
+
+    async def start():
+        return {'url': 'https://auth.example/', 'sessionId': 's1'}
+
     async def status(session):
         assert session == 's1'
-        return {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a', 'accountIds': ['relay-a'], 'accounts': [{'accountId': 'relay-a'}]}
+        return {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a', 'accountIds': ['relay-a']}
+
     async def accounts():
-        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'platform-uid-a', 'account': 'Alice', 'relayAccountRef': 'relay-a', 'status': 1}]
+        return [{
+            'id': 'local-a', 'type': 'tiktok', 'uid': 'platform-uid-a', 'account': 'Alice',
+            'relayAccountRef': 'relay-a' if mapping_visible.is_set() else 'relay-existing', 'status': 1,
+        }]
+
     async def auth(account_id):
         assert account_id == 'local-a'
         return {'status': 1}
+
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'AUTH_STATUS_POLL_SECONDS', 0.02)
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', start)
     monkeypatch.setattr(main.client, 'account_auth_session_status', status)
@@ -33,45 +48,38 @@ def test_session_identity_completes_when_local_account_matches(tmp_path, monkeyp
         path = f"/api/authorization-tasks/{task['item']['id']}"
         headers = {'X-Viewer-Capability': task['viewer_capability']}
         assert http.post(path + '/start', headers=headers).status_code == 200
-        item = http.post(path + '/finish', headers=headers).json()['item']
+
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            item = http.get(path).json()['item']
+            if item['auto_stage'] == 'binding':
+                break
+            time.sleep(0.02)
+        assert item['auto_stage'] == 'binding'
+        assert item['status'] == 'waiting'
+        assert not closed.is_set()
+
+        mapping_visible.set()
+        assert closed.wait(3)
+        item = http.get(path).json()['item']
         assert item['status'] == 'completed'
         assert '绑定成功' in item['review_reason']
         assert '@Alice' in item['review_reason']
         assert 'platform-uid-a' in item['review_reason']
-        assert http.get(path).json()['item'] == item
 
 
-@pytest.mark.anyio
-async def test_note_is_used_as_username_when_expected_is_empty(monkeypatch):
-    async def auth(account_id):
-        assert account_id == 'local-a'
-        return {'status': 1}
-    monkeypatch.setattr(main.client, 'account_auth_status', auth)
-    accounts = [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'mrmarpvf6k1', 'status': 1}]
-    assert (await main._match_completed_account('', 'mrmarpvf6k1', accounts))['id'] == 'local-a'
-    assert await main._match_completed_account('', 'mrmarpvf6k1', [*accounts, *accounts]) is None
-    assert await main._match_completed_account('', '测试', accounts) is None
-
-
-@pytest.mark.anyio
-async def test_reconcile_promotes_task_when_account_was_synced_later(tmp_path, monkeypatch):
+def test_listing_legacy_task_does_not_bind_preexisting_username(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path))
-    path = main.settings.db_path
-    main.init_db(path)
-    task = main.create_authorization_task(path, 'task-1', 'mrmarpvf6k1', '')
-    main.set_authorization_status(path, 'task-1', 'awaiting_review')
+
     async def accounts():
-        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'mrmarpvf6k1', 'status': 1}]
-    async def auth(account_id):
-        assert account_id == 'local-a'
-        return {'status': 1}
+        return [{'id': 'local-a', 'type': 'tiktok', 'account': 'alice', 'status': 1}]
+
     monkeypatch.setattr(main.client, 'list_accounts', accounts)
-    monkeypatch.setattr(main.client, 'account_auth_status', auth)
-    await main.reconcile_authorization_tasks()
-    item = main.get_authorization_task(path, 'task-1')
-    assert item['status'] == 'completed'
-    assert '绑定成功' in item['review_reason']
-    assert '@mrmarpvf6k1' in item['review_reason']
+    with TestClient(main.app) as http:
+        path = main.settings.db_path
+        main.create_authorization_task(path, 'old-task', 'alice', '')
+        main.set_authorization_status(path, 'old-task', 'awaiting_review')
+        assert http.get('/api/authorization-tasks/old-task').json()['item']['status'] == 'awaiting_review'
 
 
 @pytest.mark.parametrize('result,accounts,expected,auth_status,reason', [
@@ -80,9 +88,8 @@ async def test_reconcile_promotes_task_when_account_was_synced_later(tmp_path, m
     ({'sessionId':'s', 'status':'completed', 'accountIds':['r','r2']}, [], 'alice', 1, '多个'),
     ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'r','type':'tiktok','account':'alice'}], 'alice', 1, '映射'),
     ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'alice','relayAccountRef':'r'}, {'id':'2','type':'tiktok','account':'alice','relayAccountRef':'r'}], 'alice', 1, '映射'),
-    ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'bob','relayAccountRef':'r'}], 'alice', 1, '用户名'),
-    ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'alice','relayAccountRef':'r'}, {'id':'2','type':'tiktok','account':'alice','relayAccountRef':'other'}], 'alice', 1, '冲突'),
-    ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'alice','relayAccountRef':'r'}], 'alice', True, '状态'),
+    ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'bob','relayAccountRef':'r','status':1}], 'alice', 1, '用户名'),
+    ({'sessionId':'s', 'status':'completed', 'accountId':'r'}, [{'id':'1','type':'tiktok','account':'alice','relayAccountRef':'r','status':1}], 'alice', True, '状态'),
 ])
 @pytest.mark.anyio
 async def test_ambiguous_evidence_never_confirms(monkeypatch, result, accounts, expected, auth_status, reason):
@@ -90,7 +97,9 @@ async def test_ambiguous_evidence_never_confirms(monkeypatch, result, accounts, 
     async def status(_): return {'status': auth_status}
     monkeypatch.setattr(main.client, 'list_accounts', list_accounts)
     monkeypatch.setattr(main.client, 'account_auth_status', status)
-    assert reason in await main.review_authorization_evidence(result, 's', expected)
+    state, detail = await main.review_authorization_evidence(result, 's', expected)
+    assert state != 'completed'
+    assert reason in detail
 
 
 @pytest.mark.anyio
@@ -109,14 +118,15 @@ async def test_auth_status_uses_authenticated_client_and_escaped_local_id(monkey
 @pytest.mark.anyio
 async def test_empty_expected_username_still_reports_candidate_identity(monkeypatch):
     async def list_accounts():
-        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'Alice', 'relayAccountRef': 'relay-a'}]
+        return [{'id': 'local-a', 'type': 'tiktok', 'uid': 'uid-1', 'account': 'Alice', 'relayAccountRef': 'relay-a', 'status': 1}]
     async def status(_):
         return {'status': 1}
     monkeypatch.setattr(main.client, 'list_accounts', list_accounts)
     monkeypatch.setattr(main.client, 'account_auth_status', status)
-    reason = await main.review_authorization_evidence(
+    state, reason = await main.review_authorization_evidence(
         {'sessionId': 's1', 'status': 'completed', 'accountId': 'relay-a'}, 's1', ''
     )
+    assert state == 'completed'
     assert '@Alice' in reason
     assert 'uid-1' in reason
     assert '本地授权状态正常' in reason

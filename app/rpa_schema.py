@@ -64,6 +64,25 @@ def validate(script_id: str, payload: dict[str, Any] | None = None) -> dict[str,
     return _check(payload or {}, input_schema(script_id), path="")
 
 
+def validate_cloud_input(script_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Apply the Cloud form's cross-field checks on new submissions."""
+    params = validate(script_id, payload)
+    range_key = "watchDurationSeconds" if "feed" in params else "dwellDurationSeconds"
+    item_key = "maxVideos" if "feed" in params else "maxItems"
+    dwell = params[range_key]
+    if dwell["min"] > dwell["max"]:
+        raise SchemaError("最短停留时间不能超过最长停留时间")
+    if params["maxLikes"] > params[item_key]:
+        raise SchemaError("最多点赞数量不能超过最多浏览数量")
+    if params["targetLikeProbabilityPercent"] < params["nonTargetLikeProbabilityPercent"]:
+        raise SchemaError("目标内容的点赞概率不能低于非目标内容")
+    matchers = ("keywords", "hashtags", "authorHandles", "authorDisplayNames", "publisherNames")
+    for index, rule in enumerate(params["targetRules"], 1):
+        if not any(value.strip() for key in matchers for value in rule.get(key, ())):
+            raise SchemaError(f"第 {index} 条目标规则至少需要一个匹配条件")
+    return params
+
+
 # -- internals ---------------------------------------------------------------
 
 

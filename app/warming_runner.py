@@ -208,19 +208,23 @@ class PlaywrightWarmingSurface:
         context_options: dict[str, Any],
         launch_args: list[str],
         init_script: str | None = None,
+        cdp_metadata: dict[str, Any] | None = None,
         proxy: dict[str, Any] | None = None,
         headless: bool = True,
         home_url: str = "https://www.tiktok.com/foryou",
         rng: random.Random | None = None,
+        interactive: bool = False,
     ) -> None:
         self.profile_dir = profile_dir
         self.context_options = dict(context_options)
         self.launch_args = list(launch_args)
         self.init_script = init_script
+        self.cdp_metadata = cdp_metadata
         self.proxy = proxy
         self.headless = headless
         self.home_url = home_url
         self.rng = rng or random.Random()
+        self.interactive = interactive
         self._playwright = None
         self._context = None
         self._page = None
@@ -255,9 +259,13 @@ class PlaywrightWarmingSurface:
             await self._context.add_init_script(self.init_script)
         pages = self._context.pages
         self._page = pages[0] if pages else await self._context.new_page()
+        for page in pages or [self._page]:
+            await self._apply_profile(page)
+        self._context.on("page", lambda page: asyncio.create_task(self._apply_profile(page)))
         await self._goto_home()
-        await self._settle(1.5, 3.5)
-        await self._assert_logged_in()
+        if not self.interactive:
+            await self._settle(1.5, 3.5)
+            await self._assert_logged_in()
 
     async def _goto_home(self) -> None:
         """Load the home page, retrying once with a longer, weaker wait.
@@ -272,6 +280,19 @@ class PlaywrightWarmingSurface:
             await page.goto(self.home_url, wait_until="domcontentloaded", timeout=20_000)
         except Exception:  # noqa: BLE001 - the retry is the policy
             await page.goto(self.home_url, wait_until="commit", timeout=45_000)
+
+    async def _apply_profile(self, page: Any) -> None:
+        """Apply Client Hints through Chromium when the profile supplies them."""
+        if not self.cdp_metadata or self._context is None:
+            return
+        new_cdp_session = getattr(self._context, "new_cdp_session", None)
+        if new_cdp_session is None:
+            return
+        try:
+            session = await new_cdp_session(page)
+            await session.send("Emulation.setUserAgentOverride", self.cdp_metadata)
+        except Exception:  # noqa: BLE001 - CDP is an enhancement, not a startup dependency
+            pass
 
     def _clear_stale_profile_lock(self) -> None:
         """Remove Chromium's Singleton lock left behind by a killed run.

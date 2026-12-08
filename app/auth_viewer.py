@@ -15,6 +15,11 @@ from .totp import generate_totp
 
 logger = logging.getLogger(__name__)
 
+
+class AuthorizationNavigationError(RuntimeError):
+    pass
+
+
 _CAPTCHA_SELECTORS = (
     'iframe[src*="captcha"]',
     'iframe[src*="verify"]',
@@ -123,7 +128,7 @@ class ViewerBrowser:
                 egress = await detect_egress(proxy_spec)
             except Exception:  # noqa: BLE001 - never block authorization on a probe
                 logger.debug('egress detection failed', exc_info=True)
-        from playwright.async_api import async_playwright
+        from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, async_playwright
         self.playwright = await async_playwright().start()
         # Launch arguments do not depend on the exact Chrome build, so a
         # provisional profile is enough here; the real version is read back
@@ -151,7 +156,12 @@ class ViewerBrowser:
             await add_init_script(self.profile.init_script)
         page = await self.context.new_page()
         await self._apply_profile(page, self.profile)
-        await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        try:
+            await page.goto(url, wait_until='commit', timeout=45_000)
+        except PlaywrightTimeoutError:
+            raise AuthorizationNavigationError('连接授权页面超时，请检查本任务的代理') from None
+        except PlaywrightError:
+            raise AuthorizationNavigationError('无法打开授权页面，请检查本任务的代理') from None
 
     async def _launch_browser(self, profile: BrowserProfile):
         options = {'headless': True, 'args': profile.launch_args()}
@@ -223,7 +233,8 @@ class ViewerBrowser:
         # completed consent screen as needs_human.
         if any(keyword in lowered for keyword in (
             'wants to access your', 'would like to access', 'would like to:',
-            'access your tiktok account', '授权访问', '想要访问你的', '请求访问',
+            'access your tiktok account', '授权访问', '想要访问你的', '希望访问你的',
+            '希望访问您', '请求访问',
         )):
             return {'state': 'authorize', 'reason': '已进入授权确认页'}
         for selector in _CAPTCHA_SELECTORS:
@@ -361,7 +372,8 @@ class ViewerBrowser:
         # no-op and was the reason the page stayed on the consent screen.
         try:
             await page.evaluate("""() => {
-                const wanted = new Set(['continue', 'authorize', 'allow', 'agree', '授权', '同意', '确认']);
+                const wanted = new Set(['continue', 'next', 'authorize', 'allow', 'agree',
+                    'accept', '授权', '同意', '确认', '继续', '允许']);
                 const nodes = Array.from(document.querySelectorAll('button, [role="button"]'));
                 for (const node of nodes) {
                     if (!wanted.has((node.innerText || '').trim().toLowerCase())) continue;
@@ -374,7 +386,7 @@ class ViewerBrowser:
             pass
         # The final OAuth button is "Continue"; try it first, then the older
         # Authorize/Allow labels some TikTok variants use.
-        for label in ('Continue', 'Authorize', 'Allow', 'Agree', '授权', '同意', '确认'):
+        for label in ('Continue', '继续', 'Authorize', 'Allow', 'Agree', '授权', '同意', '确认', 'Next', 'Accept', '允许'):
             try:
                 buttons = page.get_by_role('button', name=label, exact=True)
                 count = await buttons.count()
@@ -408,7 +420,8 @@ class ViewerBrowser:
             return True
         try:
             box = await page.evaluate("""() => {
-                const wanted = new Set(['continue', 'authorize', 'allow', 'agree', '授权', '同意', '确认']);
+                const wanted = new Set(['continue', 'next', 'authorize', 'allow', 'agree',
+                    'accept', '授权', '同意', '确认', '继续', '允许']);
                 const nodes = Array.from(document.querySelectorAll('button, [role="button"], input[type="button"], input[type="submit"]'));
                 for (const node of nodes) {
                     const text = (node.innerText || node.value || '').trim().toLowerCase();
@@ -804,6 +817,19 @@ class ViewerBrowser:
     async def screenshot(self):
         return await self.page().screenshot(type='jpeg', quality=65, timeout=10000)
 
+    async def _describe_point(self, page, x: float, y: float) -> str:
+        """Name the element under a click so the viewer can show what was hit.
+
+        Without this the viewer only says "已发送", and a click that lands on a
+        transparent overlay is indistinguishable from one that missed.
+        """
+        try:
+            return await page.evaluate(
+                "([x, y]) => document.elementFromPoint(x, y)?.tagName.toLowerCase() ?? ''", [x, y]
+            )
+        except Exception:
+            return ''
+
     async def input(self, action):
         page = self.page()
         kind = action.get('type')
@@ -811,6 +837,7 @@ class ViewerBrowser:
             x, y = action.get('x'), action.get('y')
             if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not (0 <= x < 1024 and 0 <= y < 768):
                 raise ValueError('invalid coordinates')
+            hit = await self._describe_point(page, x, y)
             await page.mouse.move(
                 max(0.0, x - random.uniform(8, 26)),
                 max(0.0, y - random.uniform(4, 14)),
@@ -818,6 +845,7 @@ class ViewerBrowser:
             )
             await asyncio.sleep(random.uniform(0.02, 0.08))
             await page.mouse.click(x, y)
+            return {'hit': hit}
         elif kind == 'drag':
             points = action.get('points')
             if not isinstance(points, list) or not 2 <= len(points) <= 200:
@@ -840,7 +868,8 @@ class ViewerBrowser:
             await page.keyboard.press(action['key'])
         elif kind == 'authorize':
             if not await self._click_authorize(page):
-                raise ValueError('未找到可点击的授权按钮')
+                raise ValueError('未找到可点击的授权按钮（继续 / 授权 / 允许）')
+            return {'hit': '授权按钮'}
         elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1200:
             await self._scroll_by(page, action['delta'])
         elif kind == 'reload':

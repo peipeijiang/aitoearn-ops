@@ -16,22 +16,50 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
+import os
+import random
 import secrets
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
+from weakref import WeakValueDictionary
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from app.automations import WarmingScript
+from app import cloud_browser, cloud_execution
+from app.cloud_network import browser_proxy, is_batch_route
+from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError
+from app.automations import WarmingScript, platform_of
+from app.browser_profile import build_profile
 from app.db import connect, utc_now
-from app.warming import ACTION_SPECS, choose_action, validate_action
+
 
 STATUSES = ("stopped", "starting", "running", "stopping", "failed")
-EXECUTION_STATUSES = ("queued", "running", "succeeded", "failed", "needs_login")
+EXECUTION_STATUSES = ("queued", "running", "succeeded", "failed", "needs_login", "stopped")
 
-SCHEMA = """
+EXECUTION_TABLE = f"""
+CREATE TABLE IF NOT EXISTS cloud_executions (
+    id TEXT PRIMARY KEY,
+    space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
+    script_id TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{{}}',
+    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN ('manual', 'schedule')),
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN {EXECUTION_STATUSES}),
+    scheduled_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    items_done INTEGER NOT NULL DEFAULT 0,
+    likes_done INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    schedule_id TEXT
+)
+"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS cloud_spaces (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -39,7 +67,7 @@ CREATE TABLE IF NOT EXISTS cloud_spaces (
     status TEXT NOT NULL DEFAULT 'stopped'
         CHECK (status IN ('stopped', 'starting', 'running', 'stopping', 'failed')),
     proxy_json TEXT NOT NULL DEFAULT '',
-    viewport_json TEXT NOT NULL DEFAULT '{"width":1920,"height":1080}',
+    viewport_json TEXT NOT NULL DEFAULT '{{"width":1920,"height":1080}}',
     home_url TEXT NOT NULL DEFAULT 'https://www.tiktok.com/foryou',
     timeout_seconds INTEGER NOT NULL DEFAULT 3600,
     created_at TEXT NOT NULL,
@@ -48,21 +76,7 @@ CREATE TABLE IF NOT EXISTS cloud_spaces (
     last_error TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS cloud_executions (
-    id TEXT PRIMARY KEY,
-    space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
-    script_id TEXT NOT NULL,
-    params_json TEXT NOT NULL DEFAULT '{}',
-    trigger TEXT NOT NULL DEFAULT 'manual' CHECK (trigger IN ('manual', 'schedule')),
-    status TEXT NOT NULL DEFAULT 'queued'
-        CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'needs_login')),
-    scheduled_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    items_done INTEGER NOT NULL DEFAULT 0,
-    likes_done INTEGER NOT NULL DEFAULT 0,
-    error TEXT NOT NULL DEFAULT ''
-);
+{EXECUTION_TABLE};
 
 CREATE INDEX IF NOT EXISTS idx_cloud_exec_space
     ON cloud_executions(space_id, scheduled_at DESC);
@@ -72,7 +86,7 @@ CREATE TABLE IF NOT EXISTS cloud_schedules (
     id TEXT PRIMARY KEY,
     space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
     script_id TEXT NOT NULL,
-    params_json TEXT NOT NULL DEFAULT '{}',
+    params_json TEXT NOT NULL DEFAULT '{{}}',
     kind TEXT NOT NULL CHECK (kind IN ('one_time', 'cron')),
     at TEXT NOT NULL DEFAULT '',
     cron TEXT NOT NULL DEFAULT '',
@@ -89,6 +103,34 @@ def init_cloud_schema(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with connect(path) as conn:
         conn.executescript(SCHEMA)
+        for table, column, definition in (
+            ("cloud_spaces", "archived_at", "TEXT"),
+            ("cloud_executions", "schedule_id", "TEXT"),
+            ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
+            ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        execution_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE name='cloud_executions'").fetchone()[0]
+        if "'stopped'" not in execution_ddl:
+            conn.execute("ALTER TABLE cloud_executions RENAME TO cloud_executions_previous")
+            conn.execute(EXECUTION_TABLE)
+            fields = "id, space_id, script_id, params_json, trigger, status, scheduled_at, started_at, finished_at, items_done, likes_done, error, schedule_id"
+            conn.execute(f"INSERT INTO cloud_executions ({fields}) SELECT {fields} FROM cloud_executions_previous")
+            conn.execute("DROP TABLE cloud_executions_previous")
+            conn.execute("CREATE INDEX idx_cloud_exec_space ON cloud_executions(space_id, scheduled_at DESC)")
+            conn.execute("CREATE INDEX idx_cloud_exec_status ON cloud_executions(status)")
+
+
+def recover_cloud(path: Path) -> None:
+    with connect(path) as conn:
+        conn.execute("UPDATE cloud_spaces SET status = 'stopped' WHERE status IN ('starting', 'running', 'stopping')")
+        conn.execute(
+            "UPDATE cloud_executions SET status = 'failed', finished_at = ?, error = 'service restarted' "
+            "WHERE status IN ('queued', 'running')", (utc_now(),),
+        )
 
 
 # --------------------------------------------------------------------------
@@ -110,13 +152,14 @@ def _row(row: Any) -> dict[str, Any] | None:
 
 
 def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict[str, Any] | None = None,
-                 viewport: dict[str, int] | None = None, home_url: str | None = None) -> dict[str, Any]:
+                 viewport: dict[str, int] | None = None, home_url: str | None = None,
+                 timeout_seconds: int = 3600) -> dict[str, Any]:
     space_id = "ws_" + secrets.token_hex(8)
     now = utc_now()
     with connect(path) as conn:
         conn.execute(
-            "INSERT INTO cloud_spaces (id, name, platform, proxy_json, viewport_json, home_url, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO cloud_spaces (id, name, platform, proxy_json, viewport_json, home_url, timeout_seconds, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 space_id,
                 name,
@@ -124,6 +167,7 @@ def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict
                 json.dumps(proxy or {}, ensure_ascii=False),
                 json.dumps(viewport or {"width": 1920, "height": 1080}),
                 home_url or ("https://www.tiktok.com/foryou" if platform == "tiktok" else "https://www.facebook.com"),
+                timeout_seconds,
                 now,
             ),
         )
@@ -132,13 +176,48 @@ def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict
 
 def get_space(path: Path, space_id: str) -> dict[str, Any] | None:
     with connect(path) as conn:
-        return _row(conn.execute("SELECT * FROM cloud_spaces WHERE id = ?", (space_id,)).fetchone())
+        return _row(conn.execute("SELECT * FROM cloud_spaces WHERE id = ? AND archived_at IS NULL", (space_id,)).fetchone())
 
 
 def list_spaces(path: Path) -> list[dict[str, Any]]:
     with connect(path) as conn:
-        rows = conn.execute("SELECT * FROM cloud_spaces ORDER BY created_at DESC").fetchall()
+        rows = conn.execute("SELECT * FROM cloud_spaces WHERE archived_at IS NULL ORDER BY created_at DESC").fetchall()
     return [space for row in rows if (space := _row(row)) is not None]
+
+
+def update_space(path: Path, space_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current = _editable_space(conn, space_id)
+        updated = {**current, **changes}
+        if updated["platform"] != current["platform"]:
+            if conn.execute("SELECT 1 FROM cloud_schedules WHERE space_id=? LIMIT 1", (space_id,)).fetchone():
+                raise RuntimeError("Remove this workspace's schedules before changing platform")
+            if "home_url" not in changes:
+                updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
+        conn.execute(
+            "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
+            (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}), json.dumps(updated["viewport"]),
+             updated["home_url"], updated["timeout_seconds"], space_id),
+        )
+    return updated
+
+
+def _editable_space(conn: Any, space_id: str) -> dict[str, Any]:
+    row = _row(conn.execute("SELECT * FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone())
+    if row is None:
+        raise KeyError(space_id)
+    if row["status"] not in ("stopped", "failed") or _has_live_execution(conn, space_id):
+        raise RuntimeError("Stop the workspace and its execution first")
+    return row
+
+
+def archive_space(path: Path, space_id: str) -> None:
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _editable_space(conn, space_id)
+        conn.execute("UPDATE cloud_spaces SET archived_at=? WHERE id=?", (utc_now(), space_id))
+        conn.execute("UPDATE cloud_schedules SET enabled=0 WHERE space_id=?", (space_id,))
 
 
 def set_space_status(path: Path, space_id: str, status: str, *, error: str = "") -> None:
@@ -156,15 +235,32 @@ def set_space_status(path: Path, space_id: str, status: str, *, error: str = "")
 
 def create_execution(path: Path, *, space_id: str, script_id: str, params: dict[str, Any],
                      trigger: str = "manual") -> dict[str, Any]:
-    execution_id = "ex_" + secrets.token_hex(8)
-    now = utc_now()
     with connect(path) as conn:
-        conn.execute(
-            "INSERT INTO cloud_executions (id, space_id, script_id, params_json, trigger, scheduled_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (execution_id, space_id, script_id, json.dumps(params, ensure_ascii=False), trigger, now),
-        )
+        conn.execute("BEGIN IMMEDIATE")
+        execution_id = _enqueue(conn, space_id, script_id, params, trigger)
     return get_execution(path, execution_id)  # type: ignore[return-value]
+
+
+def _enqueue(conn: Any, space_id: str, script_id: str, params: dict[str, Any], trigger: str,
+             schedule_id: str | None = None) -> str:
+    if _has_live_execution(conn, space_id):
+        raise RuntimeError("an execution is already in flight")
+    _require_script_platform(conn, space_id, script_id)
+    execution_id = "ex_" + secrets.token_hex(8)
+    conn.execute(
+        "INSERT INTO cloud_executions (id, space_id, script_id, params_json, trigger, scheduled_at, schedule_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (execution_id, space_id, script_id, json.dumps(params, ensure_ascii=False), trigger, utc_now(), schedule_id),
+    )
+    return execution_id
+
+
+def _require_script_platform(conn: Any, space_id: str, script_id: str) -> None:
+    row = conn.execute("SELECT platform FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone()
+    if row is None:
+        raise KeyError(space_id)
+    if row["platform"] != platform_of(script_id):
+        raise ValueError("This script requires a workspace for the same platform")
 
 
 def get_execution(path: Path, execution_id: str) -> dict[str, Any] | None:
@@ -172,8 +268,11 @@ def get_execution(path: Path, execution_id: str) -> dict[str, Any] | None:
         return _row(conn.execute("SELECT * FROM cloud_executions WHERE id = ?", (execution_id,)).fetchone())
 
 
-def list_executions(path: Path, *, space_id: str | None = None, page: int = 1, page_size: int = 20) -> dict[str, Any]:
-    where, args = ("WHERE space_id = ?", (space_id,)) if space_id else ("", ())
+def list_executions(path: Path, *, space_id: str | None = None, page: int = 1, page_size: int = 20, status: str = "") -> dict[str, Any]:
+    filters = [("space_id", space_id), ("status", status)]
+    clauses = [f"{column} = ?" for column, value in filters if value]
+    args = [value for _, value in filters if value]
+    where = "WHERE " + " AND ".join(clauses) if clauses else ""
     offset = max(0, (page - 1) * page_size)
     with connect(path) as conn:
         total = conn.execute(f"SELECT COUNT(*) FROM cloud_executions {where}", args).fetchone()[0]
@@ -187,11 +286,14 @@ def list_executions(path: Path, *, space_id: str | None = None, page: int = 1, p
 
 def has_live_execution(path: Path, space_id: str) -> bool:
     with connect(path) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM cloud_executions WHERE space_id = ? AND status IN ('queued', 'running') LIMIT 1",
-            (space_id,),
-        ).fetchone()
-    return row is not None
+        return _has_live_execution(conn, space_id)
+
+
+def _has_live_execution(conn: Any, space_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM cloud_executions WHERE space_id = ? AND status IN ('queued', 'running') LIMIT 1",
+        (space_id,),
+    ).fetchone() is not None
 
 
 # --------------------------------------------------------------------------
@@ -224,7 +326,7 @@ def _field(expr: str, low: int, high: int) -> set[int]:
     return values
 
 
-def next_cron_run(expr: str, after: datetime | None = None) -> datetime:
+def next_cron_run(expr: str, after: datetime | None = None, zone: str = "UTC") -> datetime:
     """Next UTC minute matching a five-field cron expression.
 
     Supports ``*``, ``n``, ``a-b``, ``*/n`` and comma lists — the subset the
@@ -238,31 +340,78 @@ def next_cron_run(expr: str, after: datetime | None = None) -> datetime:
         _field(fields[0], 0, 59), _field(fields[1], 0, 23), _field(fields[2], 1, 31),
         _field(fields[3], 1, 12), _field(fields[4], 0, 6),
     )
-    moment = (after or datetime.now(timezone.utc)).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    try:
+        tz = ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise ValueError("unknown IANA timezone") from None
+    moment = (after or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)
     for _ in range(60 * 24 * 366):
-        if (moment.minute in minutes and moment.hour in hours and moment.month in months
-                and moment.day in days and (moment.weekday() + 1) % 7 in weekdays):
+        local = moment.astimezone(tz)
+        day_match = local.day in days
+        weekday_match = (local.weekday() + 1) % 7 in weekdays
+        matches_calendar = day_match or weekday_match if fields[2] != "*" and fields[4] != "*" else day_match and weekday_match
+        if local.minute in minutes and local.hour in hours and local.month in months and matches_calendar:
             return moment
         moment += timedelta(minutes=1)
     raise ValueError("cron expression never fires within a year")
 
 
-def create_schedule(path: Path, *, space_id: str, script_id: str, params: dict[str, Any], kind: str,
-                    at: str = "", cron: str = "") -> dict[str, Any]:
-    if kind not in ("one_time", "cron"):
-        raise ValueError("schedule kind must be one_time or cron")
+def _next_run(kind: str, at: str, cron: str, zone: str, now: datetime | None = None) -> str:
     if kind == "cron":
-        next_run = next_cron_run(cron).isoformat()
-    else:
-        next_run = datetime.fromisoformat(at).astimezone(timezone.utc).isoformat()
+        return next_cron_run(cron, now, zone).isoformat()
+    if kind != "one_time":
+        raise ValueError("schedule kind must be one_time or cron")
+    moment = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    if moment.utcoffset() is None:
+        raise ValueError("one-time schedule needs an absolute time with offset")
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+def create_schedule(path: Path, *, space_id: str, script_id: str, params: dict[str, Any], kind: str,
+                    at: str = "", cron: str = "", timezone_name: str = "UTC", name: str = "") -> dict[str, Any]:
+    next_run = _next_run(kind, at, cron, timezone_name)
     schedule_id = "sc_" + secrets.token_hex(6)
     with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        _require_script_platform(conn, space_id, script_id)
         conn.execute(
-            "INSERT INTO cloud_schedules (id, space_id, script_id, params_json, kind, at, cron, next_run_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (schedule_id, space_id, script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, next_run, utc_now()),
+            "INSERT INTO cloud_schedules (id, space_id, script_id, params_json, kind, at, cron, timezone, next_run_at, created_at, name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (schedule_id, space_id, script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, utc_now(), name),
         )
     return get_schedule(path, schedule_id)  # type: ignore[return-value]
+
+
+def update_schedule(path: Path, schedule_id: str, *, script_id: str, params: dict[str, Any], kind: str,
+                    at: str, cron: str, timezone_name: str, name: str | None = None) -> dict[str, Any]:
+    next_run = _next_run(kind, at, cron, timezone_name)
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        schedule = conn.execute("SELECT space_id FROM cloud_schedules WHERE id=?", (schedule_id,)).fetchone()
+        if schedule is None:
+            raise KeyError(schedule_id)
+        _require_script_platform(conn, schedule["space_id"], script_id)
+        conn.execute(
+            "UPDATE cloud_schedules SET script_id=?, params_json=?, kind=?, at=?, cron=?, timezone=?, next_run_at=?, name=COALESCE(?,name) WHERE id=?",
+            (script_id, json.dumps(params, ensure_ascii=False), kind, at, cron, timezone_name, next_run, name, schedule_id),
+        )
+    return get_schedule(path, schedule_id)  # type: ignore[return-value]
+
+
+def toggle_schedule(path: Path, schedule_id: str, enabled: bool) -> dict[str, Any]:
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        schedule = _row(conn.execute("SELECT * FROM cloud_schedules WHERE id=?", (schedule_id,)).fetchone())
+        if schedule is None:
+            raise KeyError(schedule_id)
+        next_run = schedule["next_run_at"]
+        if enabled:
+            _require_script_platform(conn, schedule["space_id"], schedule["script_id"])
+            if schedule["kind"] == "one_time" and not next_run:
+                raise ValueError("Set a new run time for a completed schedule")
+            next_run = _next_run(schedule["kind"], schedule["at"], schedule["cron"], schedule["timezone"])
+        conn.execute("UPDATE cloud_schedules SET enabled=?, next_run_at=? WHERE id=?", (enabled, next_run, schedule_id))
+    return {**schedule, "enabled": int(enabled), "next_run_at": next_run}
 
 
 def get_schedule(path: Path, schedule_id: str) -> dict[str, Any] | None:
@@ -293,224 +442,297 @@ def due_schedules(path: Path, now: datetime | None = None) -> list[dict[str, Any
     return [item for row in rows if (item := _row(row)) is not None]
 
 
-def advance_schedule(path: Path, schedule: dict[str, Any], now: datetime | None = None) -> None:
-    """Disable a one-time schedule, or move a cron schedule to its next run."""
-    if schedule["kind"] == "one_time":
-        with connect(path) as conn:
-            conn.execute("UPDATE cloud_schedules SET enabled = 0, next_run_at = '' WHERE id = ?", (schedule["id"],))
-        return
-    upcoming = next_cron_run(schedule["cron"], now).isoformat()
+def fire_schedule(path: Path, schedule_id: str, *, due_at: datetime | None = None) -> str | None:
     with connect(path) as conn:
-        conn.execute("UPDATE cloud_schedules SET next_run_at = ? WHERE id = ?", (upcoming, schedule["id"]))
+        conn.execute("BEGIN IMMEDIATE")
+        row = _row(conn.execute("SELECT * FROM cloud_schedules WHERE id=?", (schedule_id,)).fetchone())
+        if row is None:
+            return None
+        if due_at is not None and (
+            not row["enabled"] or not row["next_run_at"] or row["next_run_at"] > due_at.isoformat()
+        ):
+            return None
+        execution_id = _enqueue(conn, row["space_id"], row["script_id"], row["params"], "schedule", schedule_id)
+        if due_at is not None:
+            recurring = row["kind"] == "cron"
+            next_run = _next_run(row["kind"], row["at"], row["cron"], row["timezone"], due_at) if recurring else ""
+            conn.execute("UPDATE cloud_schedules SET enabled=?, next_run_at=? WHERE id=?", (recurring, next_run, schedule_id))
+    return execution_id
 
 
 # --------------------------------------------------------------------------
 # browser lifecycle
 # --------------------------------------------------------------------------
 LIVE: dict[str, Any] = {}
-_LOCK = asyncio.Lock()
+_PINNED_PROXIES: dict[str, PinnedRoute] = {}
+_LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+_EXECUTIONS: dict[str, asyncio.Task] = {}
+_CANCEL_REQUESTED: set[asyncio.Task] = set()
+_MANUAL: set[str] = set()
+
+
+def _space_lock(space_id: str) -> asyncio.Lock:
+    return _LOCKS.setdefault(space_id, asyncio.Lock())
+
 SURFACE_FACTORY: Callable[..., Any] | None = None  # tests inject a fake surface here
 
 
-def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, script_id: str = "") -> Any:
+def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
     if SURFACE_FACTORY is not None:
         return SURFACE_FACTORY(space=space, data_dir=data_dir)
     from app.warming_runner import FacebookWarmingSurface, PlaywrightWarmingSurface
 
     profile = data_dir / "cloud_spaces" / space["id"]
-    proxy = space.get("proxy") or None
+    network = space.get("proxy") or {}
+    # A batch node's Playwright options are assigned after its private listener is ready.
+    batch = network.get("type") == "proxy" and is_batch_route(network.get("id"))
+    try:
+        proxy = browser_proxy(network) if not batch else None
+    except ValueError:
+        raise ProxyRouteError(
+            "proxy_unavailable", "This workspace proxy is unavailable. Check its network settings.",
+        ) from None
     viewport = space.get("viewport") or {"width": 1920, "height": 1080}
+    browser_env = dict(os.environ)
+    browser_env.setdefault("OPS_BROWSER_LOCALE", "en-US")
+    browser_env.setdefault("OPS_BROWSER_TIMEZONE", "America/Mexico_City")
+    browser_profile = build_profile(
+        os.getenv("OPS_BROWSER_CHROMIUM_VERSION", "140"), browser_env
+    )
+    browser_profile = dataclasses.replace(
+        browser_profile,
+        viewport={"width": int(viewport["width"]), "height": int(viewport["height"])},
+        outer={"width": int(viewport["width"]), "height": int(viewport["height"]) + 80},
+    )
+    context_options = browser_profile.context_options()
+    context_options["viewport"] = dict(browser_profile.viewport)
     facebook = space.get("platform") == "facebook"
-    default_home = "https://www.facebook.com/" if facebook else "https://www.tiktok.com/foryou"
-    if facebook and "reels" in script_id:
-        default_home = "https://www.facebook.com/reels/"
     surface_class = FacebookWarmingSurface if facebook else PlaywrightWarmingSurface
     return surface_class(
         profile_dir=profile,
-        context_options={"viewport": viewport, "locale": "en-US", "timezone_id": "America/Mexico_City"},
-        launch_args=["--disable-dev-shm-usage"],
+        context_options=context_options,
+        launch_args=browser_profile.launch_args(),
+        init_script=browser_profile.init_script,
+        cdp_metadata=browser_profile.cdp_metadata(),
         proxy=proxy,
         headless=headless,
-        home_url=space.get("home_url") or default_home,
+        home_url=space["home_url"] if manual else "about:blank",
+        interactive=True,
     )
 
 
 async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bool = True,
-                      script_id: str = "") -> dict[str, Any]:
-    async with _LOCK:
+                      manual: bool = True) -> dict[str, Any]:
+    async with _space_lock(space_id):
         space = get_space(path, space_id)
         if space is None:
             raise KeyError(space_id)
-        if space["id"] in LIVE:
+        if space_id in LIVE:
+            if cloud_browser.session_state(space_id) is None:
+                raise RuntimeError("Browser session is closing. Try again shortly.")
+            if manual:
+                _MANUAL.add(space_id)
             return {"space_id": space_id, "status": "running", "reused": True}
         set_space_status(path, space_id, "starting")
-        surface = _surface_for(space, data_dir, headless=headless, script_id=script_id)
+        surface = None
+        pinned_proxy = None
         try:
-            await asyncio.wait_for(surface.open_session(), timeout=float(space.get("timeout_seconds") or 120))
-        except Exception as exc:  # noqa: BLE001 - the message is the diagnostic
-            set_space_status(path, space_id, "failed", error=str(exc)[:500])
-            try:
-                await surface.close()
-            except Exception:  # noqa: BLE001
-                pass
-            raise
-        LIVE[space_id] = surface
-        set_space_status(path, space_id, "running")
+            surface = _surface_for(space, data_dir, headless=headless, manual=manual)
+            pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
+            if pinned_proxy is not None:
+                _PINNED_PROXIES[space_id] = pinned_proxy
+            await asyncio.wait_for(surface.open_session(), timeout=90)
+            LIVE[space_id] = surface
+            cloud_browser.opened(space, surface, lambda: stop_space(path, space_id),
+                                 automation_busy=lambda: has_live_execution(path, space_id))
+            set_space_status(path, space_id, "running")
+        except (Exception, asyncio.CancelledError) as exc:
+            LIVE.pop(space_id, None)
+            await cloud_browser.closed(space_id)
+            if surface is not None:
+                with contextlib.suppress(Exception):
+                    await surface.close()
+            await _close_pinned_proxy(space_id)
+            if isinstance(exc, asyncio.CancelledError):
+                set_space_status(path, space_id, "stopped")
+                raise
+            if isinstance(exc, ProxyRouteError):
+                set_space_status(path, space_id, "failed", error=str(exc))
+                raise
+            if pinned_proxy is not None:
+                message = "Browser did not start with this node. Test the node or select another one."
+                set_space_status(path, space_id, "failed", error=message)
+                raise ProxyRouteError("proxy_browser_failed", message) from None
+            message = "Browser did not start. Check the workspace network and retry."
+            set_space_status(path, space_id, "failed", error=message)
+            logging.getLogger(__name__).warning("Cloud workspace %s startup failed (%s)", space_id, type(exc).__name__)
+            raise RuntimeError(message) from None
+        if manual:
+            _MANUAL.add(space_id)
         return {"space_id": space_id, "status": "running", "reused": False}
 
 
-async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
-    async with _LOCK:
-        caster = CASTERS.pop(space_id, None)
-        if caster is not None:
-            await caster.stop()
-        surface = LIVE.pop(space_id, None)
-        set_space_status(path, space_id, "stopping")
+async def _close_pinned_proxy(space_id: str) -> None:
+    pinned = _PINNED_PROXIES.pop(space_id, None)
+    if pinned is not None:
+        await pinned.close()
+
+
+async def _close_space(path: Path, space_id: str) -> None:
+    await cloud_browser.closed(space_id)
+    caster = CASTERS.pop(space_id, None)
+    if caster is not None:
+        await caster.stop()
+    _MANUAL.discard(space_id)
+    surface = LIVE.pop(space_id, None)
+    set_space_status(path, space_id, "stopping")
+    try:
         if surface is not None:
-            try:
-                await surface.close()
-            finally:
-                pass
-        set_space_status(path, space_id, "stopped")
-        return {"space_id": space_id, "status": "stopped"}
+            await surface.close()
+    finally:
+        try:
+            await _close_pinned_proxy(space_id)
+        finally:
+            set_space_status(path, space_id, "stopped")
+
+
+async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
+    async with _space_lock(space_id):
+        with connect(path) as conn:
+            ids = [row[0] for row in conn.execute(
+                "SELECT id FROM cloud_executions WHERE space_id=? AND status IN ('queued', 'running')", (space_id,),
+            )]
+        tasks = [_cancel_execution(path, execution_id) for execution_id in ids]
+        await _close_space(path, space_id)
+    for execution_id, task in zip(ids, tasks):
+        if task is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            _finish(path, execution_id, "stopped")
+    return {"space_id": space_id, "status": "stopped"}
 
 
 async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> bytes:
     surface = LIVE.get(space_id)
     if surface is None:
         raise RuntimeError("workspace is not running")
-    page = surface.page
-    return await page.screenshot(type="jpeg", quality=70, full_page=full_page)
+    return await surface.page.screenshot(type="jpeg", quality=70, full_page=full_page, timeout=5000)
 
 
-# --------------------------------------------------------------------------
-# script execution
-# --------------------------------------------------------------------------
-def _outcome(raw: Any) -> str:
-    """Classify a surface result.
-
-    The browser surface reports prose ("scrolled 3x", "skipped like", "no like
-    control on page") because a human reading an execution log wants that.  The
-    loop needs three buckets, so it reads the prose instead of demanding a new
-    vocabulary from every caller.
-    """
-    text = str(raw or "").strip().lower()
-    if not text or text in ("failed", "error") or text.startswith(("fail", "error")):
-        return "failed"
-    if text.startswith(("skipped", "no ", "not ")):
-        return "skipped"
-    return "done"
+def _finish(path: Path, execution_id: str, status: str, error: str = "", items: int = 0, likes: int = 0) -> None:
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE cloud_executions SET status=?, finished_at=?, items_done=?, likes_done=?, error=? "
+            "WHERE id=? AND status IN ('queued', 'running')",
+            (status, utc_now(), items, likes, error, execution_id),
+        )
 
 
-async def _signals_of(surface: Any) -> Any:
-    """Best-effort item signals; a surface without them yields empty signals."""
-    from app.targeting import ItemSignals
+def _cancel_execution(path: Path, execution_id: str) -> asyncio.Task | None:
+    task = _EXECUTIONS.get(execution_id)
+    if task is not None and not task.done():
+        if task not in _CANCEL_REQUESTED:
+            _CANCEL_REQUESTED.add(task)
+            task.cancel()
+    else:
+        _finish(path, execution_id, "stopped")
+    return task
 
-    getter = getattr(surface, "item_signals", None)
-    if getter is None:
-        return ItemSignals()
-    try:
-        return ItemSignals.from_mapping(await getter())
-    except Exception:  # noqa: BLE001 - a page without signals must not abort a run
-        return ItemSignals()
+
+async def stop_execution(path: Path, execution_id: str) -> dict[str, Any] | None:
+    task = _cancel_execution(path, execution_id)
+    if task is not None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        _finish(path, execution_id, "stopped")
+    return get_execution(path, execution_id)
 
 
 async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headless: bool = True,
                         rng: Any = None) -> str:
-    """Drive one execution to a terminal state; returns the final status."""
     execution = get_execution(path, execution_id)
     if execution is None:
         raise KeyError(execution_id)
-    script = WarmingScript.build(execution["script_id"], execution["params"])
-    space = get_space(path, execution["space_id"])
-    if space is None:
-        raise KeyError(execution["space_id"])
-
     with connect(path) as conn:
-        conn.execute(
-            "UPDATE cloud_executions SET status = 'running', started_at = ? WHERE id = ?",
+        claimed = conn.execute(
+            "UPDATE cloud_executions SET status='running', started_at=? WHERE id=? AND status='queued'",
             (utc_now(), execution_id),
-        )
+        ).rowcount
+    if not claimed:
+        return get_execution(path, execution_id)["status"]
 
-    import random as _random
-    from app.targeting import ItemSignals, Targeter
-
-    targeter = Targeter.from_config(script.config)
-    dice = rng or _random.Random()
-    surface = LIVE.get(space["id"])
-    owns_surface = surface is None
-    deadline = time.monotonic() + float(script.max_duration_seconds)
-    items = likes = 0
-    status, error = "succeeded", ""
-
+    space_id = execution["space_id"]
+    status, error, items, likes = "failed", "Execution interrupted", 0, 0
+    owned_surface = None
     try:
-        if owns_surface:
-            surface = _surface_for(space, data_dir=data_dir, headless=headless, script_id=execution["script_id"])
-            await surface.open_session()
-        failures = 0
-        while items < script.max_items and time.monotonic() < deadline:
-            # An execution without content targeting uses the non-target rate:
-            # claiming the targeted rate here would be a number we cannot back.
-            kind, params = choose_action(script.weights(), dice)
-            if kind == "like":
-                # The like decision belongs to the domain, not the page: a roll
-                # that loses must not move the mouse at all.  Content targeting
-                # decides which rate applies, and a veto kills the click outright.
-                verdict = targeter.judge(await _signals_of(surface))
-                if verdict.excluded:
-                    continue
-                if not script.decide_like(targeted=verdict.targeted, rng=dice):
-                    continue
-                params = {}
-            outcome = await surface.perform(kind, params)
-            failures = 0 if _outcome(outcome) != "failed" else failures + 1
-            if kind in ("browse_feed", "watch"):
-                items += 1
-            elif kind == "like" and _outcome(outcome) == "done":
-                likes += 1
-            if failures >= 3:
-                status = "failed"
-                error = "three consecutive action failures"
-                break
-            if kind == "like" and script.max_likes and likes >= script.max_likes:
-                break
-    except Exception as exc:  # noqa: BLE001 - surface errors are the record
-        status, error = "failed", str(exc)[:500]
-    finally:
-        if owns_surface and surface is not None:
-            try:
-                await surface.close()
-            except Exception:  # noqa: BLE001
-                pass
-        with connect(path) as conn:
-            conn.execute(
-                "UPDATE cloud_executions SET status = ?, finished_at = ?, items_done = ?, likes_done = ?, error = ? "
-                "WHERE id = ?",
-                (status, utc_now(), items, likes, error, execution_id),
+        script = WarmingScript.build(execution["script_id"], execution["params"])
+        space = get_space(path, space_id)
+        if space is None:
+            raise KeyError(space_id)
+        if platform_of(script.script_id) != space["platform"]:
+            error = "This script requires a workspace for the same platform"
+            return status
+        started = await start_space(path, data_dir, space_id, headless=headless, manual=False)
+        surface = LIVE[space_id]
+        if not started["reused"]:
+            owned_surface = surface
+        lock = cloud_browser.control_lock(space_id)
+        if lock is None:
+            raise RuntimeError("Workspace browser is closing")
+        async with lock:
+            result = await cloud_execution.drive(
+                script, surface, deadline=time.monotonic() + script.max_duration_seconds,
+                rng=rng or random.Random(),
             )
+        status, error, items, likes = result.status, result.error, result.items, result.likes
+    except asyncio.CancelledError:
+        status, error = "stopped", ""
+        raise
+    except Exception as exc:
+        error = "Workspace automation could not start or complete. Check the browser session and retry."
+        logging.getLogger(__name__).warning("Cloud execution %s failed (%s)", execution_id, type(exc).__name__)
+    finally:
+        try:
+            if owned_surface is not None:
+                async with _space_lock(space_id):
+                    if LIVE.get(space_id) is owned_surface and space_id not in _MANUAL:
+                        await _close_space(path, space_id)
+        finally:
+            _finish(path, execution_id, status, error, items, likes)
     return status
 
 
-# --------------------------------------------------------------------------
-# scheduled firing
-# --------------------------------------------------------------------------
-async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headless: bool = True) -> list[str]:
-    """Create one execution per due schedule, then advance the schedule.
+def launch_execution(path: Path, data_dir: Path, execution_id: str, *, headless: bool = True) -> None:
+    task = asyncio.create_task(run_execution(path, execution_id, data_dir=data_dir, headless=headless))
+    _EXECUTIONS[execution_id] = task
+    def forget(finished: asyncio.Task) -> None:
+        _EXECUTIONS.pop(execution_id, None)
+        _CANCEL_REQUESTED.discard(finished)
 
-    A due schedule whose workspace already has an execution in flight is left
-    alone — the next tick will see it again, rather than stacking browsers.
-    """
+    task.add_done_callback(forget)
+
+
+async def shutdown_cloud(path: Path) -> None:
+    for execution_id in tuple(_EXECUTIONS):
+        await stop_execution(path, execution_id)
+    for space_id in tuple(LIVE):
+        await stop_space(path, space_id)
+
+
+async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headless: bool = True) -> list[str]:
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     created: list[str] = []
-    for schedule in due_schedules(path, now):
-        if has_live_execution(path, schedule["space_id"]):
+    for schedule in due_schedules(path, moment):
+        try:
+            execution_id = fire_schedule(path, schedule["id"], due_at=moment)
+        except (RuntimeError, KeyError):
             continue
-        execution = create_execution(
-            path, space_id=schedule["space_id"], script_id=schedule["script_id"],
-            params=schedule.get("params") or {}, trigger="schedule",
-        )
-        advance_schedule(path, schedule, now)
-        created.append(execution["id"])
-        asyncio.create_task(run_execution(path, execution["id"], data_dir=data_dir, headless=headless))
+        except ValueError as exc:
+            logging.getLogger(__name__).warning("Cloud schedule %s was skipped: %s", schedule["id"], exc)
+            continue
+        if execution_id is not None:
+            created.append(execution_id)
+            launch_execution(path, data_dir, execution_id, headless=headless)
     return created
 
 
@@ -635,16 +857,23 @@ async def cast_for(space_id: str) -> Screencaster:
     if surface is None:
         raise RuntimeError("workspace is not running")
     caster = CASTERS.get(space_id)
+    page = surface.page
+    if caster is not None and caster._page is not page:
+        CASTERS.pop(space_id, None)
+        await caster.stop()
+        caster = None
     if caster is None:
-        caster = Screencaster(surface.page)
+        caster = Screencaster(page)
         await caster.start()
         CASTERS[space_id] = caster
     return caster
 
 
-async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: float = 0.12):
+async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: float = 0.12, page: Any = None):
     """Yield multipart JPEG frames for ``multipart/x-mixed-replace``."""
     caster = await cast_for(space_id)
+    if page is not None and caster._page is not page:
+        return
     queue = caster.subscribe()
     try:
         # The newest frame is sent once so a viewer never waits for the next
@@ -652,7 +881,7 @@ async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: flo
         # ``_last`` on every pass would spin at CPU speed and flood the socket
         # (measured: 150k frames in 6 s, 3 GB).
         first = True
-        while True:
+        while caster._task is not None and not caster._task.done():
             if first and caster._last is not None:
                 frame = caster._last
                 first = False
@@ -661,6 +890,9 @@ async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: flo
                     frame = await asyncio.wait_for(queue.get(), timeout=timeout)
                 except asyncio.TimeoutError:
                     continue
+                first = False
+            if CASTERS.get(space_id) is not caster:
+                return
             yield (
                 b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                 + str(len(frame)).encode()
@@ -674,3 +906,6 @@ async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: flo
                 await asyncio.sleep(min_interval)
     finally:
         caster.unsubscribe(queue)
+        if not caster._viewers and CASTERS.get(space_id) is caster:
+            CASTERS.pop(space_id, None)
+            await caster.stop()
