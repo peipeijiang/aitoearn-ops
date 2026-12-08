@@ -1,0 +1,7 @@
+--- a/project/aitoearn-web/src/store/account.ts
++++ b/project/aitoearn-web/src/store/account.ts
+@@ -197,3 +197,3 @@
+             ...v,
+-            name: v.isDefault ? directTrans('account', 'defaultSpace') : v.name,
++            name: v.isDefault && v.name === 'default' ? directTrans('account', 'defaultSpace') : v.name,
+           }))
