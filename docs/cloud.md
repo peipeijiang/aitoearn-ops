@@ -95,6 +95,12 @@ docker exec aitoearn-nginx nginx -s reload
 
 切换后，容器内接口和公网 HTTPS 频道接口均返回 10 条原有 TikTok 绑定，全部在线，且没有 Relay ID 占位昵称。授权入口和会话查询均返回 200，同一新会话处于 `pending`。Relay 同步定时器也已恢复正常退出。
 
+### 2026-12-08 Ops 批量授权
+
+Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38f4177edb167638dd371887b79c49b515b5a08fd98a7ffb0dc0635c`。公网 Ops 页面、健康接口和新版 JavaScript 均返回 200。SQLite 完整性检查通过，保留 44 条授权任务及 1 个工作区。
+
+在禁用外网的正式镜像中，两条合成任务收到匹配的授权结果后自动完成，并释放各自的浏览器。同名旧映射保持等待。真实 TikTok 登录和授权回调尚未验收。回退脚本为 `.ops-auth-5d3c382.aX8gD8/rollback.sh`。
+
 ## 验证记录
 
 - Python 全量测试为 **223 passed / 1 skipped**。三个脚本用真实 Chromium 在合成信息流中各识别两条、确认一次点赞。分别在本地和腾讯云的正式 Ops 镜像中通过，后者使用禁用外网的容器。可用 `.venv/bin/python scripts/smoke_cloudspace.py` 重跑。
