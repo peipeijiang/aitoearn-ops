@@ -923,6 +923,7 @@ async function loadAuthorizationTasks() {
       }
       info.append(head);
       const reasons = {failed: "授权环境启动或运行失败", expired: "授权环境超时或服务已重启", canceled: "操作者已取消", awaiting_review: "无法可靠确认账号归属或授权状态，请人工核对"};
+      if (item.status === "expired" && item.attention_reason) reasons.expired = item.attention_reason;
       if (item.status === "awaiting_review" && item.review_reason) reasons.awaiting_review = item.review_reason;
       if (item.status === "completed" && item.review_reason) reasons.completed = item.review_reason;
       if (item.status === "failed" && item.attention_reason) reasons.failed = item.attention_reason;

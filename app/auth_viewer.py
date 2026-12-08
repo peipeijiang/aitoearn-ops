@@ -20,6 +20,12 @@ class AuthorizationNavigationError(RuntimeError):
     pass
 
 
+def navigation_cause(exc: Exception) -> str:
+    """Return the browser's own failure code, never the URL that carries the token."""
+    text = str(exc).split(" at http")[0].strip()
+    return (text or type(exc).__name__)[:80]
+
+
 _CAPTCHA_SELECTORS = (
     'iframe[src*="captcha"]',
     'iframe[src*="verify"]',
@@ -158,10 +164,22 @@ class ViewerBrowser:
         await self._apply_profile(page, self.profile)
         try:
             await page.goto(url, wait_until='commit', timeout=45_000)
-        except PlaywrightTimeoutError:
-            raise AuthorizationNavigationError('连接授权页面超时，请检查本任务的代理') from None
-        except PlaywrightError:
-            raise AuthorizationNavigationError('无法打开授权页面，请检查本任务的代理') from None
+        except PlaywrightTimeoutError as exc:
+            logger.warning(
+                'authorization navigation timed out for %s: %s',
+                urlsplit(url).hostname, navigation_cause(exc),
+            )
+            raise AuthorizationNavigationError(
+                f'连接授权页面超时（{navigation_cause(exc)}），请检查本任务的代理'
+            ) from None
+        except PlaywrightError as exc:
+            logger.warning(
+                'authorization navigation failed for %s: %s',
+                urlsplit(url).hostname, navigation_cause(exc),
+            )
+            raise AuthorizationNavigationError(
+                f'无法打开授权页面（{navigation_cause(exc)}），请检查本任务的代理'
+            ) from None
 
     async def _launch_browser(self, profile: BrowserProfile):
         options = {'headless': True, 'args': profile.launch_args()}
