@@ -20,6 +20,12 @@ PRIVACY_CHOICES = (
 )
 
 
+class PublishStateNeedsCheck(RuntimeError):
+    def __init__(self, draft_id: str, detail: str):
+        self.draft_id = draft_id
+        super().__init__(f"Draft {draft_id}: {detail}. Check its publish status before retrying.")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Upload a local video to the self-hosted AiToEarn Ops service and publish it without SSH."
@@ -214,11 +220,22 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         }
         if args.publish_at:
             publish_payload["publish_at"] = args.publish_at
-        published = response_json(
-            client.post(
+        try:
+            response = client.post(
                 f"{base_url}/api/drafts/{draft_id}/publish", json=publish_payload
             )
-        )
+        except httpx.RequestError as exc:
+            raise PublishStateNeedsCheck(draft_id, "publish response was not received") from exc
+        try:
+            published = response_json(response)
+        except (RuntimeError, ValueError) as exc:
+            if response.status_code == 409 or response.status_code >= 500 or response.is_success:
+                raise PublishStateNeedsCheck(
+                    draft_id, f"publish response was inconclusive (HTTP {response.status_code})"
+                ) from exc
+            raise
+        if not isinstance(published.get("item"), dict):
+            raise PublishStateNeedsCheck(draft_id, "publish response did not include the draft")
         return {
             "draft": published["item"],
             "flow": published.get("flow"),
