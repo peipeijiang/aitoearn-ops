@@ -20,6 +20,12 @@ class AuthorizationNavigationError(RuntimeError):
     pass
 
 
+def navigation_cause(exc: Exception) -> str:
+    """Report Chromium's error code without exposing URLs or exception text."""
+    match = re.match(r"(?:Page[.]goto: )?(net::ERR_[A-Z0-9_]{1,64})(?= |$)", str(exc))
+    return match.group(1) if match else type(exc).__name__
+
+
 _CAPTCHA_SELECTORS = (
     'iframe[src*="captcha"]',
     'iframe[src*="verify"]',
@@ -158,10 +164,11 @@ class ViewerBrowser:
         await self._apply_profile(page, self.profile)
         try:
             await page.goto(url, wait_until='commit', timeout=45_000)
-        except PlaywrightTimeoutError:
-            raise AuthorizationNavigationError('连接授权页面超时，请检查本任务的代理') from None
-        except PlaywrightError:
-            raise AuthorizationNavigationError('无法打开授权页面，请检查本任务的代理') from None
+        except PlaywrightError as exc:
+            cause = navigation_cause(exc)
+            logger.warning('Authorization navigation failed: %s', cause)
+            message = '连接授权页面超时' if isinstance(exc, PlaywrightTimeoutError) else '无法打开授权页面'
+            raise AuthorizationNavigationError(f'{message}（{cause}），请检查本任务的代理') from None
 
     async def _launch_browser(self, profile: BrowserProfile):
         options = {'headless': True, 'args': profile.launch_args()}
