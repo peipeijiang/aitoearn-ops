@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .aitoearn import AiToEarnClient, AiToEarnError, normalize_tags
+from .authorization_vocab import describe
 from .config import settings
 from .credential_vault import CredentialVault
 from .totp import parse_totp_secret
@@ -88,6 +89,7 @@ default_proxy_state: dict[str, Any] = {
     "delays": {},
 }
 auto_queue: list[str] = []
+_last_auto_start_at: float = 0.0
 auto_worker_tasks: dict[str, asyncio.Task] = {}
 _publish_sync_locks: dict[int, asyncio.Lock] = {}
 _auth_start_locks: dict[int, asyncio.Lock] = {}
@@ -402,7 +404,7 @@ def _drop_auto_state(task_id: str, *, clear_retryable: bool = False) -> None:
         auto_queue[:] = [tid for tid in auto_queue if tid != task_id]
 
 
-async def close_viewer(task_id: str, status: str):
+async def close_viewer(task_id: str, status: str, *, reason_code: str | None = None):
     session = viewer_sessions.get(task_id)
     # Claim the terminal transition before any await; late failures cannot overwrite it.
     if session and session["closing"]:
@@ -418,7 +420,10 @@ async def close_viewer(task_id: str, status: str):
     viewer_capabilities.pop(task_id, None)
     viewer_issued.pop(task_id, None)
     viewer_owners.pop(task_id, None)
-    item = set_authorization_status(settings.db_path, task_id, status)
+    item = set_authorization_status(
+        settings.db_path, task_id, status,
+        reason_code="bound" if status == "completed" else reason_code,
+    )
     if session:
         async with session["close_lock"]:
             if viewer_sessions.get(task_id) is session:
@@ -543,6 +548,7 @@ async def _request_account_auth_with_retry(task_id: str, session: dict[str, Any]
     raise last_exc
 
 
+
 async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
     creds = pending_auto_credentials.pop(task_id, None)
     try:
@@ -619,6 +625,7 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
                 attention_reason=outcome.get("reason") or "已提交登录并跳转，正在自动同步状态…",
             )
         else:
+            session["human_since"] = time.monotonic()
             update_authorization_attention(
                 settings.db_path,
                 task_id,
@@ -633,6 +640,7 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         logger.warning("Auto login worker failed for task %s: %s", task_id, type(exc).__name__)
         if viewer_sessions.get(task_id) is session and not session["closing"]:
             if session.get("ready"):
+                session["human_since"] = time.monotonic()
                 update_authorization_attention(
                     settings.db_path,
                     task_id,
@@ -663,14 +671,26 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             auto_worker_tasks.pop(task_id, None)
 
 
-def schedule_auto_logins() -> int:
+def schedule_auto_logins(*, force: bool = False) -> int:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return 0
     target = compute_smart_concurrency(settings.viewer_limit)["recommended"]
     started = 0
-    while auto_queue and len(viewer_sessions) < target:
+    active = sum(1 for s in viewer_sessions.values() if not s.get("slot_released"))
+    if not auto_queue or active >= target:
+        return 0
+    global _last_auto_start_at
+    now_mono = time.monotonic()
+    stagger = settings.auto_stagger_seconds
+    if not force and stagger > 0 and now_mono - _last_auto_start_at < stagger:
+        return 0
+    # One start per stagger interval: a 20-row CSV becomes a drip of real
+    # sign-ins instead of ten simultaneous ones behind the same egress IP.
+    budget = 1 if stagger > 0 else target
+    _last_auto_start_at = now_mono
+    while auto_queue and active < target and started < budget:
         task_id = auto_queue.pop(0)
         item = get_authorization_task(settings.db_path, task_id)
         if not item or item["status"] != "pending" or task_id in viewer_sessions or task_id not in pending_auto_credentials:
@@ -693,6 +713,7 @@ def schedule_auto_logins() -> int:
         viewer_sessions[task_id] = session
         auto_worker_tasks[task_id] = loop.create_task(run_auto_login_worker(task_id, session))
         started += 1
+        active += 1
     return started
 
 
@@ -707,6 +728,7 @@ async def _sync_active_viewer(task_id: str, session: dict[str, Any]) -> None:
     syncing_since = session.get("syncing_since")
     if syncing_since and time.monotonic() - syncing_since >= 20:
         session["syncing_since"] = None
+        session["human_since"] = time.monotonic()
         update_authorization_attention(
             settings.db_path,
             task_id,
@@ -741,14 +763,76 @@ async def _expire_idle_viewers_once() -> None:
             continue
         session = viewer_sessions.get(task_id)
         last = session["activity"] if session else issued
+        human_since = session.get("human_since") if session else None
+        if human_since:
+            continue
         if now - last >= settings.viewer_idle_seconds:
             await close_viewer(task_id, "expired")
+
+
+async def _release_parked_auto_once() -> int:
+    """Give a batch slot back when an auto task is stuck on a human check.
+
+    A parked browser holding a slot is the difference between a queue that
+    drains and one that stops behind the first captcha.  The task keeps its
+    credentials and its position; only the slot is returned.
+    """
+    now = time.monotonic()
+    released = 0
+    for task_id, session in list(viewer_sessions.items()):
+        if not session.get("auto_sync") or session["closing"] or session.get("slot_released"):
+            continue
+        since = session.get("human_since")
+        if not since or now - since < settings.auto_hold_seconds:
+            continue
+        if viewer_sessions.get(task_id) is not session:
+            continue
+        session["slot_released"] = True
+        minutes = max(1, round(settings.human_hold_seconds / 60))
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="needs_human",
+            attention_required=True,
+            reason_code="awaiting_human",
+            attention_reason=f"等你处理，浏览器保留约 {minutes} 分钟，位置还在",
+        )
+        released += 1
+    return released
+
+
+async def _expire_human_hold_once() -> int:
+    """Close parked browsers only after the whole human window ran out."""
+    now = time.monotonic()
+    closed = 0
+    for task_id, session in list(viewer_sessions.items()):
+        if not session.get("auto_sync") or session["closing"]:
+            continue
+        since = session.get("human_since")
+        if not since or now - since < settings.human_hold_seconds:
+            continue
+        if viewer_sessions.get(task_id) is not session:
+            continue
+        minutes = max(1, round(settings.human_hold_seconds / 60))
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="needs_human",
+            attention_required=True,
+            reason_code="human_timeout",
+            attention_reason=f"超过 {minutes} 分钟没有人处理，浏览器已关闭，可点重试重新发起",
+        )
+        await close_viewer(task_id, "expired", reason_code="human_timeout")
+        closed += 1
+    return closed
 
 
 async def expire_viewers():
     while True:
         await asyncio.sleep(5)
         await _expire_idle_viewers_once()
+        await _release_parked_auto_once()
+        await _expire_human_hold_once()
 
 def require_viewer_origin(request: Request):
     configured = urlsplit(settings.public_base_url)
@@ -764,11 +848,18 @@ def require_operator_session(request: Request) -> str:
     return token
 
 
+def _auth_viewer_expired(task_id: str, session: dict[str, Any] | None, last: float, now: float) -> bool:
+    human_since = session.get("human_since") if session else None
+    if human_since:
+        return now - human_since >= settings.human_hold_seconds
+    return task_id not in auto_queue and now - last >= settings.viewer_idle_seconds
+
+
 def require_capability(task_id: str, capability: str, operator: str):
     expected = viewer_capabilities.get(task_id)
     session = viewer_sessions.get(task_id)
     last = session["activity"] if session else viewer_issued.get(task_id, 0)
-    expired = task_id not in auto_queue and time.monotonic() - last >= settings.viewer_idle_seconds
+    expired = _auth_viewer_expired(task_id, session, last, time.monotonic())
     if not expected or viewer_owners.get(task_id) != operator or expired or not secrets.compare_digest(expected, capability):
         raise HTTPException(status_code=403, detail="无权访问授权环境")
 
@@ -800,9 +891,10 @@ async def lifespan(_: FastAPI):
     auto_worker_tasks.clear()
     _publish_sync_locks.clear()
     _auth_start_locks.clear()
-    global publish_sync_last_run, _auth_start_last_at
+    global publish_sync_last_run, _auth_start_last_at, _last_auto_start_at
     publish_sync_last_run = 0.0
     _auth_start_last_at = 0.0
+    _last_auto_start_at = 0.0
     cleanup = asyncio.create_task(expire_viewers())
     syncer = asyncio.create_task(sync_active_viewers())
     publish_syncer = asyncio.create_task(sync_publish_status_loop())
@@ -1417,7 +1509,7 @@ async def authorization_session_capabilities(request: Request, response: Respons
             continue
         session = viewer_sessions.get(task_id)
         last = session["activity"] if session else viewer_issued.get(task_id, 0)
-        if task_id in auto_queue or now - last < settings.viewer_idle_seconds:
+        if not _auth_viewer_expired(task_id, session, last, now):
             owned[task_id] = cap
     return {"capabilities": owned}
 
@@ -1733,7 +1825,7 @@ async def create_auth_task(payload: AuthorizationTaskCreate, request: Request, r
     viewer_capabilities[item["id"]] = capability
     viewer_owners[item["id"]] = operator
     viewer_issued[item["id"]] = time.monotonic()
-    return {"item": item, "viewer_capability": capability}
+    return {"item": _decorate_auth_task(item), "viewer_capability": capability}
 
 
 @app.post("/api/authorization-tasks/parse-document")
@@ -1825,7 +1917,7 @@ async def batch_auto_authorization(
         auto_queue.append(task_id)
         created_items.append({"item": item, "viewer_capability": capability})
     schedule_auto_logins()
-    return {"items": created_items, "scheduler": scheduler_snapshot()}
+    return {"items": [{**e, "item": _decorate_auth_task(e["item"])} for e in created_items], "scheduler": scheduler_snapshot()}
 
 
 @app.post("/api/authorization-tasks/{task_id}/start")
@@ -1875,7 +1967,7 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
         else:
             detail = "授权浏览器初始化失败，请重试"
         raise HTTPException(status_code=502, detail=detail) from None
-    return {"item": item}
+    return {"item": _decorate_auth_task(item)}
 
 
 @app.post("/api/authorization-tasks/{task_id}/auto-login")
@@ -1965,6 +2057,9 @@ async def auto_login_authorization(
 async def retry_authorization(task_id: str, request: Request, response: Response):
     require_viewer_origin(request)
     operator = require_operator_session(request)
+    owner = viewer_owners.get(task_id)
+    if owner is not None and owner != operator:
+        raise HTTPException(status_code=403, detail="无权访问授权环境")
     # A previous attempt can leave a stuck viewer/worker behind.  For a task
     # that is already expired/failed/canceled, retry should reclaim it instead
     # of refusing with "授权环境尚未关闭".  An actively waiting viewer stays
@@ -2029,18 +2124,40 @@ async def retry_authorization(task_id: str, request: Request, response: Response
     viewer_owners[task_id] = operator
     viewer_issued[task_id] = time.monotonic()
     if auto_restarted:
-        schedule_auto_logins()
+        # An operator pressing retry asked for this row now, not in 4 seconds.
+        schedule_auto_logins(force=True)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return {"item": item, "viewer_capability": capability, "auto_restarted": auto_restarted}
+    return {"item": _decorate_auth_task(item), "viewer_capability": capability, "auto_restarted": auto_restarted}
 
 
 def require_viewer(task_id: str, capability: str, operator: str):
     require_capability(task_id, capability, operator)
     session = viewer_sessions.get(task_id)
-    if not session or not session["ready"] or time.monotonic() - session["activity"] >= settings.viewer_idle_seconds:
+    if not session or not session["ready"]:
         raise HTTPException(status_code=403, detail="授权环境不可用")
     return session
+
+
+@app.post("/api/authorization-tasks/{task_id}/viewer/attach")
+async def attach_viewer(task_id: str, request: Request, response: Response):
+    """Re-attach a window left open across a retry.
+
+    A retry closes the old browser and issues a new capability; the window
+    still holds the old token and would otherwise stay black forever.
+    """
+    require_viewer_origin(request)
+    operator = require_operator_session(request)
+    owner = viewer_owners.get(task_id)
+    if owner != operator:
+        raise HTTPException(status_code=403, detail="无权访问授权环境")
+    session = viewer_sessions.get(task_id)
+    capability = viewer_capabilities.get(task_id)
+    if session is None or not capability or session.get("closing"):
+        raise HTTPException(status_code=409, detail="画面已关闭或不可访问")
+    require_capability(task_id, capability, operator)
+    response.headers["Cache-Control"] = "no-store"
+    return {"viewer_capability": capability}
 
 
 @app.post("/api/authorization-tasks/{task_id}/viewer/frame")
@@ -2093,7 +2210,7 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
     current = get_authorization_task(settings.db_path, task_id)
     if not current or current["attempt_count"] != item["attempt_count"] or current["status"] in ("canceled", "expired"):
         raise HTTPException(status_code=409, detail="授权尝试已结束")
-    return {"item": current}
+    return {"item": _decorate_auth_task(current)}
 
 
 def _account_identity(account: dict[str, Any]) -> str:
@@ -2175,6 +2292,17 @@ async def remove_authorization_task(task_id: str, request: Request):
     return {"ok": True}
 
 
+
+def _decorate_auth_task(item: dict[str, Any]) -> dict[str, Any]:
+    session = viewer_sessions.get(item["id"])
+    left = None
+    if session and session.get("human_since"):
+        left = max(0, int(settings.human_hold_seconds - (time.monotonic() - session["human_since"])))
+    item["human_seconds_left"] = left
+    item["outcome"] = describe(item, left)
+    return item
+
+
 @app.get("/api/authorization-tasks")
 async def authorization_tasks() -> dict[str, Any]:
     queue_positions = {tid: idx for idx, tid in enumerate(auto_queue, start=1)}
@@ -2183,6 +2311,7 @@ async def authorization_tasks() -> dict[str, Any]:
         pos = queue_positions.get(item["id"])
         if pos is not None:
             item["queue_position"] = pos
+        _decorate_auth_task(item)
     return {"items": items, "scheduler": scheduler_snapshot()}
 
 
@@ -2191,7 +2320,7 @@ async def authorization_task(task_id: str) -> dict[str, Any]:
     item = get_authorization_task(settings.db_path, task_id)
     if item is None:
         raise HTTPException(status_code=404, detail="授权任务不存在")
-    return {"item": item}
+    return {"item": _decorate_auth_task(item)}
 
 
 @app.get("/api/accounts")

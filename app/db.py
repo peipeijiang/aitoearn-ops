@@ -23,6 +23,7 @@ CREATE TABLE authorization_tasks (
     review_reason TEXT,
     attention_required INTEGER NOT NULL DEFAULT 0,
     attention_reason TEXT,
+    reason_code TEXT,
     auto_stage TEXT NOT NULL DEFAULT 'manual',
     proxy_label TEXT NOT NULL DEFAULT ''
 )
@@ -133,6 +134,8 @@ def init_db(path: Path) -> None:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attention_required INTEGER NOT NULL DEFAULT 0")
         if "attention_reason" not in auth_columns:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attention_reason TEXT")
+        if "reason_code" not in auth_columns:
+            conn.execute("ALTER TABLE authorization_tasks ADD COLUMN reason_code TEXT")
         if "auto_stage" not in auth_columns:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN auto_stage TEXT NOT NULL DEFAULT 'manual'")
         if "proxy_label" not in auth_columns:
@@ -348,12 +351,12 @@ def list_authorization_tasks(path: Path) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-def set_authorization_status(path: Path, task_id: str, status: str) -> dict[str, Any] | None:
+def set_authorization_status(path: Path, task_id: str, status: str, *, reason_code: str | None = None) -> dict[str, Any] | None:
     with connect(path) as conn:
         if status in ("canceled", "expired", "failed", "awaiting_review", "completed"):
             conn.execute(
-                "UPDATE authorization_tasks SET status = ?, attention_required = 0, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE id = ?",
-                (status, task_id),
+                "UPDATE authorization_tasks SET status = ?, reason_code = ?, attention_required = 0, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE id = ?",
+                (status, reason_code, task_id),
             )
         else:
             conn.execute("UPDATE authorization_tasks SET status = ? WHERE id = ?", (status, task_id))
@@ -367,6 +370,7 @@ def update_authorization_attention(
     auto_stage: Any = _UNSET,
     attention_required: Any = _UNSET,
     attention_reason: Any = _UNSET,
+    reason_code: Any = _UNSET,
 ) -> dict[str, Any] | None:
     updates: list[str] = []
     params: list[Any] = []
@@ -379,6 +383,9 @@ def update_authorization_attention(
     if attention_reason is not _UNSET:
         updates.append("attention_reason = ?")
         params.append(attention_reason)
+    if reason_code is not _UNSET:
+        updates.append("reason_code = ?")
+        params.append(reason_code)
     if updates:
         with connect(path) as conn:
             conn.execute(
@@ -399,21 +406,25 @@ def retry_authorization_task(
     with connect(path) as conn:
         if proxy_label is not None:
             updated = conn.execute(
-                "UPDATE authorization_tasks SET status = 'pending', review_reason = NULL, attention_required = 0, attention_reason = ?, auto_stage = ?, proxy_label = ?, attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
+                "UPDATE authorization_tasks SET status = 'pending', reason_code = NULL, review_reason = NULL, attention_required = 0, attention_reason = ?, auto_stage = ?, proxy_label = ?, attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
                 (attention_reason, auto_stage, proxy_label, task_id),
             ).rowcount
         else:
             updated = conn.execute(
-                "UPDATE authorization_tasks SET status = 'pending', review_reason = NULL, attention_required = 0, attention_reason = ?, auto_stage = ?, attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
+                "UPDATE authorization_tasks SET status = 'pending', reason_code = NULL, review_reason = NULL, attention_required = 0, attention_reason = ?, auto_stage = ?, attempt_count = attempt_count + 1 WHERE id = ? AND status IN ('failed', 'expired', 'canceled')",
                 (attention_reason, auto_stage, task_id),
             ).rowcount
     return get_authorization_task(path, task_id) if updated else None
 
 
 def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str) -> bool:
+    # The review reason is the terminal verdict.  Clear the in-flight
+    # attention text in the same statement so a finished row never shows
+    # "已完成" next to "正在等待同步" (a failed verdict re-sets its reason
+    # right after this call).
     with connect(path) as conn:
         return bool(conn.execute(
-            "UPDATE authorization_tasks SET review_reason = ? WHERE id = ? AND attempt_count = ? AND status = 'waiting'",
+            "UPDATE authorization_tasks SET review_reason = ?, attention_reason = NULL WHERE id = ? AND attempt_count = ? AND status = 'waiting'",
             (reason, task_id, attempt),
         ).rowcount)
 
@@ -421,7 +432,7 @@ def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str
 def recover_authorization_tasks(path: Path) -> None:
     with connect(path) as conn:
         conn.execute(
-            "UPDATE authorization_tasks SET status = 'expired', attention_required = 0, attention_reason = NULL, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE status IN ('waiting', 'pending')"
+            "UPDATE authorization_tasks SET status = 'expired', reason_code = NULL, attention_required = 0, attention_reason = NULL, auto_stage = CASE WHEN auto_stage = 'manual' THEN 'manual' ELSE 'done' END WHERE status IN ('waiting', 'pending')"
         )
 
 

@@ -360,7 +360,7 @@ def test_input_queue_preserves_order_and_cancel_waits(tmp_path, monkeypatch):
           await cancelActiveAuth();
           return events;
         }''')
-        assert events[:8] == ['start:click', 'end:click', 'start:text', 'end:text', 'start:key', 'end:key', 'start:cancel', 'end:cancel']
+        assert [event for event in events if not event.endswith(':list')] == ['start:click', 'end:click', 'start:text', 'end:text', 'start:key', 'end:key', 'start:cancel', 'end:cancel']
         browser.close()
 
 
@@ -395,5 +395,5 @@ def test_input_failure_reports_error_and_queue_recovers(tmp_path, monkeypatch):
           return {events, error};
         }""")
         assert result['error'] == 'input failed'
-        assert result['events'][:3] == ['click', 'text', 'cancel']
+        assert [event for event in result['events'] if event != 'list'] == ['click', 'text', 'cancel']
         browser.close()

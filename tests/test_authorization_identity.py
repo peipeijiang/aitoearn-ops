@@ -63,6 +63,7 @@ def test_approved_session_binds_automatically_when_its_mapping_arrives(tmp_path,
         assert closed.wait(3)
         item = http.get(path).json()['item']
         assert item['status'] == 'completed'
+        assert item['outcome']['reason_code'] == 'bound'
         assert '绑定成功' in item['review_reason']
         assert '@Alice' in item['review_reason']
         assert 'platform-uid-a' in item['review_reason']
