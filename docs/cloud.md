@@ -37,8 +37,11 @@ Cloud 读取批量登录挂载目录下的订阅配置和 Mihomo 已落盘的节
 ```bash
 git apply --check /path/to/aitoearn-ops/deploy/aitoearn-web-cloud.patch
 git apply /path/to/aitoearn-ops/deploy/aitoearn-web-cloud.patch
+git apply /path/to/aitoearn-ops/deploy/aitoearn-web-default-group.patch
 docker build -t aitoearn-web:cloud-space project/aitoearn-web
 ```
+
+默认组显示补丁保留自定义分组名称。系统内置的 default 组仍显示为本地化的「默认空间」。
 
 在现有 Web Compose 配置中为 `aitoearn-web` 选用这个镜像并设置 `pull_policy: never`，保留已有启动命令、网络和数据挂载。通过 [Nginx 路由](../deploy/nginx-ops.conf) 同源代理 `/ops/`。若已安装 Ops 路由，用 [patch_nginx.py](../deploy/patch_nginx.py) 更新该段。其校验过程会执行 `nginx -t`。
 
