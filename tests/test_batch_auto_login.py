@@ -5,6 +5,8 @@ import time
 import zipfile
 from dataclasses import replace
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 import app.main as main
@@ -61,6 +63,14 @@ def test_parse_account_document_supports_csv_tsv_and_xlsx():
     ]
 
 
+@pytest.fixture(autouse=True)
+def _reset_auto_start_clock():
+    """Stagger is process state; every test starts from a clean clock."""
+    main._last_auto_start_at = 0.0
+    yield
+    main._last_auto_start_at = 0.0
+
+
 def test_compute_smart_concurrency_respects_viewer_limit():
     info = compute_smart_concurrency(viewer_limit=4)
     assert 1 <= info['recommended'] <= 4
@@ -112,7 +122,7 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
     monkeypatch.setattr(
         main,
         'settings',
-        replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=2),
+        replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=2, auto_stagger_seconds=0),
     )
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream_start)
@@ -485,7 +495,7 @@ def test_queued_tasks_report_position_do_not_expire_and_resume_when_slots_open(t
             'cpu_count': 4,
         }
 
-    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3, viewer_idle_seconds=60))
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3, viewer_idle_seconds=60, auto_stagger_seconds=0))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main, 'compute_smart_concurrency', fake_smart_concurrency)
     monkeypatch.setattr(main.client, 'start_account_auth', upstream)
@@ -702,7 +712,7 @@ def test_batch_auto_login_retries_transient_relay_error_and_staggers(tmp_path, m
     async def upstream_status(session_id):
         return {'sessionId': session_id, 'status': 'pending'}
 
-    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3))
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True, viewer_limit=3, auto_stagger_seconds=0))
     # The fixture keeps all three browsers open, so host load must not hide a slot.
     monkeypatch.setattr(main, 'compute_smart_concurrency', lambda limit: {'recommended': limit})
     monkeypatch.setattr(main, 'AUTH_START_MIN_INTERVAL_SECONDS', 0.05)
@@ -772,3 +782,140 @@ def test_batch_auto_login_reports_relay_reason_when_retries_exhausted(tmp_path, 
         assert item['status'] == 'failed'
         assert attempts['count'] == 3
         assert 'Relay' in (item.get('attention_reason') or '')
+
+
+def test_stagger_spaces_batch_starts_instead_of_firing_all_slots(tmp_path, monkeypatch):
+    started = []
+
+    class Browser:
+        async def start(self, url, proxy=None):
+            await asyncio.sleep(0.01)
+
+        async def attempt_auto_login(self, login, password, **kwargs):
+            started.append(login)
+            return {'state': 'needs_human', 'reason': '检测到验证码'}
+
+        async def screenshot(self):
+            return b'frame'
+
+        async def close(self):
+            pass
+
+    async def upstream():
+        return {'url': 'https://auth.example/s', 'sessionId': 'st-1'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(
+        main,
+        'settings',
+        replace(
+            main.settings,
+            data_dir=tmp_path,
+            public_base_url='http://testserver',
+            viewer_allow_insecure_test=True,
+            viewer_limit=3,
+            auto_stagger_seconds=30,
+        ),
+    )
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+    main._last_auto_start_at = 0.0
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post(
+            '/api/authorization-tasks/batch-auto',
+            json={'entries': [
+                {'login': 's1@example.com', 'password': 'P1!', 'note': 's1'},
+                {'login': 's2@example.com', 'password': 'P2!', 'note': 's2'},
+                {'login': 's3@example.com', 'password': 'P3!', 'note': 's3'},
+            ]},
+        )
+        assert resp.status_code == 201
+        snapshot = resp.json()['scheduler']
+        assert snapshot['active_browsers'] == 1
+        assert snapshot['queued_auto_tasks'] == 2
+        deadline = time.time() + 4
+        while time.time() < deadline and not started:
+            time.sleep(0.05)
+        assert started == ['s1@example.com']
+
+
+def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch):
+    started = []
+
+    class Browser:
+        async def start(self, url, proxy=None):
+            await asyncio.sleep(0.01)
+
+        async def attempt_auto_login(self, login, password, **kwargs):
+            started.append(login)
+            return {'state': 'needs_human', 'reason': '检测到验证码'}
+
+        async def screenshot(self):
+            return b'frame'
+
+        async def close(self):
+            pass
+
+    async def upstream():
+        return {'url': 'https://auth.example/h', 'sessionId': 'h-1'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(
+        main,
+        'settings',
+        replace(
+            main.settings,
+            data_dir=tmp_path,
+            public_base_url='http://testserver',
+            viewer_allow_insecure_test=True,
+            viewer_limit=1,
+            auto_stagger_seconds=0,
+            auto_hold_seconds=30,
+        ),
+    )
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+    monkeypatch.setattr(main, 'compute_smart_concurrency', lambda limit: {
+        'recommended': 1, 'viewer_limit': limit, 'memory_available_mb': 4096, 'cpu_count': 4,
+    })
+    main._last_auto_start_at = 0.0
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post(
+            '/api/authorization-tasks/batch-auto',
+            json={'entries': [
+                {'login': 'h1@example.com', 'password': 'P1!', 'note': 'h1'},
+                {'login': 'h2@example.com', 'password': 'P2!', 'note': 'h2'},
+            ]},
+        )
+        assert resp.status_code == 201
+        first = resp.json()['items'][0]['item']['id']
+        deadline = time.time() + 5
+        while time.time() < deadline and main.viewer_sessions.get(first, {}).get('human_since') is None:
+            time.sleep(0.05)
+        assert main.viewer_sessions.get(first, {}).get('human_since') is not None
+
+        # Still inside the hold: the slot stays with the human.
+        listing = client.get('/api/authorization-tasks').json()['items']
+        assert [i['status'] for i in listing if i['id'] == first] == ['waiting']
+
+        # Past the hold the running expiry loop hands the slot back; the queue
+        # then drains on its own without a second submission.
+        main.viewer_sessions[first]['human_since'] -= 31
+        deadline = time.time() + 15
+        while time.time() < deadline and len(started) < 2:
+            time.sleep(0.1)
+        assert started == ['h1@example.com', 'h2@example.com']
+        listing = client.get('/api/authorization-tasks').json()['items']
+        released = {i['id']: i for i in listing}[first]
+        assert released['status'] == 'expired'
+        assert '让出并发槽位' in (released['attention_reason'] or '')

@@ -88,6 +88,7 @@ default_proxy_state: dict[str, Any] = {
     "delays": {},
 }
 auto_queue: list[str] = []
+_last_auto_start_at: float = 0.0
 auto_worker_tasks: dict[str, asyncio.Task] = {}
 _publish_sync_locks: dict[int, asyncio.Lock] = {}
 _auth_start_locks: dict[int, asyncio.Lock] = {}
@@ -619,6 +620,7 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
                 attention_reason=outcome.get("reason") or "已提交登录并跳转，正在自动同步状态…",
             )
         else:
+            session["human_since"] = time.monotonic()
             update_authorization_attention(
                 settings.db_path,
                 task_id,
@@ -633,6 +635,7 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         logger.warning("Auto login worker failed for task %s: %s", task_id, type(exc).__name__)
         if viewer_sessions.get(task_id) is session and not session["closing"]:
             if session.get("ready"):
+                session["human_since"] = time.monotonic()
                 update_authorization_attention(
                     settings.db_path,
                     task_id,
@@ -663,14 +666,25 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             auto_worker_tasks.pop(task_id, None)
 
 
-def schedule_auto_logins() -> int:
+def schedule_auto_logins(*, force: bool = False) -> int:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return 0
     target = compute_smart_concurrency(settings.viewer_limit)["recommended"]
     started = 0
-    while auto_queue and len(viewer_sessions) < target:
+    if not auto_queue or len(viewer_sessions) >= target:
+        return 0
+    global _last_auto_start_at
+    now_mono = time.monotonic()
+    stagger = settings.auto_stagger_seconds
+    if not force and stagger > 0 and now_mono - _last_auto_start_at < stagger:
+        return 0
+    # One start per stagger interval: a 20-row CSV becomes a drip of real
+    # sign-ins instead of ten simultaneous ones behind the same egress IP.
+    budget = 1 if stagger > 0 else target
+    _last_auto_start_at = now_mono
+    while auto_queue and len(viewer_sessions) < target and started < budget:
         task_id = auto_queue.pop(0)
         item = get_authorization_task(settings.db_path, task_id)
         if not item or item["status"] != "pending" or task_id in viewer_sessions or task_id not in pending_auto_credentials:
@@ -707,6 +721,7 @@ async def _sync_active_viewer(task_id: str, session: dict[str, Any]) -> None:
     syncing_since = session.get("syncing_since")
     if syncing_since and time.monotonic() - syncing_since >= 20:
         session["syncing_since"] = None
+        session["human_since"] = time.monotonic()
         update_authorization_attention(
             settings.db_path,
             task_id,
@@ -745,10 +760,40 @@ async def _expire_idle_viewers_once() -> None:
             await close_viewer(task_id, "expired")
 
 
+async def _release_parked_auto_once() -> int:
+    """Give a batch slot back when an auto task is stuck on a human check.
+
+    A parked browser holding a slot is the difference between a queue that
+    drains and one that stops behind the first captcha.  The task keeps its
+    credentials and its position; only the slot is returned.
+    """
+    now = time.monotonic()
+    released = 0
+    for task_id, session in list(viewer_sessions.items()):
+        if not session.get("auto_sync") or session["closing"]:
+            continue
+        since = session.get("human_since")
+        if not since or now - since < settings.auto_hold_seconds:
+            continue
+        if viewer_sessions.get(task_id) is not session:
+            continue
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="needs_human",
+            attention_required=True,
+            attention_reason="验证码或二次验证需人工处理，已让出并发槽位，可稍后重试",
+        )
+        await close_viewer(task_id, "expired")
+        released += 1
+    return released
+
+
 async def expire_viewers():
     while True:
         await asyncio.sleep(5)
         await _expire_idle_viewers_once()
+        await _release_parked_auto_once()
 
 def require_viewer_origin(request: Request):
     configured = urlsplit(settings.public_base_url)
@@ -2029,7 +2074,8 @@ async def retry_authorization(task_id: str, request: Request, response: Response
     viewer_owners[task_id] = operator
     viewer_issued[task_id] = time.monotonic()
     if auto_restarted:
-        schedule_auto_logins()
+        # An operator pressing retry asked for this row now, not in 4 seconds.
+        schedule_auto_logins(force=True)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return {"item": item, "viewer_capability": capability, "auto_restarted": auto_restarted}
