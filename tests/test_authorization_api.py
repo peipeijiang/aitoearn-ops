@@ -66,7 +66,7 @@ def test_operator_can_use_and_close_isolated_viewer(tmp_path, monkeypatch):
         async def screenshot(self):
             return b'picture'
         async def input(self, action):
-            pass
+            return {'hit': 'button「继续」', 'url': 'https://auth.example/secret'}
         async def close(self):
             self.closed = True
     browser = Browser()
@@ -86,6 +86,11 @@ def test_operator_can_use_and_close_isolated_viewer(tmp_path, monkeypatch):
         frame = client.post(path + '/viewer/frame', headers=headers)
         assert frame.content == b'picture'
         assert frame.headers['cache-control'] == 'no-store'
+        # The viewer needs to know what a click landed on, otherwise an overlay
+        # hit looks exactly like a successful click.
+        clicked = client.post(path + '/viewer/input', headers=headers, json={'type': 'click', 'x': 12, 'y': 34})
+        assert clicked.status_code == 200
+        assert clicked.json() == {'ok': True, 'hit': 'button「继续」', 'url': 'https://auth.example/secret'}
         assert client.post(path + '/finish', headers=headers).json()['item']['status'] == 'awaiting_review'
         assert browser.closed
         assert client.post(path + '/viewer/frame', headers=headers).status_code == 403

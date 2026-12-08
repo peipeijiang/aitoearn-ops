@@ -343,6 +343,9 @@ def test_input_queue_preserves_order_and_finish_waits(tmp_path, monkeypatch):
         events = page.evaluate('''async () => {
           const events = [];
           window.fetch = async (url, options) => {
+            // A click now refreshes the frame immediately; frame reads are not
+            // part of the input queue and must not appear in the ordering.
+            if (url.includes('/viewer/frame')) return new Response('{}', {status: 200});
             const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/finish') ? 'finish' : 'list';
             events.push('start:' + action);
             if (action === 'click') await new Promise(resolve => setTimeout(resolve, 100));
@@ -376,6 +379,7 @@ def test_input_failure_reports_error_and_queue_recovers(tmp_path, monkeypatch):
         result = page.evaluate("""async () => {
           const events = [];
           window.fetch = async (url, options) => {
+            if (url.includes('/viewer/frame')) return new Response('{}', {status: 200});
             const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/finish') ? 'finish' : 'list';
             events.push(action);
             if (action === 'click') throw new Error('input failed');

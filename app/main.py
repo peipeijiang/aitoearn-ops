@@ -2042,7 +2042,7 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
     try:
         async with session["input_lock"]:
             require_viewer(task_id, x_viewer_capability, require_operator_session(request))
-            await session["browser"].input(action)
+            result = await session["browser"].input(action)
     except HTTPException:
         raise
     except ValueError:
@@ -2053,7 +2053,8 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
         raise HTTPException(status_code=502, detail="授权环境不可用") from None
     require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     session["activity"] = time.monotonic()
-    return {"ok": True}
+    # Pass back what the click actually landed on; "ok" alone hid overlay hits.
+    return {"ok": True, **(result or {})}
 
 
 @app.post("/api/authorization-tasks/{task_id}/finish")

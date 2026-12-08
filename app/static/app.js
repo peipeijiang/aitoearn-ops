@@ -623,7 +623,7 @@ const autoStageLabels = {
   submitting: "提交登录",
   two_factor: "填写 2FA",
   waiting_verification: "等待验证/授权",
-  authorize: "确认授权",
+  authorize: "点继续 / 授权",
   syncing: "同步账号",
   binding: "绑定账号",
   logging_in: "自动登录中",
@@ -1562,6 +1562,16 @@ function authInput(action) {
   const {id, secret} = activeAuth;
   const previous = authInputQueues.get(id) || Promise.resolve();
   const next = previous.then(() => authRequest(id, "viewer/input", secret, action))
+    .then(result => {
+      // Say what the click actually hit; a silent "sent" makes a click that
+      // landed on an overlay look identical to one that did nothing.
+      if (action.type === "click" && result && result.hit) {
+        $("#auth-viewer-status").textContent = `已点击 ${result.hit}`;
+      } else if (action.type === "authorize") {
+        $("#auth-viewer-status").textContent = "已点击页面上的继续 / 授权按钮";
+      }
+      if (["click", "authorize", "key", "text", "reload"].includes(action.type)) refreshFrame();
+    })
     .catch(error => { $("#auth-viewer-status").textContent = error.message; });
   authInputQueues.set(id, next);
 }
@@ -1618,7 +1628,7 @@ $("#auth-scroll-up").onclick = () => authInput({type: "scroll", delta: -600});
 $("#auth-scroll-down").onclick = () => authInput({type: "scroll", delta: 600});
 $("#auth-authorize").onclick = () => {
   if (!activeAuth || activeAuth.ending || activeAuth.starting) return;
-  $("#auth-viewer-status").textContent = "正在点击页面上的确认授权按钮…";
+  $("#auth-viewer-status").textContent = "正在点击页面上的 继续 / 授权 按钮…";
   authInput({type: "authorize"});
 };
 $("#auth-reload").onclick = () => {
