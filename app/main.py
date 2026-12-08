@@ -32,7 +32,6 @@ from .db import (
     get_authorization_task,
     list_authorization_tasks,
     set_authorization_status,
-    set_authorization_completed,
     recover_authorization_tasks,
     retry_authorization_task,
     set_authorization_review,
@@ -46,7 +45,7 @@ from .db import (
     update_draft,
     utc_now,
 )
-from .auth_viewer import create_viewer_browser
+from .auth_viewer import AuthorizationNavigationError, create_viewer_browser
 from . import cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
@@ -67,6 +66,8 @@ from .media import commit_media, extract_video_frames, inspect_media, stage_uplo
 
 
 logging.basicConfig(level=logging.INFO)
+# HTTP request URLs can contain authorization session identifiers.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("aitoearn-ops")
 client = AiToEarnClient(settings)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -93,6 +94,9 @@ _auth_start_locks: dict[int, asyncio.Lock] = {}
 _auth_start_last_at: float = 0.0
 AUTH_START_MIN_INTERVAL_SECONDS = 0.6
 AUTH_START_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
+AUTH_BINDING_SYNC_SECONDS = 180
+AUTH_STATUS_CHECK_SECONDS = 12
+AUTH_STATUS_POLL_SECONDS = 3
 publish_sync_last_run: float = 0.0
 PUBLISH_SYNC_COOLDOWN_SECONDS = 8.0
 PUBLISH_SYNC_INTERVAL_SECONDS = 15.0
@@ -431,49 +435,62 @@ async def close_viewer(task_id: str, status: str):
     return item
 
 
-async def finalize_auto_session_if_completed(task_id: str, session: dict[str, Any]) -> bool:
-    if session.get("closing") or session.get("finishing") or not session.get("ready"):
-        return False
+async def sync_authorization_attempt(task_id: str, session: dict[str, Any]) -> bool:
     upstream_id = session.get("upstream_session_id")
-    if not upstream_id:
-        return False
-    try:
-        result = await client.account_auth_session_status(upstream_id)
-    except Exception:
-        return False
-    if not isinstance(result, dict) or result.get("status") != "completed":
-        return False
-    if viewer_sessions.get(task_id) is not session or session.get("closing") or session.get("finishing"):
+    if not upstream_id or session["closing"] or session["finishing"] or not session["ready"]:
         return False
     item = get_authorization_task(settings.db_path, task_id)
     if not item or item["status"] != "waiting":
         return False
+
     session["finishing"] = True
-    update_authorization_attention(
-        settings.db_path,
-        task_id,
-        auto_stage="binding",
-        attention_required=False,
-        attention_reason="已收到授权完成信号，正在核对并绑定账号…",
-    )
-    account = None
     try:
-        reason = await review_authorization_evidence(result, upstream_id, item["expected_username"])
-    except Exception:
-        reason = "已收到授权完成信号，但无法获取完整账号信息，请人工核对"
-    try:
-        account = await _match_completed_account(item["expected_username"], item["note"])
-    except Exception:
-        account = None
-    if account:
-        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
-    if viewer_sessions.get(task_id) is not session or session.get("closing"):
-        return False
-    if not set_authorization_review(settings.db_path, task_id, item["attempt_count"], reason):
+        result = session.get("completed_auth_result")
+        if result is None:
+            try:
+                result = await asyncio.wait_for(
+                    client.account_auth_session_status(upstream_id), timeout=AUTH_STATUS_CHECK_SECONDS,
+                )
+            except (AiToEarnError, asyncio.TimeoutError):
+                return False
+        if not isinstance(result, dict) or result.get("status") not in ("completed", "failed"):
+            return False
+        if viewer_sessions.get(task_id) is not session or session["closing"]:
+            return False
+        if result.get("status") == "failed":
+            if result.get("sessionId") != upstream_id:
+                return False
+            reason = "AiToEarn 报告本次授权失败"
+            status = "failed"
+        else:
+            if result.get("sessionId") == upstream_id:
+                session["completed_auth_result"] = result
+            callback_at = session.setdefault("callback_at", time.monotonic())
+            try:
+                status, reason = await asyncio.wait_for(
+                    review_authorization_evidence(result, upstream_id, item["expected_username"]),
+                    timeout=AUTH_STATUS_CHECK_SECONDS,
+                )
+            except (AiToEarnError, asyncio.TimeoutError):
+                status, reason = "syncing", "暂时无法读取本地账号授权状态"
+            if viewer_sessions.get(task_id) is not session or session["closing"]:
+                return False
+            if status == "syncing":
+                if time.monotonic() - callback_at < AUTH_BINDING_SYNC_SECONDS:
+                    update_authorization_attention(
+                        settings.db_path, task_id, auto_stage="binding",
+                        attention_required=False, attention_reason=f"已收到授权回调，{reason}，正在等待同步…",
+                    )
+                    return True
+                status = "awaiting_review"
+        if not set_authorization_review(settings.db_path, task_id, item["attempt_count"], reason):
+            return False
+        if status == "failed":
+            update_authorization_attention(settings.db_path, task_id, attention_reason=reason)
+        await close_viewer(task_id, status)
+        return True
+    finally:
         session["finishing"] = False
-        return False
-    await close_viewer(task_id, "completed" if account else "awaiting_review")
-    return True
 
 
 def _get_auth_start_lock() -> asyncio.Lock:
@@ -590,7 +607,7 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
         if viewer_sessions.get(task_id) is not session or session["closing"]:
             return
         session["activity"] = time.monotonic()
-        if await finalize_auto_session_if_completed(task_id, session):
+        if await sync_authorization_attempt(task_id, session):
             return
         if outcome.get("state") == "syncing":
             session["syncing_since"] = time.monotonic()
@@ -627,10 +644,10 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
             if isinstance(exc, AiToEarnError):
                 reason = "官方 Relay 服务短暂不可用，获取授权链接失败（已自动重试），请稍后重试"
-            elif "timeout" in type(exc).__name__.lower():
-                reason = "加载 TikTok 登录页超时，请检查代理后重试"
+            elif isinstance(exc, AuthorizationNavigationError):
+                reason = str(exc)
             else:
-                reason = "授权浏览器启动失败，请检查代理或网络后重试"
+                reason = "授权浏览器初始化失败，请重试"
             update_authorization_attention(
                 settings.db_path,
                 task_id,
@@ -679,33 +696,39 @@ def schedule_auto_logins() -> int:
     return started
 
 
+async def _sync_active_viewer(task_id: str, session: dict[str, Any]) -> None:
+    try:
+        handled = await sync_authorization_attempt(task_id, session)
+    except Exception as exc:
+        logger.warning("Authorization check failed for task %s: %s", task_id, type(exc).__name__)
+        return
+    if handled or viewer_sessions.get(task_id) is not session or session["closing"] or session["finishing"]:
+        return
+    syncing_since = session.get("syncing_since")
+    if syncing_since and time.monotonic() - syncing_since >= 20:
+        session["syncing_since"] = None
+        update_authorization_attention(
+            settings.db_path,
+            task_id,
+            auto_stage="needs_human",
+            attention_required=True,
+            attention_reason="尚未收到授权回调，请打开画面检查 TikTok 上的步骤",
+        )
+
+
 async def _sync_active_viewers_once() -> None:
-    now = time.monotonic()
-    for task_id, session in list(viewer_sessions.items()):
-        if viewer_sessions.get(task_id) is not session:
-            continue
-        if not session.get("auto_sync") or not session.get("ready") or session.get("closing") or session.get("finishing"):
-            continue
-        completed = await finalize_auto_session_if_completed(task_id, session)
-        if completed:
-            continue
-        syncing_since = session.get("syncing_since")
-        if syncing_since and now - syncing_since >= 20:
-            session["syncing_since"] = None
-            update_authorization_attention(
-                settings.db_path,
-                task_id,
-                auto_stage="needs_human",
-                attention_required=True,
-                attention_reason="授权状态尚未同步，请打开画面确认验证码或授权按钮",
-            )
+    await asyncio.gather(*(
+        _sync_active_viewer(task_id, session)
+        for task_id, session in list(viewer_sessions.items())
+        if session["ready"] and not session["closing"]
+    ))
     if auto_queue:
         schedule_auto_logins()
 
 
 async def sync_active_viewers():
     while True:
-        await asyncio.sleep(3)
+        await asyncio.sleep(AUTH_STATUS_POLL_SECONDS)
         await _sync_active_viewers_once()
 
 
@@ -1845,11 +1868,12 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
         if viewer_sessions.get(task_id) is session:
             status = "expired" if time.monotonic() - session["activity"] >= settings.viewer_idle_seconds else "failed"
             await close_viewer(task_id, status)
-        detail = (
-            "官方 Relay 服务短暂不可用，获取授权链接失败（已自动重试），请稍后重试"
-            if isinstance(exc, AiToEarnError)
-            else "授权环境启动失败，请检查服务器网络或代理后重试"
-        )
+        if isinstance(exc, AiToEarnError):
+            detail = "官方 Relay 服务短暂不可用，获取授权链接失败（已自动重试），请稍后重试"
+        elif isinstance(exc, AuthorizationNavigationError):
+            detail = str(exc)
+        else:
+            detail = "授权浏览器初始化失败，请重试"
         raise HTTPException(status_code=502, detail=detail) from None
     return {"item": item}
 
@@ -1899,7 +1923,7 @@ async def auto_login_authorization(
         if viewer_sessions.get(task_id) is not session or session["closing"]:
             raise HTTPException(status_code=409, detail="授权环境已关闭")
         session["activity"] = time.monotonic()
-        if await finalize_auto_session_if_completed(task_id, session):
+        if await sync_authorization_attempt(task_id, session):
             return {"outcome": outcome, "item": get_authorization_task(settings.db_path, task_id)}
         if outcome.get("state") == "syncing":
             update_authorization_attention(
@@ -2053,8 +2077,8 @@ async def viewer_input(task_id: str, request: Request, action: dict[str, Any], x
         raise HTTPException(status_code=502, detail="授权环境不可用") from None
     require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     session["activity"] = time.monotonic()
-    # Pass back what the click actually landed on; "ok" alone hid overlay hits.
-    return {"ok": True, **(result or {})}
+    hit = (result or {}).get("hit")
+    return {"ok": True, "hit": hit} if hit else {"ok": True}
 
 
 @app.post("/api/authorization-tasks/{task_id}/finish")
@@ -2063,32 +2087,13 @@ async def finish_authorization(task_id: str, request: Request, x_viewer_capabili
     session = require_viewer(task_id, x_viewer_capability, require_operator_session(request))
     async with session["input_lock"]:
         require_viewer(task_id, x_viewer_capability, require_operator_session(request))
+    # Older tabs can still request an immediate check. Pending sessions stay open.
     item = get_authorization_task(settings.db_path, task_id)
-    attempt = item["attempt_count"]
-    session["finishing"] = True
-    account = None
-    try:
-        result = await client.account_auth_session_status(session["upstream_session_id"])
-        reason = await review_authorization_evidence(result, session["upstream_session_id"], item["expected_username"])
-    except Exception:
-        reason = "无法获取授权状态或账号信息"
-    try:
-        account = await _match_completed_account(item["expected_username"], item["note"])
-    except Exception:
-        account = None
-    if account:
-        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
-    if viewer_sessions.get(task_id) is not session:
+    await sync_authorization_attempt(task_id, session)
+    current = get_authorization_task(settings.db_path, task_id)
+    if not current or current["attempt_count"] != item["attempt_count"] or current["status"] in ("canceled", "expired"):
         raise HTTPException(status_code=409, detail="授权尝试已结束")
-    try:
-        require_viewer(task_id, x_viewer_capability, require_operator_session(request))
-    except HTTPException:
-        session["finishing"] = False
-        raise
-    if not set_authorization_review(settings.db_path, task_id, attempt, reason):
-        session["finishing"] = False
-        raise HTTPException(status_code=409, detail="授权尝试已结束")
-    return {"item": await close_viewer(task_id, "completed" if account else "awaiting_review")}
+    return {"item": current}
 
 
 def _account_identity(account: dict[str, Any]) -> str:
@@ -2100,108 +2105,42 @@ def _account_identity(account: dict[str, Any]) -> str:
     return identity
 
 
-async def _match_completed_account(
-    expected: str,
-    note: str,
-    accounts: list[dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
-    """Return the one local TikTok account that proves this task succeeded.
-
-    Older tasks predate expected_username, so their note is the only username
-    hint; only use it when it is shaped like a TikTok handle. This keeps loose
-    notes such as "测试" from ever turning into a false success.
-    """
-    candidate = (expected or "").strip().lstrip("@")
-    if not candidate:
-        note_candidate = (note or "").strip().lstrip("@")
-        if re.fullmatch(r"[A-Za-z0-9._]{1,24}", note_candidate):
-            candidate = note_candidate
-    if not candidate:
-        return None
-    if accounts is None:
-        try:
-            accounts = await client.list_accounts()
-        except Exception:
-            return None
-    matches = [
-        account for account in accounts
-        if account.get("type") == "tiktok"
-        and isinstance(account.get("account"), str)
-        and account["account"].casefold() == candidate.casefold()
-    ]
-    if len(matches) != 1:
-        return None
-    account = matches[0]
-    if account.get("status") != 1 or not isinstance(account.get("id"), str):
-        return None
-    try:
-        auth_status = await client.account_auth_status(account["id"])
-    except Exception:
-        return None
-    if not isinstance(auth_status, dict) or auth_status.get("status") != 1:
-        return None
-    return account
-
-
-async def reconcile_authorization_tasks() -> None:
-    """Promote awaiting_review tasks whose account has since been synced."""
-    pending = [
-        item for item in list_authorization_tasks(settings.db_path)
-        if item.get("status") == "awaiting_review"
-    ]
-    if not pending:
-        return
-    try:
-        accounts = await client.list_accounts()
-    except Exception:
-        return
-    for item in pending:
-        account = await _match_completed_account(
-            item.get("expected_username") or "", item.get("note") or "", accounts
-        )
-        if not account:
-            continue
-        reason = f"绑定成功：{_account_identity(account)}，本地授权状态正常"
-        if set_authorization_completed(settings.db_path, item["id"], reason):
-            logger.info("Authorization task %s completed by account reconciliation", item["id"])
-
-
-async def review_authorization_evidence(result: Any, session_id: str, expected: str) -> str:
-    # Relay forwards the session response. Its deployment-specific completion
-    # contract has not been validated, so even a match remains under review.
-    if not isinstance(result, dict) or result.get("sessionId") != session_id or result.get("status") != "completed" or result.get("requiresSelection", False) is not False:
-        return "授权会话状态或格式无法确认"
+async def review_authorization_evidence(
+    result: dict[str, Any], session_id: str, expected: str,
+) -> tuple[Literal["syncing", "awaiting_review", "completed"], str]:
+    # The self-hosted status route forwards the official session result. Its
+    # account IDs are official IDs, which correspond to local relayAccountRef.
+    if result.get("sessionId") != session_id or result.get("status") != "completed" or result.get("requiresSelection", False) is not False:
+        return "awaiting_review", "授权会话状态或格式无法确认"
     ids = []
     if "accountId" in result:
         ids.append(result["accountId"])
     if "accountIds" in result:
         if not isinstance(result["accountIds"], list):
-            return "授权账号信息格式无法确认"
+            return "awaiting_review", "授权账号信息格式无法确认"
         ids.extend(result["accountIds"])
     if "accounts" in result:
-        if not isinstance(result["accounts"], list) or any(not isinstance(x, dict) for x in result["accounts"]):
-            return "授权账号信息格式无法确认"
-        ids.extend(x.get("accountId") for x in result["accounts"])
-    if not ids or any(not isinstance(x, str) or not x for x in ids) or len(set(ids)) != 1:
-        return "授权账号缺失或存在多个结果"
+        if not isinstance(result["accounts"], list) or any(not isinstance(row, dict) for row in result["accounts"]):
+            return "awaiting_review", "授权账号信息格式无法确认"
+        ids.extend(row.get("accountId") for row in result["accounts"])
+    if not ids or any(not isinstance(ref, str) or not ref for ref in ids) or len(set(ids)) != 1:
+        return "awaiting_review", "授权账号缺失或存在多个结果"
     accounts = await client.list_accounts()
-    matches = [x for x in accounts if x.get("relayAccountRef") == ids[0]]
-    if len(matches) != 1 or matches[0].get("type") != "tiktok" or not isinstance(matches[0].get("id"), str):
-        return "本地账号映射缺失或不唯一"
+    matches = [account for account in accounts if account.get("relayAccountRef") == ids[0]]
+    if not matches:
+        return "syncing", "本地账号映射尚未出现"
+    if len(matches) != 1 or matches[0].get("type") != "tiktok" or not isinstance(matches[0].get("id"), str) or not matches[0]["id"]:
+        return "awaiting_review", "本地账号映射不唯一或平台不符"
     account = matches[0]
     username = account.get("account")
-    uid = account.get("uid")
-    identity = f"@{username[:64]}" if isinstance(username, str) and username else "用户名未知"
-    if isinstance(uid, str) and uid:
-        identity += f"，平台 UID：{uid[:128]}"
-    if expected and (not isinstance(username, str) or not username or username.casefold() != expected.casefold()):
-        return f"候选账号 {identity}；预期用户名缺失或与本地账号不符"
-    if isinstance(username, str) and username and sum(1 for x in accounts if x.get("type") == "tiktok" and isinstance(x.get("account"), str) and x["account"].casefold() == username.casefold()) != 1:
-        return "本地用户名存在冲突"
+    if type(account.get("status")) is not int or account["status"] != 1 or not isinstance(username, str) or not username:
+        return "syncing", "本地账号信息或授权状态暂不可用"
+    if expected and username.casefold() != expected.casefold():
+        return "awaiting_review", "本次授权的账号与预期用户名不符"
     auth_status = await client.account_auth_status(account["id"])
     if not isinstance(auth_status, dict) or type(auth_status.get("status")) is not int or auth_status["status"] != 1:
-        return "本地账号授权状态不可用或无法确认"
-    return f"候选账号 {identity}，本地授权状态正常；Relay 会话完成语义及既有账号归属仍需核对"
+        return "syncing", "本地账号授权状态不可用或无法确认"
+    return "completed", f"绑定成功：{_account_identity(account)}，本地授权状态正常"
 
 
 @app.post("/api/authorization-tasks/{task_id}/cancel")
@@ -2238,7 +2177,6 @@ async def remove_authorization_task(task_id: str, request: Request):
 
 @app.get("/api/authorization-tasks")
 async def authorization_tasks() -> dict[str, Any]:
-    await reconcile_authorization_tasks()
     queue_positions = {tid: idx for idx, tid in enumerate(auto_queue, start=1)}
     items = list_authorization_tasks(settings.db_path)
     for item in items:
@@ -2250,7 +2188,6 @@ async def authorization_tasks() -> dict[str, Any]:
 
 @app.get("/api/authorization-tasks/{task_id}")
 async def authorization_task(task_id: str) -> dict[str, Any]:
-    await reconcile_authorization_tasks()
     item = get_authorization_task(settings.db_path, task_id)
     if item is None:
         raise HTTPException(status_code=404, detail="授权任务不存在")

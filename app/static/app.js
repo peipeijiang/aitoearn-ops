@@ -651,7 +651,7 @@ let pendingConfirmResolver = null;
 let sheetShowPasswords = false;
 let defaultProxyInfo = null;
 let defaultProxyUiMode = "subscription";
-const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-clear", "#auth-scroll-up", "#auth-scroll-down", "#auth-reload", "#auth-auto-login", "#auth-authorize", "#auth-finish", "#auth-cancel"];
+const authInteractiveControls = ["#auth-text", "#auth-send", "#auth-enter", "#auth-tab", "#auth-backspace", "#auth-clear", "#auth-scroll-up", "#auth-scroll-down", "#auth-reload", "#auth-auto-login", "#auth-authorize", "#auth-cancel"];
 
 function setAuthViewerLoading(loading, message = "") {
   const loadingBox = $("#auth-loading");
@@ -810,7 +810,11 @@ async function loadAuthorizationTasks() {
     lastReviewCount = reviewCount;
     const completedNow = items.filter(item => item.status === "completed" && lastAuthStatuses.has(item.id) && lastAuthStatuses.get(item.id) !== "completed");
     for (const item of items) lastAuthStatuses.set(item.id, item.status);
+    if (completedNow.length) void loadAccounts();
     for (const item of completedNow) {
+      authSecrets.delete(item.id);
+      try { sessionStorage.removeItem(`auth:${item.id}`); } catch {}
+      if (activeAuth?.id === item.id) leaveViewer();
       toast(`「${item.note || "TikTok 授权"}」绑定成功`);
     }
     const attentionIds = new Set(items.filter(item => item.attention_required).map(item => item.id));
@@ -1659,24 +1663,18 @@ $("#auth-auto-login").onclick = async () => {
   }
 };
 for (const [id, key] of [["auth-enter", "Enter"], ["auth-tab", "Tab"], ["auth-backspace", "Backspace"]]) $("#" + id).onclick = () => authInput({type: "key", key});
-async function endAuth(action) {
+async function cancelActiveAuth() {
   if (!activeAuth) return;
   const current = activeAuth;
   const {id, secret} = current;
   current.ending = true;
   try {
-    if (action === "cancel" && current.starting && authStartRequests.has(id)) {
+    if (current.starting && authStartRequests.has(id)) {
       $("#auth-viewer-status").textContent = "正在等待浏览器初始化完成并销毁…";
       await authStartRequests.get(id).catch(() => {});
     }
-    const pending = authInputQueues.get(id) || Promise.resolve();
-    if (action === "cancel") await pending.catch(() => {});
-    else await pending;
-    if (action === "cancel") {
-      await authRequest(id, "cancel", secret).catch(() => {});
-    } else {
-      await authRequest(id, action, secret);
-    }
+    await authInputQueues.get(id)?.catch(() => {});
+    await authRequest(id, "cancel", secret);
     authInputQueues.delete(id);
     authSecrets.delete(id); try { sessionStorage.removeItem(`auth:${id}`); } catch {}
     activeAuth = null; clearTimeout(authTimer); authDialog.close();
@@ -1687,8 +1685,7 @@ async function endAuth(action) {
     await Promise.all([loadAuthorizationTasks(), loadAccounts()]);
   } catch (error) { current.ending = false; $("#auth-viewer-status").textContent = error.message; }
 }
-$("#auth-finish").onclick = () => endAuth("finish");
-$("#auth-cancel").onclick = () => endAuth("cancel");
+$("#auth-cancel").onclick = cancelActiveAuth;
 function leaveViewer() {
   activeAuth = null; clearTimeout(authTimer); authDialog.close();
   if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = null;

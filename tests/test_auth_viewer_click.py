@@ -50,3 +50,50 @@ def test_consent_wording_and_continue_are_handled():
             await browser.close()
 
     asyncio.run(scenario())
+
+
+def test_viewer_starts_while_deferred_login_assets_are_loading(monkeypatch):
+    monkeypatch.setenv('OPS_BROWSER_EGRESS', 'off')
+
+    async def scenario():
+        script_requested = asyncio.Event()
+        release_script = asyncio.Event()
+        viewer = ViewerBrowser()
+
+        async def launch(_profile):
+            browser = await viewer.playwright.chromium.launch(
+                headless=True,
+                **({} if Path(viewer.playwright.chromium.executable_path).exists() else {'channel': 'chrome'}),
+            )
+
+            async def new_context(**options):
+                context = await browser.new_context(**options)
+
+                async def route_page(route):
+                    if route.request.url.endswith('/deferred.js'):
+                        script_requested.set()
+                        await release_script.wait()
+                        await route.fulfill(content_type='text/javascript', body='window.deferredLoaded = true')
+                    else:
+                        await route.fulfill(content_type='text/html', body='''
+                            <input type="password" value="synthetic-password">
+                            <script defer src="/deferred.js"></script>
+                        ''')
+
+                await context.route('https://auth.example/**', route_page)
+                return context
+
+            return SimpleNamespace(version=browser.version, close=browser.close, new_context=new_context)
+
+        monkeypatch.setattr(viewer, '_launch_browser', launch)
+        try:
+            await asyncio.wait_for(viewer.start('https://auth.example/?state=synthetic-ticket'), timeout=8)
+            await asyncio.wait_for(script_requested.wait(), timeout=3)
+            assert await viewer.page().locator('input').is_visible()
+            assert not await viewer.page().evaluate('Boolean(window.deferredLoaded)')
+            assert await viewer.input({'type': 'click', 'x': 30, 'y': 14}) == {'hit': 'input'}
+        finally:
+            release_script.set()
+            await viewer.close()
+
+    asyncio.run(scenario())

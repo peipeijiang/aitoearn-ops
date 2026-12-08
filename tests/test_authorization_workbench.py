@@ -81,25 +81,25 @@ def test_viewer_opens_immediately_while_starting_and_deduplicates_start(tmp_path
           const firstOpen = openAuth('slow-1', 'secret', 'pending');
           const openedImmediately = document.querySelector('#auth-viewer').open;
           const loadingVisible = !document.querySelector('#auth-loading').hidden;
-          const finishDisabled = document.querySelector('#auth-finish').disabled;
+          const inputDisabled = document.querySelector('#auth-send').disabled;
           document.querySelector('#auth-close').click();
           const closedByX = !document.querySelector('#auth-viewer').open;
           const secondOpen = openAuth('slow-1', 'secret', 'pending');
           releaseStart();
           await Promise.all([firstOpen, secondOpen]);
           const frameShown = !document.querySelector('#auth-frame').hidden;
-          const finishEnabled = !document.querySelector('#auth-finish').disabled;
+          const inputEnabled = !document.querySelector('#auth-send').disabled;
           document.querySelector('#auth-return').click();
-          return {startCalls, openedImmediately, loadingVisible, finishDisabled, closedByX, frameShown, finishEnabled};
+          return {startCalls, openedImmediately, loadingVisible, inputDisabled, closedByX, frameShown, inputEnabled};
         }""")
         assert result == {
             'startCalls': 1,
             'openedImmediately': True,
             'loadingVisible': True,
-            'finishDisabled': True,
+            'inputDisabled': True,
             'closedByX': True,
             'frameShown': True,
-            'finishEnabled': True,
+            'inputEnabled': True,
         }
         browser.close()
 
@@ -328,7 +328,7 @@ def test_delete_undestroyed_prompts_confirm_and_bulk_multiselect_actions(tmp_pat
         browser.close()
 
 
-def test_input_queue_preserves_order_and_finish_waits(tmp_path, monkeypatch):
+def test_input_queue_preserves_order_and_cancel_waits(tmp_path, monkeypatch):
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
     with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client, sync_playwright() as p:
         browser = p.chromium.launch(headless=True, **({} if Path(p.chromium.executable_path).exists() else {'channel': 'chrome'}))
@@ -346,7 +346,7 @@ def test_input_queue_preserves_order_and_finish_waits(tmp_path, monkeypatch):
             // A click now refreshes the frame immediately; frame reads are not
             // part of the input queue and must not appear in the ordering.
             if (url.includes('/viewer/frame')) return new Response('{}', {status: 200});
-            const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/finish') ? 'finish' : 'list';
+            const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/cancel') ? 'cancel' : 'list';
             events.push('start:' + action);
             if (action === 'click') await new Promise(resolve => setTimeout(resolve, 100));
             events.push('end:' + action);
@@ -357,10 +357,10 @@ def test_input_queue_preserves_order_and_finish_waits(tmp_path, monkeypatch):
           authInput({type: 'click', x: 1, y: 2});
           authInput({type: 'text', text: 'abc'});
           authInput({type: 'key', key: 'Enter'});
-          await endAuth('finish');
+          await cancelActiveAuth();
           return events;
         }''')
-        assert events[:8] == ['start:click', 'end:click', 'start:text', 'end:text', 'start:key', 'end:key', 'start:finish', 'end:finish']
+        assert events[:8] == ['start:click', 'end:click', 'start:text', 'end:text', 'start:key', 'end:key', 'start:cancel', 'end:cancel']
         browser.close()
 
 
@@ -380,7 +380,7 @@ def test_input_failure_reports_error_and_queue_recovers(tmp_path, monkeypatch):
           const events = [];
           window.fetch = async (url, options) => {
             if (url.includes('/viewer/frame')) return new Response('{}', {status: 200});
-            const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/finish') ? 'finish' : 'list';
+            const action = url.endsWith('/viewer/input') ? JSON.parse(options.body).type : url.endsWith('/cancel') ? 'cancel' : 'list';
             events.push(action);
             if (action === 'click') throw new Error('input failed');
             return new Response(JSON.stringify(action === 'list' ? {items: []} : {item: {}}), {status: 200, headers: {'Content-Type': 'application/json'}});
@@ -391,9 +391,9 @@ def test_input_failure_reports_error_and_queue_recovers(tmp_path, monkeypatch):
           await authInputQueues.get('test');
           const error = document.querySelector('#auth-viewer-status').textContent;
           authInput({type: 'text', text: 'next'});
-          await endAuth('finish');
+          await cancelActiveAuth();
           return {events, error};
         }""")
         assert result['error'] == 'input failed'
-        assert result['events'][:3] == ['click', 'text', 'finish']
+        assert result['events'][:3] == ['click', 'text', 'cancel']
         browser.close()

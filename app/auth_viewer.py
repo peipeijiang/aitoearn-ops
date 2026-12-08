@@ -15,6 +15,11 @@ from .totp import generate_totp
 
 logger = logging.getLogger(__name__)
 
+
+class AuthorizationNavigationError(RuntimeError):
+    pass
+
+
 _CAPTCHA_SELECTORS = (
     'iframe[src*="captcha"]',
     'iframe[src*="verify"]',
@@ -123,7 +128,7 @@ class ViewerBrowser:
                 egress = await detect_egress(proxy_spec)
             except Exception:  # noqa: BLE001 - never block authorization on a probe
                 logger.debug('egress detection failed', exc_info=True)
-        from playwright.async_api import async_playwright
+        from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError, async_playwright
         self.playwright = await async_playwright().start()
         # Launch arguments do not depend on the exact Chrome build, so a
         # provisional profile is enough here; the real version is read back
@@ -151,7 +156,12 @@ class ViewerBrowser:
             await add_init_script(self.profile.init_script)
         page = await self.context.new_page()
         await self._apply_profile(page, self.profile)
-        await page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        try:
+            await page.goto(url, wait_until='commit', timeout=45_000)
+        except PlaywrightTimeoutError:
+            raise AuthorizationNavigationError('连接授权页面超时，请检查本任务的代理') from None
+        except PlaywrightError:
+            raise AuthorizationNavigationError('无法打开授权页面，请检查本任务的代理') from None
 
     async def _launch_browser(self, profile: BrowserProfile):
         options = {'headless': True, 'args': profile.launch_args()}
@@ -814,14 +824,9 @@ class ViewerBrowser:
         transparent overlay is indistinguishable from one that missed.
         """
         try:
-            return await page.evaluate("""([x, y]) => {
-                const el = document.elementFromPoint(x, y);
-                if (!el) return '';
-                const tag = el.tagName.toLowerCase();
-                const raw = el.innerText || el.value || el.getAttribute('aria-label') || el.id || '';
-                const text = String(raw).trim().replace(/\s+/g, ' ').slice(0, 24);
-                return text ? `${tag}「${text}」` : tag;
-            }""", [x, y])
+            return await page.evaluate(
+                "([x, y]) => document.elementFromPoint(x, y)?.tagName.toLowerCase() ?? ''", [x, y]
+            )
         except Exception:
             return ''
 
@@ -832,6 +837,7 @@ class ViewerBrowser:
             x, y = action.get('x'), action.get('y')
             if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or not (0 <= x < 1024 and 0 <= y < 768):
                 raise ValueError('invalid coordinates')
+            hit = await self._describe_point(page, x, y)
             await page.mouse.move(
                 max(0.0, x - random.uniform(8, 26)),
                 max(0.0, y - random.uniform(4, 14)),
@@ -839,7 +845,7 @@ class ViewerBrowser:
             )
             await asyncio.sleep(random.uniform(0.02, 0.08))
             await page.mouse.click(x, y)
-            return {'hit': await self._describe_point(page, x, y), 'url': getattr(page, 'url', '')}
+            return {'hit': hit}
         elif kind == 'drag':
             points = action.get('points')
             if not isinstance(points, list) or not 2 <= len(points) <= 200:
@@ -863,7 +869,7 @@ class ViewerBrowser:
         elif kind == 'authorize':
             if not await self._click_authorize(page):
                 raise ValueError('未找到可点击的授权按钮（继续 / 授权 / 允许）')
-            return {'hit': '授权按钮', 'url': getattr(page, 'url', '')}
+            return {'hit': '授权按钮'}
         elif kind == 'scroll' and isinstance(action.get('delta'), (int, float)) and abs(action['delta']) <= 1200:
             await self._scroll_by(page, action['delta'])
         elif kind == 'reload':

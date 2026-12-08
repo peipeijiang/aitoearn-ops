@@ -90,8 +90,8 @@ def test_operator_can_use_and_close_isolated_viewer(tmp_path, monkeypatch):
         # hit looks exactly like a successful click.
         clicked = client.post(path + '/viewer/input', headers=headers, json={'type': 'click', 'x': 12, 'y': 34})
         assert clicked.status_code == 200
-        assert clicked.json() == {'ok': True, 'hit': 'button「继续」', 'url': 'https://auth.example/secret'}
-        assert client.post(path + '/finish', headers=headers).json()['item']['status'] == 'awaiting_review'
+        assert clicked.json() == {'ok': True, 'hit': 'button「继续」'}
+        assert client.post(path + '/cancel', headers=headers).json()['item']['status'] == 'canceled'
         assert browser.closed
         assert client.post(path + '/viewer/frame', headers=headers).status_code == 403
 
@@ -259,9 +259,8 @@ def test_finish_checks_the_started_session_but_does_not_guess_account_identity(t
         path = f"/api/authorization-tasks/{created['item']['id']}"
         headers = {'X-Viewer-Capability': created['viewer_capability']}
         assert client.post(path + '/start', headers=headers).status_code == 200
-        assert client.post(path + '/finish', headers=headers).json()['item']['status'] == 'awaiting_review'
+        assert client.post(path + '/finish', headers=headers).json()['item']['status'] == 'waiting'
         assert seen == ['relay-session']
-        assert client.post(path + '/finish', headers=headers).status_code == 403
         assert 'relay-session' not in client.get(path).text
 
 
@@ -277,7 +276,7 @@ def test_late_session_status_cannot_override_cancellation_and_retry(tmp_path, mo
         entered.set()
         while not release.is_set():
             await asyncio.sleep(0.01)
-        return {'status': 'SUCCESS'}
+        return {'sessionId': 'one', 'status': 'completed', 'accountId': 'relay-one'}
     monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
     monkeypatch.setattr(main, 'create_viewer_browser', Browser)
     monkeypatch.setattr(main.client, 'start_account_auth', start)
