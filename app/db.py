@@ -411,9 +411,13 @@ def retry_authorization_task(
 
 
 def set_authorization_review(path: Path, task_id: str, attempt: int, reason: str) -> bool:
+    # The review reason is the terminal verdict.  Clear the in-flight
+    # attention text in the same statement so a finished row never shows
+    # "已完成" next to "正在等待同步" (a failed verdict re-sets its reason
+    # right after this call).
     with connect(path) as conn:
         return bool(conn.execute(
-            "UPDATE authorization_tasks SET review_reason = ? WHERE id = ? AND attempt_count = ? AND status = 'waiting'",
+            "UPDATE authorization_tasks SET review_reason = ?, attention_reason = NULL WHERE id = ? AND attempt_count = ? AND status = 'waiting'",
             (reason, task_id, attempt),
         ).rowcount)
 

@@ -163,6 +163,9 @@ def test_batch_auto_login_respects_concurrency_pins_captcha_and_never_persists_p
         assert items[0]['attention_required'] == 1
         assert '验证码' in (items[0]['attention_reason'] or '')
         assert by_note['顺畅账号1']['status'] == 'completed'
+        # A finished task must not keep the in-flight reason from its binding
+        # poll: the row would read "已完成" while the text says "正在等待同步".
+        assert by_note['顺畅账号1']['attention_reason'] in (None, '')
         assert by_note['排队账号3']['status'] == 'waiting'
 
         # Verify passwords never landed in SQLite.
