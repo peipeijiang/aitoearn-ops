@@ -71,6 +71,21 @@ _ERROR_KEYWORDS = (
     '无法找到该账号',
 )
 
+# TikTok answers a rejected login POST with a page-level error instead of a
+# field error when its risk engine dislikes the request.  The text is the only
+# signal; the form stays filled, so a naive state machine reads this as "still
+# on the login page" and parks the task for a human who can do nothing.
+_TRANSIENT_LOGIN_MARKERS = (
+    'internal server error',
+    'something went wrong',
+    'please try again later',
+    '服务器错误',
+    '服务端错误',
+    '请稍后重试',
+)
+
+_LOGIN_PAGE_ANCHORS = ('forgot password', '忘记密码', 'log in with', '登录')
+
 
 class ViewerBrowser:
     def __init__(self):
@@ -267,6 +282,16 @@ class ViewerBrowser:
             return {'state': 'needs_human', 'reason': '需要输入邮箱或短信验证码，请打开画面手动完成'}
         if any(keyword in lowered for keyword in _ERROR_KEYWORDS):
             return {'state': 'needs_human', 'reason': '登录提示异常（账号、密码或频控），请打开画面处理'}
+        # A rejected login POST keeps the filled form on screen, so only the
+        # error banner separates it from a form nobody has submitted yet.
+        if (
+            any(marker in lowered for marker in _TRANSIENT_LOGIN_MARKERS)
+            and any(anchor in lowered for anchor in _LOGIN_PAGE_ANCHORS)
+        ):
+            return {
+                'state': 'transient',
+                'reason': 'TikTok 拒绝本次登录（服务端错误），多为出口或设备风控，可换节点后重试',
+            }
         has_password_input = (await self._find_real_password_input(page, timeout=200)) is not None
         if not has_password_input:
             for label in ('Authorize', 'Allow', '授权', '继续授权'):
@@ -792,6 +817,8 @@ class ViewerBrowser:
         for _ in range(12):
             await asyncio.sleep(1.0)
             state = await self.inspect_auth_state(check_code_challenge=True)
+            if state['state'] == 'transient':
+                return state
             if state['state'] == 'needs_human':
                 otp_input = await self._find_otp_input(page)
                 if otp_input is None and two_factor_secret and await self._page_supports_totp(page):

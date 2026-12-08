@@ -23,6 +23,7 @@ CREATE TABLE authorization_tasks (
     review_reason TEXT,
     attention_required INTEGER NOT NULL DEFAULT 0,
     attention_reason TEXT,
+    reason_code TEXT,
     auto_stage TEXT NOT NULL DEFAULT 'manual',
     proxy_label TEXT NOT NULL DEFAULT ''
 )
@@ -133,6 +134,8 @@ def init_db(path: Path) -> None:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attention_required INTEGER NOT NULL DEFAULT 0")
         if "attention_reason" not in auth_columns:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN attention_reason TEXT")
+        if "reason_code" not in auth_columns:
+            conn.execute("ALTER TABLE authorization_tasks ADD COLUMN reason_code TEXT")
         if "auto_stage" not in auth_columns:
             conn.execute("ALTER TABLE authorization_tasks ADD COLUMN auto_stage TEXT NOT NULL DEFAULT 'manual'")
         if "proxy_label" not in auth_columns:
@@ -367,6 +370,7 @@ def update_authorization_attention(
     auto_stage: Any = _UNSET,
     attention_required: Any = _UNSET,
     attention_reason: Any = _UNSET,
+    reason_code: Any = _UNSET,
 ) -> dict[str, Any] | None:
     updates: list[str] = []
     params: list[Any] = []
@@ -379,6 +383,9 @@ def update_authorization_attention(
     if attention_reason is not _UNSET:
         updates.append("attention_reason = ?")
         params.append(attention_reason)
+    if reason_code is not _UNSET:
+        updates.append("reason_code = ?")
+        params.append(reason_code)
     if updates:
         with connect(path) as conn:
             conn.execute(

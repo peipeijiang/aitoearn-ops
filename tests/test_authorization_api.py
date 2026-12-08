@@ -26,8 +26,11 @@ def test_authorization_task_is_visible_after_restart(tmp_path, monkeypatch):
     with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
         establish_session(client)
         task["status"] = "expired"
-        assert client.get("/api/authorization-tasks").json()["items"] == [task]
-        assert client.get(f"/api/authorization-tasks/{task['id']}").json()["item"] == task
+        stable = {k: v for k, v in task.items() if k not in ("outcome", "human_seconds_left")}
+        listed = {k: v for k, v in client.get("/api/authorization-tasks").json()["items"][0].items() if k not in ("outcome", "human_seconds_left")}
+        assert listed == stable
+        single = {k: v for k, v in client.get(f"/api/authorization-tasks/{task['id']}").json()["item"].items() if k not in ("outcome", "human_seconds_left")}
+        assert single == stable
         assert client.get("/api/authorization-tasks/missing").status_code == 404
 
 

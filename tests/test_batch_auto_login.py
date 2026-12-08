@@ -915,7 +915,9 @@ def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch)
         while time.time() < deadline and len(started) < 2:
             time.sleep(0.1)
         assert started == ['h1@example.com', 'h2@example.com']
+        assert main.viewer_sessions[first]['slot_released'] is True
         listing = client.get('/api/authorization-tasks').json()['items']
-        released = {i['id']: i for i in listing}[first]
-        assert released['status'] == 'expired'
-        assert '让出并发槽位' in (released['attention_reason'] or '')
+        parked = {i['id']: i for i in listing}[first]
+        assert parked['status'] == 'waiting'
+        assert '保留' in (parked['attention_reason'] or '')
+        assert parked['outcome']['label'] == '待你处理'
