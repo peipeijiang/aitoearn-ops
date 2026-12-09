@@ -71,6 +71,8 @@ _ERROR_KEYWORDS = (
     '无法找到该账号',
 )
 
+_PROVIDER_ERROR_KEYWORDS = ('internal server error', '服务器错误', '服务端错误')
+
 
 class ViewerBrowser:
     def __init__(self):
@@ -234,44 +236,49 @@ class ViewerBrowser:
         except Exception:
             body_text = ''
         lowered = body_text.lower()
-        # Read the page text BEFORE looking for captcha iframes.  TikTok's
-        # consent page can keep a hidden verification iframe / stale
-        # "2-step verification" node in the DOM; checking it first pins a
-        # completed consent screen as needs_human.
-        if any(keyword in lowered for keyword in (
+        visible_captcha = tuple(f'{selector}:visible' for selector in _CAPTCHA_SELECTORS)
+        if await self._find_first_visible(page, visible_captcha, timeout=200) is not None:
+            return {'state': 'needs_human', 'reason': '检测到验证码或安全验证，请打开画面手动完成'}
+
+        consent = any(keyword in lowered for keyword in (
             'wants to access your', 'would like to access', 'would like to:',
             'access your tiktok account', '授权访问', '想要访问你的', '希望访问你的',
             '希望访问您', '请求访问',
-        )):
+        ))
+        verification_text = any(keyword in lowered for keyword in _CAPTCHA_KEYWORDS)
+        code_text = check_code_challenge and any(keyword in lowered for keyword in _POST_SUBMIT_CODE_KEYWORDS)
+        verification_prompt = verification_text or code_text
+        has_password_input = (await self._find_real_password_input(page, timeout=200)) is not None
+        location = urlsplit(url)
+        tiktok_oauth = (
+            location.scheme == 'https'
+            and location.hostname in {'tiktok.com', 'www.tiktok.com'}
+            and location.path.rstrip('/') in {'/v2/auth/authorize', '/auth/authorize'}
+        )
+        if not consent and not has_password_input and (not verification_prompt or tiktok_oauth):
+            labels = ('Authorize', '授权', '继续授权') if verification_prompt else ('Authorize', 'Allow', '授权', '继续授权')
+            for label in labels:
+                try:
+                    btn = page.get_by_role('button', name=label, exact=verification_prompt).filter(visible=True).first
+                    if await btn.is_visible(timeout=200) and await btn.is_enabled(timeout=200):
+                        consent = True
+                        break
+                except Exception:
+                    continue
+        if consent:
+            if await self._find_otp_input(page) is not None:
+                return {'state': 'needs_human', 'reason': '检测到验证码或二次验证，请打开画面手动完成'}
             return {'state': 'authorize', 'reason': '已进入授权确认页'}
-        for selector in _CAPTCHA_SELECTORS:
-            try:
-                if await page.locator(selector).first.is_visible(timeout=200):
-                    return {'state': 'needs_human', 'reason': '检测到验证码或安全验证，请打开画面手动完成'}
-            except Exception:
-                continue
-        if any(keyword in lowered for keyword in _CAPTCHA_KEYWORDS):
+        if verification_text:
             return {'state': 'needs_human', 'reason': '检测到验证码或二次验证，请打开画面手动完成'}
-        if check_code_challenge and any(keyword in lowered for keyword in _POST_SUBMIT_CODE_KEYWORDS):
+        if code_text:
             return {'state': 'needs_human', 'reason': '需要输入邮箱或短信验证码，请打开画面手动完成'}
         if any(keyword in lowered for keyword in _ERROR_KEYWORDS):
             return {'state': 'needs_human', 'reason': '登录提示异常（账号、密码或频控），请打开画面处理'}
-        has_password_input = (await self._find_real_password_input(page, timeout=200)) is not None
-        if not has_password_input:
-            for label in ('Authorize', 'Allow', '授权', '继续授权'):
-                try:
-                    btn = page.get_by_role('button', name=label).first
-                    if await btn.is_visible(timeout=200):
-                        return {'state': 'authorize', 'reason': '已进入授权确认页'}
-                except Exception:
-                    continue
-            if any(keyword in lowered for keyword in (
-                'wants to access your', 'would like to access', 'access your tiktok account',
-                '授权访问', '想要访问你的', '请求访问',
-            )):
-                return {'state': 'authorize', 'reason': '已进入授权确认页'}
-            if 'tiktok.com' not in url and ('relay' in url or 'callback' in url or 'aitoearn' in url):
-                return {'state': 'syncing', 'reason': '授权页面已跳转，正在同步状态…'}
+        if check_code_challenge and has_password_input and any(keyword in lowered for keyword in _PROVIDER_ERROR_KEYWORDS):
+            return {'state': 'provider_error', 'reason': 'TikTok 登录服务返回错误，请打开画面查看，稍后重试'}
+        if not has_password_input and 'tiktok.com' not in url and ('relay' in url or 'callback' in url or 'aitoearn' in url):
+            return {'state': 'syncing', 'reason': '授权页面已跳转，正在同步状态…'}
         return {'state': 'login_form', 'reason': ''}
 
     async def _click_locator(self, loc) -> bool:
@@ -463,13 +470,9 @@ class ViewerBrowser:
         )
         for selector in selectors:
             try:
-                loc = page.locator(selector).first
-                if not await loc.is_visible(timeout=180):
-                    continue
-                input_type = ((await loc.get_attribute('type')) or '').lower()
-                if input_type in {'password', 'hidden'}:
-                    continue
-                return loc
+                loc = page.locator(f'{selector}:visible:not([type="password" i]):not([type="hidden" i])').first
+                if await loc.is_visible(timeout=180):
+                    return loc
             except Exception:
                 continue
         return None
@@ -638,7 +641,7 @@ class ViewerBrowser:
         for _ in range(10):
             await asyncio.sleep(1.0)
             after = await self.inspect_auth_state(check_code_challenge=True)
-            if after['state'] in {'syncing', 'needs_human'}:
+            if after['state'] in {'syncing', 'needs_human', 'provider_error'}:
                 return after
             if after['state'] != 'authorize':
                 break
@@ -781,6 +784,8 @@ class ViewerBrowser:
         for _ in range(12):
             await asyncio.sleep(1.0)
             state = await self.inspect_auth_state(check_code_challenge=True)
+            if state['state'] == 'provider_error':
+                return state
             if state['state'] == 'needs_human':
                 otp_input = await self._find_otp_input(page)
                 if otp_input is None and two_factor_secret and await self._page_supports_totp(page):
