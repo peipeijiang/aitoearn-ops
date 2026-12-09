@@ -153,24 +153,43 @@ function relayLabel(network) {
   return network?.relay_mode === "default" ? "默认中转" : "直连";
 }
 
+function countryOf(net, key) {
+  const name = String(net?.[key + "_name"] || "").trim();
+  if (name) return name;
+  return String(net?.[key] || "").trim().toUpperCase();
+}
+
+function withCountry(text, country) {
+  return country ? country + " · " + text : text;
+}
+
 function netExitText(network, proxy) {
   const net = network && typeof network === "object" ? network : {};
   const label = String(net.exit_label || "").trim();
+  const country = countryOf(net, "exit_country");
   const raw = typeof net.exit === "string" ? net.exit
     : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
   if (net.exit_kind === "pinned") {
-    if (raw) return label ? label + " · " + exitLabel(raw) : exitLabel(raw);
+    if (raw) return withCountry(exitLabel(raw), country);
     return label || "批量登录绑定";
   }
-  if (raw) return net.exit_kind === "system" ? label ? "系统代理 · " + label : exitLabel(raw) : exitLabel(raw);
-  if (label) return label;
+  if (raw) return withCountry(exitLabel(raw), country);
+  if (label) return withCountry(label, country);
   return networkLabel(proxy);
+}
+
+function relayText(net) {
+  const label = relayLabel(net);
+  const ip = String(net?.relay_ip || "").trim();
+  const country = countryOf(net, "relay_country");
+  if (!ip) return label;
+  return label + " · " + ip + (country ? " · " + country : "");
 }
 
 function netTail(space, network) {
   const net = network && typeof network === "object" ? network : {};
-  if (net.relay_mode === "pinned") return '<span class="net-chip relay">来源 <b>批量登录绑定</b></span>';
-  return '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(net)) + "</b></span>";
+  const title = net.relay_ip ? ' title="' + escapeHtml("中转 " + relayLabel(net)) + '"' : "";
+  return '<span class="net-chip relay"' + title + ">中转 <b>" + escapeHtml(relayText(net)) + "</b></span>";
 }
 
 function networkChips(space) {
@@ -243,8 +262,7 @@ function renderSpaceCard(space) {
     + '<div class="meta"><span>登录</span><span class="login-at"></span>'
     + '<span>容器</span><span class="mono container"></span></div>'
     + '<div class="net"><span class="tag blue">出口 <b>' + escapeHtml(exit || "—") + "</b></span>"
-    + (net.relay_mode === "pinned" ? '<span class="tag slate">来源 批量登录绑定</span>'
-      : '<span class="tag slate">中转 ' + escapeHtml(relayLabel(net)) + "</span>") + "</div>"
+    + '<span class="tag slate">中转 ' + escapeHtml(relayText(net)) + "</span></div>"
     + '<div class="tags">' + tags.join("") + "</div>"
     + sparkBars(stat)
     + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
@@ -386,10 +404,11 @@ function statTiles(payload) {
 function exitText(row) {
   const label = String(row?.exit_label || "").trim();
   const exit = String(row?.exit || "").trim();
-  if (row?.exit_kind === "pinned") return exit ? (label ? label + " · " + exitLabel(exit) : exitLabel(exit)) : label || "批量登录绑定";
-  if (!exit) return label || "直连";
-  if (!exit.includes(".") && !exit.includes("[")) return label || "系统代理";
-  return exitLabel(exit);
+  const country = countryOf(row, "exit_country");
+  const relay = row?.relay_ip ? "中转 " + relayText(row) : "";
+  const head = exit && (exit.includes(".") || exit.includes("[")) ? withCountry(exitLabel(exit), country) : (label || "直连");
+  const text = label && exit && head !== label ? label + " · " + head : head;
+  return relay ? text + "（" + relay + "）" : text;
 }
 
 function statsTable(rows) {
@@ -575,16 +594,106 @@ function renderProxySummary() {
   pill.dataset.status = latency.status;
 }
 
-function renderProxyNodes(selectedId = "") {
+function renderProxyNodes(selectedId = "", keepLabel = "") {
   const fields = workspaceForm.elements;
   const nodes = (state.workspaceDialog.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
-  options(fields.proxy_id, [["", "请选择节点"], ...nodes.map((item) => {
+  const rows = nodes.map((item) => {
     const { label, status } = proxyLatency(item);
     return [item.id, status ? item.name + " · " + label : item.name];
-  })], selectedId);
+  });
+  options(fields.proxy_id, [[keepLabel ? "" : "", keepLabel || "请选择节点"], ...rows], selectedId);
   if (fields.proxy_id.selectedIndex < 0) fields.proxy_id.selectedIndex = 0;
-  fields.proxy_id.disabled = !nodes.length;
+  fields.proxy_id.disabled = !nodes.length && !keepLabel;
   renderProxySummary();
+}
+
+function renderSubscriptionList(profiles = []) {
+  const host = $("#subscription-list");
+  const items = profiles.filter((profile) => profile && profile.id && profile.kind !== "batch");
+  host.replaceChildren(...items.map((profile) => {
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "sub-name";
+    name.textContent = profile.name || profile.id;
+    const count = document.createElement("span");
+    count.className = "sub-count";
+    count.textContent = Number.isFinite(profile.node_count) ? profile.node_count + " 个节点" : "";
+    const sync = document.createElement("button");
+    sync.type = "button";
+    sync.className = "quiet-button";
+    sync.textContent = "同步";
+    sync.onclick = () => refreshSubscription(profile.id, sync);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "quiet-button";
+    remove.textContent = "删除";
+    remove.onclick = () => deleteSubscription(profile.id, remove);
+    row.append(name, count, sync, remove);
+    return row;
+  }));
+}
+
+async function reloadProxies() {
+  const catalog = await api("/proxies");
+  const draft = state.workspaceDialog;
+  draft.proxies = catalog.proxies || [];
+  renderSubscriptionList(catalog.profiles || []);
+  return catalog;
+}
+
+async function refreshSubscription(profileId, button) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "同步中…";
+  try {
+    const result = await api("/proxy-profiles/" + encodeURIComponent(profileId) + "/sync", "POST");
+    renderSubscriptionList(result.profiles || []);
+    await updateProxyFields();
+  } catch (error) {
+    notice($("#workspace-proxy-note"), error.message || "同步失败。");
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+async function deleteSubscription(profileId, button) {
+  if (!window.confirm("删除这份订阅？使用它的工作区会失去这个出口。")) return;
+  button.disabled = true;
+  try {
+    const result = await api("/proxy-profiles/" + encodeURIComponent(profileId), "DELETE");
+    renderSubscriptionList(result.profiles || []);
+    await updateProxyFields();
+  } catch (error) {
+    notice($("#workspace-proxy-note"), error.message || "删除失败。");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function saveSubscription(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const error = $("#subscription-error");
+  const submit = $("button[type=submit]", form);
+  const url = form.elements.sub_url.value.trim();
+  const name = form.elements.sub_name.value.trim();
+  notice(error);
+  if (!url) { notice(error, "请填写订阅链接。"); return; }
+  submit.disabled = true;
+  submit.textContent = "保存中…";
+  try {
+    const result = await api("/proxy-profiles/subscription", "POST", { name, url, route_mode: "all_proxy" });
+    renderSubscriptionList(result.profiles || []);
+    form.reset();
+    form.hidden = true;
+    await updateProxyFields();
+  } catch (failure) {
+    notice(error, failure.message || "订阅保存失败，请检查链接是否可访问。");
+  } finally {
+    submit.disabled = false;
+    submit.textContent = "保存订阅";
+  }
 }
 
 async function updateProxyFields() {
@@ -594,7 +703,7 @@ async function updateProxyFields() {
   $("#system-proxy-fields").hidden = type !== "proxy";
   $("#external-proxy-fields").hidden = type !== "external";
   fields.server.required = type === "external" && !draft.keepExternal;
-  fields.proxy_id.required = type === "proxy";
+  fields.proxy_id.required = type === "proxy" && !draft.pinned;
   fields.proxy_id.disabled = type !== "proxy";
   if (type !== "proxy") return;
   const revision = (draft.proxyRevision || 0) + 1;
@@ -615,6 +724,7 @@ async function updateProxyFields() {
     if (!stillOpen()) return;
     const { proxies, warning } = catalog;
     draft.proxies = proxies;
+    renderSubscriptionList(catalog.profiles || []);
     for (const proxy of proxies) {
       const measured = draft.testResults.get(proxy.id)?.delay;
       if (measured) proxy.delay_ms = measured;
@@ -624,9 +734,10 @@ async function updateProxyFields() {
     const initial = node ? proxySource(node) : sources.find((group) => group.id === previousSource)?.id || sources[0]?.id;
     options(fields.proxy_source, sources.map((group) => [group.id, proxyGroupLabel(group) + "（" + group.nodes.length + "）"]), initial);
     $("#system-proxy-options").hidden = !proxies.length;
-    renderProxyNodes(node?.id);
+    const keepLabel = draft.pinned ? "保持批量登录绑定 · " + draft.pinnedLabel : "";
+    renderProxyNodes(node?.id, keepLabel);
     notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换网络类型。"
-      : !proxies.length ? "暂无可用节点。请检查 Ops 账号批量登录的订阅，或配置外部代理。"
+      : !proxies.length ? "暂无可用节点。先在上面添加一份订阅，或改用外部代理。"
       : warning ? "部分管理员配置的代理无法读取，请检查配置。" : "");
   } catch {
     if (!stillOpen()) return;
@@ -667,9 +778,10 @@ function openWorkspace(space = null, mode = null) {
   // A batch-login exit is an external proxy we do not hand-edit: show it in the
   // 外部代理 panel so the panel never contradicts what the row actually dials.
   const pinned = existing?.type === "pinned";
-  const type = pinned ? "external" : existing?.type || (existing?.server ? "external" : "none");
+  const type = pinned ? "proxy" : existing?.type || (existing?.server ? "external" : "none");
   state.workspaceDialog = {
     space, mode, keepExternal: type === "external", pinned,
+    pinnedLabel: space?.network?.exit_label || space?.network?.exit || "批量登录绑定",
     pinnedServer: pinned ? existing?.server || "" : "",
     pinnedRelay: pinned ? existing?.relay || null : null,
     hadRelay: type === "external" && Boolean(existing?.relay?.server),
@@ -688,13 +800,11 @@ function openWorkspace(space = null, mode = null) {
   fields.proxy_type.value = type;
   // Show the saved proxy instead of an empty box: an operator editing a
   // workspace must see the address it actually dials.
-  fields.server.value = type === "external"
-    ? (pinned ? "http://" + existing.server : existing?.server || "") : "";
+  fields.server.value = type === "external" && !pinned ? existing?.server || "" : "";
   fields.username.value = type === "external" ? existing?.username || "" : "";
   fields.password.value = "";
   fields.password.placeholder = type === "external" && existing?.has_password ? "已保存，留空表示不修改" : "";
-  fields.relay_server.value = type === "external"
-    ? (pinned ? "http://" + existing.server : existing?.relay?.server || "") : "";
+  fields.relay_server.value = type === "external" && !pinned ? existing?.relay?.server || "" : "";
   fields.relay_username.value = type === "external" ? existing?.relay?.username || "" : "";
   fields.relay_password.value = "";
   fields.relay_password.placeholder = type === "external" && existing?.relay?.has_password ? "已保存，留空表示不修改" : "";
@@ -702,8 +812,10 @@ function openWorkspace(space = null, mode = null) {
   fields.proxy_source.replaceChildren();
   $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
   $("#external-proxy-note").textContent = type !== "external" ? ""
-    : pinned ? "这个出口由批量登录按行分配，和登录会话绑定。改这里只影响下次启动，账号再登录时会被重新分配。"
     : "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。";
+  $("#system-proxy-lead").textContent = pinned
+    ? "当前出口由批量登录分配：" + draft.pinnedLabel + "。不改动就保持原样；想换成就近的订阅节点，直接选一个即可。"
+    : "与 Ops 批量登录共用节点目录。每个工作区单独选择出口。";
   $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
   notice($(".form-error", workspaceForm));
   $("#workspace-dialog").showModal();
@@ -744,15 +856,14 @@ function workspacePayload() {
   if (fields.timeout_minutes.value !== "") payload.timeout_seconds = Number(fields.timeout_minutes.value) * 60;
   if (!payload.name) throw new Error("请输入工作区名称。");
   const type = fields.proxy_type.value;
-  const pinnedUntouched = draft.pinned && type === "external"
-    && fields.server.value.trim() === "http://" + draft.pinnedServer
-    && !fields.username.value && !fields.password.value
-    && fields.relay_server.value.trim() === "http://" + draft.pinnedServer;
-  if (pinnedUntouched) payload.proxy = { type: "pinned" };
-  else if (type === "none") payload.proxy = { type };
+  if (type === "none") payload.proxy = { type };
   if (type === "proxy") {
-    if (fields.proxy_id.disabled || !fields.proxy_id.value) throw new Error("请选择可用的代理节点。");
-    payload.proxy = { type, id: fields.proxy_id.value };
+    if (!fields.proxy_id.value) {
+      if (draft.pinned) payload.proxy = { type: "pinned" };
+      else throw new Error("请选择可用的代理节点。");
+    } else {
+      payload.proxy = { type, id: fields.proxy_id.value };
+    }
   }
   const server = fields.server.value.trim();
   const relayServer = fields.relay_server.value.trim();

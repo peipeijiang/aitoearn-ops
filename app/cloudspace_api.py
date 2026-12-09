@@ -1,6 +1,7 @@
 """Authenticated workspace, remote browser and script endpoints."""
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any, Literal
@@ -10,7 +11,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field
 from playwright.async_api import Error as BrowserError
 
-from app import cloud_browser, cloudspace, rpa_schema
+from app import cloud_browser, cloudspace, geoip, rpa_schema
 from app.automations import platform_of, runnable
 from app.cloud_access import require_cloud_operator
 from app.cloud_network import (
@@ -157,9 +158,48 @@ def _route_error(exc: ProxyRouteError) -> HTTPException:
     return HTTPException(exc.status_code, {"code": exc.code, "message": str(exc)})
 
 
+_GEO_SLOTS = asyncio.Semaphore(4)
+
+
+async def _country_of(host: str) -> dict[str, Any] | None:
+    async with _GEO_SLOTS:
+        return await geoip.locate(_paths()[0], host)
+
+
+async def _attach_countries(spaces: list[dict[str, Any]]) -> None:
+    """Add country to the exit and relay hops, so a card reads `SG · 23.177.152.31`."""
+    jobs: list[tuple[dict[str, Any], str, str]] = []
+    for space in spaces:
+        network = space.get("network")
+        if not isinstance(network, dict):
+            continue
+        exit_value = str(network.get("exit") or "").split("/")[0]
+        host = exit_value.rsplit(":", 1)[0] if exit_value.count(":") == 1 else exit_value
+        if host:
+            jobs.append((network, "exit", host))
+        relay_host = str(network.get("relay_host") or "")
+        if relay_host:
+            jobs.append((network, "relay", relay_host))
+    if not jobs:
+        return
+    found = await asyncio.gather(*(_country_of(host) for _, _, host in jobs))
+    for (network, kind, _host), result in zip(jobs, found):
+        if not isinstance(result, dict):
+            continue
+        if kind == "exit":
+            network["exit_country"] = result.get("country_code") or ""
+            network["exit_country_name"] = result.get("country") or ""
+        else:
+            network["relay_ip"] = result.get("address") or ""
+            network["relay_country"] = result.get("country_code") or ""
+            network["relay_country_name"] = result.get("country") or ""
+
+
 @router.get("")
-def list_workspaces() -> dict[str, Any]:
-    return {"spaces": [_public(space) for space in cloudspace.list_spaces(_paths()[0])]}
+async def list_workspaces() -> dict[str, Any]:
+    spaces = [_public(space) for space in cloudspace.list_spaces(_paths()[0])]
+    await _attach_countries(spaces)
+    return {"spaces": spaces}
 
 
 @router.post("", status_code=201)
@@ -168,13 +208,32 @@ def create_workspace(body: SpaceIn) -> dict[str, Any]:
 
 
 @router.get("/stats")
-def workspace_stats(
+async def workspace_stats(
     response: Response,
     window: Literal["today", "7d", "30d"] = "7d",
     platform: Literal["tiktok", "facebook"] | None = None,
 ) -> dict[str, Any]:
     response.headers.update(NO_CACHE)
-    return cloudspace.space_stats(_paths()[0], window=window, platform=platform)
+    stats = cloudspace.space_stats(_paths()[0], window=window, platform=platform)
+    await _attach_row_countries(stats.get("rows") or [])
+    return stats
+
+
+async def _attach_row_countries(rows: list[dict[str, Any]]) -> None:
+    """Put the country on each table row's exit, same lookup as the cards."""
+    jobs: list[tuple[dict[str, Any], str]] = []
+    for row in rows:
+        exit_value = str(row.get("exit") or "").split("/")[0]
+        host = exit_value.rsplit(":", 1)[0] if exit_value.count(":") == 1 else exit_value
+        if host and row.get("exit_country") is None:
+            jobs.append((row, host))
+    if not jobs:
+        return
+    found = await asyncio.gather(*(_country_of(host) for _, host in jobs))
+    for (row, _host), result in zip(jobs, found):
+        if isinstance(result, dict):
+            row["exit_country"] = result.get("country_code") or ""
+            row["exit_country_name"] = result.get("country") or ""
 
 
 @router.get("/{space_id}")

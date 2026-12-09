@@ -138,6 +138,20 @@
 #workspace-proxy-note, #workspace-proxy-test-result { margin: 8px 0 0; overflow-wrap: anywhere; }
 #workspace-proxy-test-result[data-failed="true"] { color: var(--red); }
 .workspace-save-note { margin-right: auto; align-self: center; font-size: 12px; }
+.subscription-block { border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; margin-bottom: 10px; background: var(--surface-raised); }
+.subscription-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.subscription-head strong { font-size: 13px; margin-right: 6px; }
+.subscription-head .muted { font-size: 12px; }
+.subscription-head button { flex: none; }
+#subscription-form { margin-top: 9px; }
+.subscription-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.subscription-actions .form-error { margin: 0 auto 0 0; }
+.subscription-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.subscription-list:empty { display: none; }
+.subscription-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.subscription-list .sub-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.subscription-list .sub-count { flex: none; color: var(--muted, #667085); font-variant-numeric: tabular-nums; }
+.subscription-list button { flex: none; padding: 2px 8px; font-size: 12px; }
 .selected-proxy { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .proxy-group { min-width: 0; margin: 14px 0 0; }
 .proxy-group h3 { margin: 0 0 5px; font-size: 13px; overflow-wrap: anywhere; }

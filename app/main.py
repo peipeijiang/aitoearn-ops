@@ -51,6 +51,7 @@ from . import cloudspace, cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
 from . import cloud_access
+from .geoip import init_geo_schema
 from .cloudspace import init_cloud_schema, recover_cloud, shutdown_cloud, scheduler_loop as cloud_scheduler_loop
 from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
 from .cloud_network import resolve_proxy_node
@@ -891,6 +892,7 @@ async def lifespan(_: FastAPI):
     init_db(settings.db_path)
     init_warming_schema(settings.db_path)
     init_cloud_schema(settings.db_path)
+    init_geo_schema(settings.db_path)
     recover_cloud(settings.db_path)
     cloudspace.backfill_account_handles(settings.db_path, _credential_vault())
     recover_authorization_tasks(settings.db_path)

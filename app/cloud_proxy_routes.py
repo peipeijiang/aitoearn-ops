@@ -210,6 +210,19 @@ def read_routes(root: Path) -> list[Route]:
     return list(routes.values())
 
 
+def node_server(root: Path, name: str) -> str:
+    """Host of a named proxy in the gateway config, or an empty string."""
+    config = _read_object(root / "config.yaml")
+    proxies = config.get("proxies")
+    if not isinstance(proxies, list):
+        return ""
+    for node in proxies:
+        if isinstance(node, dict) and node.get("name") == name:
+            server = node.get("server")
+            return server.strip() if isinstance(server, str) else ""
+    return ""
+
+
 def get_route(route_id: str) -> Route:
     for route in read_routes(settings.proxy_config_dir):
         if route.id == route_id:

@@ -202,6 +202,23 @@
         <div><h3 id="system-proxy-title">Ops 系统代理</h3><p class="muted">与 Ops 批量登录共用节点目录。每个工作区单独选择出口。</p></div>
         <button id="refresh-system-proxies" type="button" class="quiet-button">刷新列表</button>
       </div>
+      <div class="subscription-block">
+        <div class="subscription-head">
+          <div><strong>订阅</strong><span class="muted">clash 订阅里的节点会出现在下面的节点选择里</span></div>
+          <button id="subscription-toggle" type="button" class="quiet-button">＋ 添加</button>
+        </div>
+        <form id="subscription-form" hidden>
+          <div class="field-row">
+            <label class="field">名称<input name="sub_name" type="text" maxlength="60" placeholder="例如 住宅-新加坡" autocomplete="off" /></label>
+            <label class="field">订阅链接<input name="sub_url" type="url" maxlength="600" placeholder="https://example.com/api/v1/client/subscribe?token=…" autocomplete="off" /></label>
+          </div>
+          <div class="subscription-actions">
+            <span id="subscription-error" class="form-error" role="alert" hidden></span>
+            <button type="submit" class="primary-button">保存订阅</button>
+          </div>
+        </form>
+        <ul id="subscription-list" class="subscription-list"></ul>
+      </div>
       <div id="system-proxy-options" class="field-row" hidden>
         <label class="field">订阅来源<select name="proxy_source"></select></label>
         <label class="field">代理节点<select name="proxy_id"></select></label>

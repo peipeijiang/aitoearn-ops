@@ -10,7 +10,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.cloud_proxy_routes import BATCH_ID, PinnedRoute, ProxyRouteError, Route, get_route, read_routes
+from app.cloud_proxy_routes import (
+    BATCH_ID, PinnedRoute, ProxyRouteError, Route, get_route, node_server, read_routes,
+)
 from app.config import settings
 from app.proxy_bridge import parse_proxy_config
 
@@ -391,8 +393,12 @@ def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | No
     if kind == "pinned":
         pin = str((data.get("relay") or {}).get("name") or "").strip()
         label = pin or "外部代理"
-        summary.update({"relay": label, "relay_mode": "pinned", "exit_kind": "pinned",
-                        "exit_label": label})
+        summary.update({"relay": _default_relay_name(), "relay_mode": "pinned",
+                        "exit_kind": "pinned", "exit_label": label})
+        # The hop traffic crosses is the shared relay, not the pinned exit node.
+        hop = node_server(settings.proxy_config_dir, _default_relay_name())
+        if hop and _is_public_host(hop):
+            summary["relay_host"] = hop
         measured = str((egress or {}).get("ip") or "").strip()
         if measured:
             # The pin names the chain; the measured address is what the site sees.
@@ -414,15 +420,21 @@ def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | No
         summary["relay"] = "直连"
         summary["relay_mode"] = "direct"
     elif isinstance(relay, dict) and relay.get("server"):
-        # Never print the relay's real address: an unnamed relay is usually the
-        # local bridge (e.g. 172.18.0.10:7901) and that number means nothing to
-        # an operator while telling anyone with the page where the bridge lives.
+        # The bridge address stays private. The operator's own relay host is
+        # what names the hop, so the card says which country traffic crossed.
         label = str(relay.get("name") or "").strip() or "自定义中转"
         summary["relay"] = label
         summary["relay_mode"] = "custom"
+        hop = urlsplit(relay["server"] if "://" in relay["server"] else "http://" + relay["server"]).hostname
+        # An internal bridge hop stays private; only a routable relay is a country.
+        if hop and _is_public_host(hop):
+            summary["relay_host"] = hop
     else:
         summary["relay"] = f"默认 · {_default_relay_name()}"
         summary["relay_mode"] = "default"
+        hop = node_server(settings.proxy_config_dir, _default_relay_name())
+        if hop and _is_public_host(hop):
+            summary["relay_host"] = hop
     summary.setdefault("exit_kind", "system" if kind == "proxy" else "external")
     if "exit_label" not in summary:
         summary["exit_label"] = summary.get("exit_name") or exit_server or ""

@@ -341,7 +341,8 @@ def test_network_summary_keeps_a_pinned_point_at_its_pin_name(db):
         "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
         "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
     })
-    assert pinned["network"] == {"relay": "SG-Resi-2", "relay_mode": "pinned",
+    # The hop is the shared relay; the pin names the exit the site sees.
+    assert pinned["network"] == {"relay": "SG-Relay", "relay_mode": "pinned",
                                  "exit_kind": "pinned", "exit_label": "SG-Resi-2"}
     serialized = json.dumps(pinned["network"], ensure_ascii=False)
     assert "aitoearn-auth-proxy" not in serialized and "172.18" not in serialized
@@ -378,7 +379,7 @@ def test_pinned_exit_survives_editing_and_is_described_honestly(api, db):
     # to create one because an operator must not fabricate a managed listener.
     space = cloudspace.create_space(db["db"], name="SG-01", proxy=pinned)
     created = api["client"].get(f"/api/cloud-spaces/{space['id']}").json()
-    assert created["network"] == {"relay": "SG-Resi-1", "relay_mode": "pinned",
+    assert created["network"] == {"relay": "SG-Relay", "relay_mode": "pinned",
                                   "exit_kind": "pinned", "exit_label": "SG-Resi-1"}
     assert "aitoearn-auth-proxy" not in json.dumps(created["network"], ensure_ascii=False)
     assert created["proxy"]["type"] == "pinned"
@@ -509,7 +510,7 @@ def test_stats_windows_and_platform_filter(seeded):
     assert [row["name"] for row in facebook["rows"]] == ["FB-01"]
 
 
-def test_api_stats_freezes_contract(api):
+def test_api_stats_freezes_contract(api, monkeypatch):
     space = cloudspace.create_space(api["db"]["db"], name="SG-01", proxy={
         "type": "external", "server": "http://203.166.135.206:443", "username": "u", "password": "p"})
     with connect(api["db"]["db"]) as conn:
@@ -517,6 +518,10 @@ def test_api_stats_freezes_contract(api):
     started = _local_moment(0, 9)
     _insert_run(api["db"]["db"], space["id"], "succeeded", started, 600)
 
+    async def fake_locate(root, host):
+        return {"address": "203.166.135.206", "country_code": "SG", "country": "新加坡"}
+
+    monkeypatch.setattr("app.geoip.locate", fake_locate)
     payload = api["client"].get("/api/cloud-spaces/stats?window=today").json()
     assert payload["window"] == "today"
     assert payload["totals"] == {"accounts": 1, "runs": 1, "seconds": 600, "abnormal": 0}
@@ -526,6 +531,7 @@ def test_api_stats_freezes_contract(api):
         "account_handle": "fqlrxbsadtfw", "exit": "203.166.135.206:443",
         "relay": "默认 · SG-Relay", "relay_mode": "default", "exit_kind": "external",
         "exit_label": "203.166.135.206:443",
+        "exit_country": "SG", "exit_country_name": "新加坡",
         "today": {"runs": 1, "seconds": 600}, "window": {"runs": 1, "seconds": 600},
         "last_run_at": started.isoformat(timespec="seconds"), "daily": [1],
     }
