@@ -54,36 +54,62 @@ def test_consent_wording_and_continue_are_handled():
 
 
 @pytest.mark.parametrize(
-    ('html', 'state'),
+    ('html', 'state', 'url'),
     [
-        pytest.param('<p>2-step verification</p><button>Authorize</button>', 'authorize', id='stale-verification'),
         pytest.param(
-            '<h1>AiToEarn wants to access your account</h1>'
-            '<input autocomplete="one-time-code"><button>Authorize</button>',
+            '<p>2-step verification</p><button>Authorize</button>',
+            'authorize',
+            'https://www.tiktok.com/v2/auth/authorize',
+            id='stale-verification',
+        ),
+        pytest.param(
+            '<p>2-step verification</p><button>Authorize</button>',
             'needs_human',
-            id='active-verification-code',
+            None,
+            id='verification-outside-oauth',
+        ),
+        pytest.param(
+            '<button>Authorize AiToEarn</button>',
+            'authorize',
+            None,
+            id='consent-button-with-app-name',
         ),
         pytest.param(
             '<h1>AiToEarn wants to access your account</h1>'
-            '<div id="captcha-verify-image">Challenge</div><button>Authorize</button>',
+            '<input autocomplete="one-time-code" hidden>'
+            '<input autocomplete="one-time-code"><button>Authorize</button>',
             'needs_human',
-            id='active-captcha',
+            None,
+            id='active-verification-code-after-hidden-duplicate',
+        ),
+        pytest.param(
+            '<h1>AiToEarn wants to access your account</h1>'
+            '<div class="captcha_verify_container" hidden></div>'
+            '<div class="captcha_verify_container">Challenge</div><button>Authorize</button>',
+            'needs_human',
+            None,
+            id='active-captcha-after-hidden-duplicate',
         ),
         pytest.param(
             '<input name="username"><input type="password" style="height:25px">'
             '<div role="alert">Internal server error. Please try again later. Request ID: private-details</div>',
             'provider_error',
+            None,
             id='provider-error-after-submit',
         ),
     ],
 )
-def test_authorization_state_from_visible_controls(html, state):
+def test_authorization_state_from_visible_controls(html, state, url):
     async def scenario():
         async with async_playwright() as p:
             launch = {} if Path(p.chromium.executable_path).exists() else {'channel': 'chrome'}
             browser = await p.chromium.launch(headless=True, **launch)
             page = await browser.new_page()
-            await page.set_content(html)
+            if url:
+                await page.route(url, lambda route: route.fulfill(content_type='text/html', body=html))
+                await page.goto(url)
+            else:
+                await page.set_content(html)
             result = await _browser_for(page).inspect_auth_state(check_code_challenge=True)
             assert result['state'] == state
             if state == 'provider_error':

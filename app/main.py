@@ -788,14 +788,12 @@ async def _release_parked_auto_once() -> int:
         if viewer_sessions.get(task_id) is not session:
             continue
         session["slot_released"] = True
-        minutes = max(1, round(settings.human_hold_seconds / 60))
         update_authorization_attention(
             settings.db_path,
             task_id,
             auto_stage="needs_human",
             attention_required=True,
             reason_code="awaiting_human",
-            attention_reason=f"等你处理，浏览器保留约 {minutes} 分钟，位置还在",
         )
         released += 1
     return released
