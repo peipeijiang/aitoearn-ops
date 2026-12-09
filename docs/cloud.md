@@ -139,3 +139,14 @@ Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38
 修复后实测：`dom-probe` → `key="blob:…", ready=true`；随后 75 秒 / 5 条的 `tiktok-web-warmup` → `succeeded, items_done=5, likes_done=0`。
 
 仍未修复：点赞控件在新 DOM 里既无 `data-e2e*="like"` 也无 `aria-label*="Like"`，且不在主文档可枚举的 `button, [role="button"]` 集合里（23 个按钮无一命中），`reaction` 恒 `unknown`，`likes_done` 因此恒 0。下一步应抓一份完整 DOM 快照定位真实节点，而不是继续猜选择器。
+
+## 网络模型统一：固定出口、系统代理节点、伪节点（2026-12-09）
+
+工作区此前有三种网络，面板只认两种：批量登录写入的 `{"type":"pinned"}`（浏览器直连 `aitoearn-auth-proxy:790N`，中转标签是 `SG-Resi-N`）在编辑对话框里被渲染成「默认网络」，保存一次就会把它抹掉。现在 `pinned` 是一等类型：
+
+- `public_workspace` 输出 `{type:"pinned", server:"host:port", has_auth, relay:{name,server}}`，密码不出服务端。
+- 对话框多出「固定出口」卡片，只在编辑这类工作区时出现，只读展示监听地址与中转名；保存时回传 `{type:"pinned"}`，`normalize_proxy` 原样保留旧配置。新工作区不能用这个类型（`ValueError: This fixed exit is created by Ops and cannot be chosen here`）。
+- 卡片现在能显示系统代理节点的真实出口：`network_summary` 对 `batch-…` 路由调 `get_route`，取链首节点的 `server:port` 作为 `exit`，节点名进 `exit_name`，卡片渲染成「出口 host:port / 节点 名字 / 中转 …」三个标签。凭证一律不进 summary。
+- 订阅里的账单行曾作为节点出现（`剩余流量：452.22 GB`、`距离下次重置剩余：26 天`、`套餐到期：2027-07-28`，三条都指向落地机的 anytls）。`read_routes` 现在按 `_PSEUDO_NODE` 名字规则丢弃它们；节点目录从 46 条降到 43 条，剩下的 `勿跑大流量` 是真节点，保留。
+
+验证：`GET /ops/api/cloud-spaces` 里 PROXY-TEST 返回 `exit=sg-fdc.aikunapp.com:6001, exit_name=新加坡1|高速下载|移动优化`；SG-01..05 返回 `exit=aitoearn-auth-proxy:790N, relay=SG-Resi-N`；在 SG-01 对话框点保存后 `proxy.type` 仍是 `pinned`、监听地址未丢。测试 `346 passed, 20 skipped`。

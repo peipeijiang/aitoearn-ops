@@ -197,6 +197,13 @@ def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None
     kind = data.get("type", "external" if data.get("server") else "none")
     if kind == "none":
         return {"type": "none"}
+    if kind == "pinned":
+        # A pinned listener is created by Ops when a batch login provisions this
+        # workspace. It is not editable, but saving the dialog must not erase it.
+        previous = previous or {}
+        if previous.get("type") != "pinned":
+            raise ValueError("This fixed exit is created by Ops and cannot be chosen here")
+        return dict(previous)
     if kind == "proxy":
         ref = data.get("id")
         if not isinstance(ref, str):
@@ -272,6 +279,11 @@ def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
             except ValueError:
                 pass
         network: dict[str, Any] = {"type": kind, "id": ref, "name": name}
+    elif kind == "pinned":
+        network = {"type": "pinned", "server": _host_port(data.get("server")), "has_auth": bool(data.get("username"))}
+        relay = data.get("relay")
+        if isinstance(relay, dict):
+            network["relay"] = {"name": str(relay.get("name") or "").strip() or "固定中转", "server": _host_port(relay.get("server"))}
     elif kind == "external":
         network = {"type": kind, **_public_endpoint(data)}
         relay = data.get("relay")
@@ -330,6 +342,22 @@ def _configured_host_port(ref: Any) -> str:
     return _host_port(config.get("server"))
 
 
+def _route_host_port(ref: Any) -> str:
+    """Resolve a batch-login route to `host:port`, credentials stripped."""
+    if not is_batch_route(ref):
+        return ""
+    try:
+        route = get_route(ref)
+    except ProxyRouteError:
+        return ""
+    node = route.nodes[0] if route.nodes else {}
+    host, port = node.get("server"), node.get("port")
+    if not isinstance(host, str) or not host or not isinstance(port, int):
+        return ""
+    host_fmt = f"[{host}]" if ":" in host else host
+    return f"{host_fmt}:{port}"
+
+
 def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
     """Describe a workspace network for its card: exit host:port plus a relay label."""
     data = proxy if isinstance(proxy, dict) else {}
@@ -337,9 +365,12 @@ def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
     if kind == "none" or not data:
         return {"relay": "直连", "relay_mode": "none"}
     summary: dict[str, Any] = {}
-    exit_server = _configured_host_port(data.get("id")) if kind == "proxy" else _host_port(data.get("server"))
+    exit_server = (_route_host_port(data.get("id")) or _configured_host_port(data.get("id"))) \
+        if kind == "proxy" else _host_port(data.get("server"))
     if exit_server:
         summary["exit"] = exit_server
+    if kind == "proxy" and data.get("name"):
+        summary["exit_name"] = str(data["name"])
     relay = data.get("relay")
     if data.get("relay_mode") == "direct" or (isinstance(relay, dict) and relay.get("mode") == "direct"):
         summary["relay"] = "直连"

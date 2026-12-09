@@ -160,8 +160,11 @@ function networkChips(space) {
   }
   const raw = typeof network.exit === "string" ? network.exit
     : network.exit ? [network.exit.host, network.exit.port].filter(Boolean).join(":") : "";
-  const exit = raw ? '<span class="net-chip exit">出口 <b>' + escapeHtml(exitLabel(raw)) + "</b></span>" : "";
-  return exit + '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(network)) + "</b></span>";
+  const name = String(network.exit_name || "").trim();
+  const title = name ? ' title="' + escapeHtml("节点 " + name) + '"' : "";
+  const exit = raw ? '<span class="net-chip exit"' + title + ">出口 <b>" + escapeHtml(exitLabel(raw)) + "</b></span>" : "";
+  const node = name ? '<span class="net-chip node">节点 <b>' + escapeHtml(name) + "</b></span>" : "";
+  return exit + node + '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(network)) + "</b></span>";
 }
 
 const lifecycleAction = (space) => ({ running: "stop", stopped: "start", failed: "start" })[space?.status];
@@ -539,6 +542,15 @@ async function updateProxyFields() {
   const type = fields.proxy_type.value;
   $("#system-proxy-fields").hidden = type !== "proxy";
   $("#external-proxy-fields").hidden = type !== "external";
+  $("#pinned-proxy-fields").hidden = type !== "pinned";
+  if (type === "pinned") {
+    const pinned = draft.space?.proxy;
+    $("#pinned-exit").textContent = pinned?.server || "由 Ops 分配";
+    const relay = pinned?.relay;
+    $("#pinned-relay").textContent = relay?.name ? "中转 " + relay.name : "直连";
+    fields.proxy_id.required = false;
+    return;
+  }
   fields.server.required = type === "external" && !draft.keepExternal;
   fields.proxy_id.required = type === "proxy";
   fields.proxy_id.disabled = type !== "proxy";
@@ -626,6 +638,7 @@ function openWorkspace(space = null, mode = null) {
   fields.timeout_minutes.placeholder = fields.timeout_minutes.required ? "" : "当前 " + minutes(space);
   updateDurationPresets();
   fields.proxy_type.value = type;
+  $("#proxy-type-pinned").hidden = type !== "pinned";
   // Show the saved proxy instead of an empty box: an operator editing a
   // workspace must see the address it actually dials.
   fields.server.value = type === "external" ? existing?.server || "" : "";
@@ -657,6 +670,7 @@ function workspacePayload() {
   if (!payload.name) throw new Error("请输入工作区名称。");
   const type = fields.proxy_type.value;
   if (type === "none") payload.proxy = { type };
+  if (type === "pinned") payload.proxy = { type };
   if (type === "proxy") {
     if (fields.proxy_id.disabled || !fields.proxy_id.value) throw new Error("请选择可用的代理节点。");
     payload.proxy = { type, id: fields.proxy_id.value };

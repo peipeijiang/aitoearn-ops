@@ -161,8 +161,18 @@
         <label><input type="radio" name="proxy_type" value="none" checked /><span>默认网络<small>使用服务器出口</small></span></label>
         <label><input type="radio" name="proxy_type" value="proxy" /><span>系统代理<small>从 Ops 节点中选择</small></span></label>
         <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>手动填写 HTTP 代理</small></span></label>
+        <label id="proxy-type-pinned" hidden><input type="radio" name="proxy_type" value="pinned" /><span>固定出口<small>Ops 批量登录托管</small></span></label>
       </div>
     </fieldset>
+    <section id="pinned-proxy-fields" class="system-proxy-panel" hidden>
+      <div class="system-proxy-head">
+        <div><h3>固定出口</h3><p class="muted">Ops 批量登录时按行分配，出口和登录会话绑定，不能在面板里改。</p></div>
+      </div>
+      <div class="system-proxy-summary" style="display:block">
+        <div class="selected-proxy"><strong id="pinned-exit"></strong><span id="pinned-relay" class="latency-pill"></span></div>
+        <p class="muted" style="margin:8px 0 0">要换出口，请改这一行的出口代理后重新登录，或改建一个工作区。</p>
+      </div>
+    </section>
     <section id="system-proxy-fields" class="system-proxy-panel" aria-labelledby="system-proxy-title" hidden>
       <div class="system-proxy-head">
         <div><h3 id="system-proxy-title">Ops 系统代理</h3><p class="muted">与 Ops 批量登录共用节点目录。每个工作区单独选择出口。</p></div>

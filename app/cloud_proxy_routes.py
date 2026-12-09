@@ -25,6 +25,10 @@ _NODE_TYPES = {
     "hysteria2", "wireguard", "tuic", "ssh", "mieru", "anytls", "sudoku",
 }
 _RESERVED = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"}
+# Airport subscriptions inject their billing banner as fake proxies. They dial the
+# same host as the landing node and their names carry quota text, so they read as
+# nodes in a picker while being useless for browsing.
+_PSEUDO_NODE = re.compile(r"剩余流量|距离下次重置|套餐到期|流量重置|官网|过期|优惠")
 _PROVIDER_OVERRIDES = {
     "tfo", "mptcp", "udp", "udp-over-tcp", "up", "down", "dialer-proxy", "skip-cert-verify",
     "interface-name", "routing-mark", "ip-version", "additional-prefix", "additional-suffix",
@@ -195,6 +199,8 @@ def read_routes(root: Path) -> list[Route]:
                     origins.append((provider, _node_map(_provider_nodes(root, definition))))
         for provider, nodes in origins:
             for name, node in nodes.items():
+                if _PSEUDO_NODE.search(name):
+                    continue
                 chain = _static_chain(node, static)
                 if not chain:
                     continue

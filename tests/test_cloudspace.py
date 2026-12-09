@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import cloud_container, cloudspace, cloudspace_api, warming_runner
+from app.cloud_network import normalize_proxy, public_workspace
 from app.cloud_proxy_routes import ProxyRouteError
 from app.credential_vault import CredentialVault
 from app.db import connect
@@ -352,6 +353,45 @@ def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
     assert patched["network"] == {"exit": "198.51.100.7:8000", "relay": "默认 · SG-Relay",
                                   "relay_mode": "default"}
     assert "secret-pass" not in json.dumps(patched, ensure_ascii=False)
+
+
+def test_pinned_exit_survives_editing_and_is_described_honestly(api, db):
+    pinned = {"type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
+              "username": "ops", "password": "bridge-pass",
+              "relay": {"type": "listener", "server": "aitoearn-auth-proxy:7901", "name": "SG-Resi-1"}}
+    # Batch login provisions pinned workspaces directly; the HTTP surface refuses
+    # to create one because an operator must not fabricate a managed listener.
+    space = cloudspace.create_space(db["db"], name="SG-01", proxy=pinned)
+    created = api["client"].get(f"/api/cloud-spaces/{space['id']}").json()
+    assert created["network"] == {"exit": "aitoearn-auth-proxy:7901", "relay": "SG-Resi-1",
+                                  "relay_mode": "custom"}
+    assert created["proxy"]["type"] == "pinned"
+    assert "bridge-pass" not in json.dumps(created, ensure_ascii=False)
+
+    patched = api["client"].patch(
+        f"/api/cloud-spaces/{space['id']}", json={"name": "SG-01b", "proxy": {"type": "pinned"}},
+    ).json()
+    assert patched["name"] == "SG-01b"
+    assert patched["proxy"]["type"] == "pinned"
+    assert patched["network"]["exit"] == "aitoearn-auth-proxy:7901"
+    stored = cloudspace.get_space(db["db"], space["id"])
+    assert stored["proxy"]["server"].endswith(":7901")
+
+    with pytest.raises(ValueError):
+        normalize_proxy({"type": "pinned"})
+
+
+def test_public_workspace_never_leaks_pinned_credentials(db):
+    space = cloudspace.create_space(db["db"], name="SG-01", proxy={
+        "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
+        "username": "ops", "password": "bridge-pass",
+        "relay": {"type": "listener", "server": "aitoearn-auth-proxy:7901", "name": "SG-Resi-1"},
+    })
+    public = public_workspace(space)
+    assert public["proxy"]["type"] == "pinned"
+    assert public["proxy"]["server"] == "aitoearn-auth-proxy:7901"
+    dumped = json.dumps(public, ensure_ascii=False)
+    assert "bridge-pass" not in dumped
 
 
 # --------------------------------------------------------------------------
