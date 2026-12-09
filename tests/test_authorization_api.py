@@ -590,3 +590,56 @@ def test_attach_viewer_refuses_a_different_operator(tmp_path, monkeypatch):
             main.viewer_sessions.pop(task["id"], None)
             main.viewer_capabilities.pop(task["id"], None)
             main.viewer_owners.pop(task["id"], None)
+
+
+def test_attach_viewer_reclaims_a_window_whose_owner_session_is_gone(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        created = client.post("/api/authorization-session")
+        assert created.status_code == 200
+        stale = client.cookies[main.OPERATOR_COOKIE]
+        main.operator_sessions.discard(stale)
+        task_id = "task_reclaim"
+        main.viewer_sessions[task_id] = {"closing": False, "activity": main.time.monotonic()}
+        main.viewer_capabilities[task_id] = "cap-after-restart"
+        main.viewer_owners[task_id] = stale
+        try:
+            fresh = TestClient(main.app, headers={"Origin": "http://testserver"})
+            assert fresh.post("/api/authorization-session").status_code == 200
+            token = fresh.cookies[main.OPERATOR_COOKIE]
+            response = fresh.post(
+                f"/api/authorization-tasks/{task_id}/viewer/attach",
+                headers={"Cookie": f"{main.OPERATOR_COOKIE}={token}"},
+            )
+            assert response.status_code == 200
+            assert response.json()["viewer_capability"] == "cap-after-restart"
+            assert main.viewer_owners[task_id] == token
+        finally:
+            main.viewer_sessions.pop(task_id, None)
+            main.viewer_capabilities.pop(task_id, None)
+            main.viewer_owners.pop(task_id, None)
+
+
+def test_attach_viewer_takes_over_an_idle_owner_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "settings", replace(main.settings, data_dir=tmp_path, public_base_url="http://testserver", viewer_allow_insecure_test=True))
+    with TestClient(main.app, headers={"Origin": "http://testserver"}) as client:
+        establish_session(client)
+        owner = client.cookies[main.OPERATOR_COOKIE]
+        main.viewer_sessions["task_idle"] = {"closing": False, "activity": main.time.monotonic()}
+        main.viewer_capabilities["task_idle"] = "cap-idle"
+        main.viewer_owners["task_idle"] = owner
+        main.operator_seen[owner] = main.time.monotonic() - main.OPERATOR_IDLE_TAKEOVER_SECONDS - 1
+        try:
+            fresh = TestClient(main.app, headers={"Origin": "http://testserver"})
+            assert fresh.post("/api/authorization-session").status_code == 200
+            token = fresh.cookies[main.OPERATOR_COOKIE]
+            response = fresh.post(
+                "/api/authorization-tasks/task_idle/viewer/attach",
+                headers={"Cookie": f"{main.OPERATOR_COOKIE}={token}"},
+            )
+            assert response.status_code == 200
+            assert main.viewer_owners["task_idle"] == token
+        finally:
+            main.viewer_sessions.pop("task_idle", None)
+            main.viewer_capabilities.pop("task_idle", None)
+            main.viewer_owners.pop("task_idle", None)

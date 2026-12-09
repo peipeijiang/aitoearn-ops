@@ -5,7 +5,7 @@ import os
 import random
 import re
 import time
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
 from .browser_profile import BrowserProfile, build_profile
@@ -80,6 +80,11 @@ class ViewerBrowser:
         self.profile: BrowserProfile | None = None
         self._proxy_bridge: LocalProxyBridge | None = None
         self.identity = ''
+        # When set, the browser writes its cookies and storage into this
+        # directory instead of a throwaway profile, so a batch login can hand
+        # a signed-in session to the cloud workspace that owns it.
+        self.profile_dir = ''
+        self._persistent = False
 
     def _resolve_proxy(self, proxy: dict[str, str] | None) -> dict[str, str] | None:
         """Normalize a task proxy or the unified proxy into one shape.
@@ -91,12 +96,18 @@ class ViewerBrowser:
         if proxy is not None:
             if proxy.get('scheme') and proxy.get('host') and proxy.get('port'):
                 return dict(proxy)
-            return parse_proxy_config(
+            parsed = parse_proxy_config(
                 proxy.get('server', ''),
                 proxy.get('username', ''),
                 proxy.get('password', ''),
                 proxy.get('domain_pattern', ''),
             )
+            relay = proxy.get('relay')
+            if parsed is not None and isinstance(relay, dict):
+                # Keep the relay hop so a login uses the same egress chain
+                # as the workspace it signs into.
+                parsed['relay'] = dict(relay)
+            return parsed
         proxy_server = os.getenv('OPS_AUTH_PROXY_SERVER', '').strip()
         if not proxy_server:
             return None
@@ -144,14 +155,12 @@ class ViewerBrowser:
         # from the browser below and used for UA / Client Hints.
         identity = self.identity
         launch_profile = build_profile('', egress=egress, identity=identity)
-        self.browser = await self._launch_browser(launch_profile)
-        self.profile = build_profile(self._browser_version(), egress=egress, identity=identity)
-        context_options = self.profile.context_options()
+        proxy_options: dict[str, Any] = {}
         if proxy_spec is not None:
             if needs_local_bridge(proxy_spec):
                 self._proxy_bridge = LocalProxyBridge(proxy_spec)
                 local_url = await self._proxy_bridge.start()
-                context_options['proxy'] = {'server': local_url}
+                proxy_options['proxy'] = {'server': local_url}
             else:
                 pw_proxy = {'server': proxy_spec['server']}
                 if proxy_spec.get('username') or proxy_spec.get('password'):
@@ -159,8 +168,23 @@ class ViewerBrowser:
                         username=proxy_spec.get('username', ''),
                         password=proxy_spec.get('password', ''),
                     )
-                context_options['proxy'] = pw_proxy
-        self.context = await self.browser.new_context(**context_options)
+                proxy_options['proxy'] = pw_proxy
+        if self.profile_dir:
+            # A persistent profile can only be configured at launch time, so
+            # it starts from the provisional profile and gets the exact UA
+            # from CDP once the browser reports its version.
+            context_options = launch_profile.context_options()
+            context_options.pop('user_agent', None)
+            context_options.update(proxy_options)
+            self.context = await self._launch_persistent(launch_profile, context_options)
+            self.browser = self.context.browser
+            self.profile = build_profile(self._browser_version(), egress=egress, identity=identity)
+        else:
+            self.browser = await self._launch_browser(launch_profile)
+            self.profile = build_profile(self._browser_version(), egress=egress, identity=identity)
+            context_options = self.profile.context_options()
+            context_options.update(proxy_options)
+            self.context = await self.browser.new_context(**context_options)
         add_init_script = getattr(self.context, 'add_init_script', None)
         if add_init_script is not None:
             await add_init_script(self.profile.init_script)
@@ -189,6 +213,20 @@ class ViewerBrowser:
         except Exception:
             logger.info('full chromium channel unavailable; using the default headless build')
             return await self.playwright.chromium.launch(**options)
+
+    async def _launch_persistent(self, profile: BrowserProfile, context_options: dict[str, Any]):
+        options = dict(context_options)
+        options.update({'headless': True, 'args': profile.launch_args()})
+        executable = (os.getenv('OPS_BROWSER_EXECUTABLE_PATH') or '').strip()
+        if executable:
+            return await self.playwright.chromium.launch_persistent_context(
+                self.profile_dir, executable_path=executable, **options)
+        try:
+            return await self.playwright.chromium.launch_persistent_context(
+                self.profile_dir, channel='chromium', **options)
+        except Exception:
+            logger.info('full chromium channel unavailable; using the default headless build')
+            return await self.playwright.chromium.launch_persistent_context(self.profile_dir, **options)
 
     def _browser_version(self) -> str:
         try:
@@ -368,12 +406,23 @@ class ViewerBrowser:
 
     async def _open_password_form(self, page) -> bool:
         """From TikTok's phone tab, switch to the email/username password form."""
-        return await self._click_first_visible(page, (
+        found = await self._click_first_visible(page, (
             'text=/Log in with email or username/i',
             'text=/使用邮箱或用户名登录/',
             '[role="link"]:has-text("Log in with email or username")',
             'text=/Log in with password/i',
             'text=/使用密码登录/',
+        ), timeout=700)
+        if found:
+            return True
+        # The QR-first variant labels the same switch "Use phone / email /
+        # username"; without it the page never exposes a password field.
+        return await self._click_first_visible(page, (
+            'text=/Use phone.*email.*username/i',
+            '[role="link"]:has-text("Use phone / email / username")',
+            'button:has-text("Use phone / email / username")',
+            '[role="button"]:has-text("Use phone / email / username")',
+            'text=/使用手机.*邮箱.*用户名/',
         ), timeout=700)
 
     async def _click_authorize(self, page) -> bool:

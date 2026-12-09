@@ -100,6 +100,7 @@ class CredentialVault:
         password: str,
         explicit_proxy: dict[str, str] | None = None,
         two_factor_secret: str = "",
+        workspace_id: str = "",
     ) -> None:
         if not task_id or not login or not password:
             return
@@ -109,6 +110,7 @@ class CredentialVault:
             "password": password,
             "explicit_proxy": dict(explicit_proxy) if explicit_proxy else None,
             "two_factor_secret": two_factor_secret or "",
+            "workspace_id": workspace_id or "",
         }
         self._write(items)
 
@@ -122,11 +124,13 @@ class CredentialVault:
             return None
         proxy = entry.get("explicit_proxy")
         two_factor_secret = entry.get("two_factor_secret")
+        workspace_id = entry.get("workspace_id")
         return {
             "login": login,
             "password": password,
             "explicit_proxy": dict(proxy) if isinstance(proxy, dict) else None,
             "two_factor_secret": two_factor_secret if isinstance(two_factor_secret, str) else "",
+            "workspace_id": workspace_id if isinstance(workspace_id, str) else "",
         }
 
     def delete(self, task_id: str) -> None:

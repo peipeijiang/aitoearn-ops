@@ -477,12 +477,17 @@ def _space_lock(space_id: str) -> asyncio.Lock:
 SURFACE_FACTORY: Callable[..., Any] | None = None  # tests inject a fake surface here
 
 
+def profile_dir(data_dir: Path, space_id: str) -> Path:
+    """Persistent Chromium profile owned by one workspace."""
+    return Path(data_dir) / "cloud_spaces" / space_id
+
+
 def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
     if SURFACE_FACTORY is not None:
         return SURFACE_FACTORY(space=space, data_dir=data_dir)
     from app.warming_runner import FacebookWarmingSurface, PlaywrightWarmingSurface
 
-    profile = data_dir / "cloud_spaces" / space["id"]
+    profile = profile_dir(data_dir, space["id"])
     network = space.get("proxy") or {}
     # A batch node or external+relay chain gets its Playwright proxy after its private listener is ready.
     deferred = (network.get("type") == "proxy" and is_batch_route(network.get("id"))) or has_external_relay(network)

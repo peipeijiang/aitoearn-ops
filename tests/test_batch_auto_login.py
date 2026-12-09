@@ -925,3 +925,93 @@ def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch)
         assert parked['attention_reason'] == provider_reason
         assert parked['outcome']['label'] == '待你处理'
         assert '保留' in parked['outcome']['sentence']
+
+
+def test_batch_auto_signs_into_the_named_workspace_profile(tmp_path, monkeypatch):
+    from app import cloudspace
+
+    seen = []
+
+    class Browser:
+        def __init__(self):
+            self.identity = ''
+            self.profile_dir = ''
+
+        async def start(self, url, proxy=None):
+            seen.append((self.identity, self.profile_dir))
+
+        async def attempt_auto_login(self, login, password, **kwargs):
+            return {'state': 'needs_human', 'reason': '需要人工处理验证码'}
+
+        async def screenshot(self):
+            return b'frame'
+
+        async def close(self):
+            pass
+
+    async def upstream():
+        return {'url': 'https://auth.example/start', 'sessionId': 'sess-ws'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(main, 'settings', replace(
+        main.settings, data_dir=tmp_path,
+        public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+    cloudspace.init_cloud_schema(main.settings.db_path)
+    space = cloudspace.create_space(main.settings.db_path, name='SG-01')
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post('/api/authorization-tasks/batch-auto', json={'entries': [
+            {'login': 'u1', 'password': 'p1', 'workspace_id': space['id']},
+        ]})
+        assert resp.status_code == 201
+        deadline = time.time() + 5
+        while time.time() < deadline and not seen:
+            time.sleep(0.05)
+        assert seen == [(space['id'], str(tmp_path / 'cloud_spaces' / space['id']))]
+
+
+def test_batch_auto_rejects_running_or_unknown_workspaces(tmp_path, monkeypatch):
+    from app import cloudspace
+
+    monkeypatch.setattr(main, 'settings', replace(
+        main.settings, data_dir=tmp_path,
+        public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    cloudspace.init_cloud_schema(main.settings.db_path)
+    space = cloudspace.create_space(main.settings.db_path, name='SG-02')
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        # Startup recovers leftover spaces back to stopped, so mark it running
+        # once the app is up.
+        with sqlite3.connect(main.settings.db_path) as conn:
+            conn.execute("UPDATE cloud_spaces SET status = 'running' WHERE id = ?", (space['id'],))
+        running = client.post('/api/authorization-tasks/batch-auto', json={'entries': [
+            {'login': 'u1', 'password': 'p1', 'workspace_id': space['id']},
+        ]})
+        assert running.status_code == 409
+        missing = client.post('/api/authorization-tasks/batch-auto', json={'entries': [
+            {'login': 'u1', 'password': 'p1', 'workspace_id': 'ws_0000000000000000'},
+        ]})
+        assert missing.status_code == 422
+
+
+def test_login_proxy_keeps_the_relay_hop():
+    from app.auth_viewer import ViewerBrowser
+
+    parsed = ViewerBrowser()._resolve_proxy({
+        'server': 'http://61.13.170.93:443',
+        'username': 'resi-user',
+        'password': 'resi-pass',
+        'relay': {'server': 'http://10.0.0.9:7906', 'username': 'ops', 'password': 'relay-pass'},
+    })
+    assert parsed is not None
+    assert parsed['relay']['server'] == 'http://10.0.0.9:7906'
+
+    plain = ViewerBrowser()._resolve_proxy({'server': 'http://61.13.170.93:443'})
+    assert plain is not None and 'relay' not in plain

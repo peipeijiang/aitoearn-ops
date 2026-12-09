@@ -47,7 +47,7 @@ from .db import (
     utc_now,
 )
 from .auth_viewer import AuthorizationNavigationError, create_viewer_browser
-from . import cloudspace_api, warming_api
+from . import cloudspace, cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
 from . import cloud_access
@@ -76,6 +76,7 @@ viewer_capabilities: dict[str, str] = {}
 viewer_sessions: dict[str, dict[str, Any]] = {}
 viewer_issued: dict[str, float] = {}
 operator_sessions: set[str] = set()
+operator_seen: dict[str, float] = {}
 viewer_owners: dict[str, str] = {}
 pending_auto_credentials: dict[str, dict[str, str]] = {}
 retryable_auto_credentials: dict[str, dict[str, Any]] = {}
@@ -348,9 +349,12 @@ def _save_task_credentials(
     password: str,
     explicit_proxy: dict[str, str] | None,
     two_factor_secret: str = "",
+    workspace_id: str = "",
 ) -> None:
     try:
-        _credential_vault().put(task_id, login, password, explicit_proxy, two_factor_secret)
+        _credential_vault().put(
+            task_id, login, password, explicit_proxy, two_factor_secret, workspace_id,
+        )
     except Exception as exc:
         # Never log the credential itself; a disk problem must not block the task.
         logger.warning("Could not persist credentials for task %s: %s", task_id, type(exc).__name__)
@@ -577,8 +581,16 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             )
             proxy_cfg = task_proxy_configs.get(task_id)
             task_row = get_authorization_task(settings.db_path, task_id) or {}
-            identity = str(task_row.get('expected_username') or task_row.get('note') or '')
-            session["browser"].identity = identity
+            workspace_id = str((creds or {}).get("workspace_id") or "")
+            if workspace_id:
+                # The session is handed to the workspace that owns the
+                # profile, so the fingerprint must be the workspace's own.
+                session["browser"].identity = workspace_id
+                session["browser"].profile_dir = str(
+                    cloudspace.profile_dir(settings.data_dir, workspace_id))
+            else:
+                identity = str(task_row.get('expected_username') or task_row.get('note') or '')
+                session["browser"].identity = identity
             if proxy_cfg is not None:
                 await session["browser"].start(result["url"], proxy=dict(proxy_cfg))
             else:
@@ -842,10 +854,14 @@ def require_viewer_origin(request: Request):
     if ((configured.scheme != "https" or request.url.scheme != "https") and not settings.viewer_allow_insecure_test) or origin != expected:
         raise HTTPException(status_code=403, detail="授权画面需要可信 HTTPS 同源访问")
 
+OPERATOR_IDLE_TAKEOVER_SECONDS = 600.0
+
+
 def require_operator_session(request: Request) -> str:
     token = request.cookies.get(OPERATOR_COOKIE, "")
     if not token or token not in operator_sessions:
         raise HTTPException(status_code=403, detail="操作会话已失效，请重新建立会话")
+    operator_seen[token] = time.monotonic()
     return token
 
 
@@ -880,6 +896,7 @@ async def lifespan(_: FastAPI):
     viewer_issued.clear()
     viewer_owners.clear()
     operator_sessions.clear()
+    operator_seen.clear()
     pending_auto_credentials.clear()
     retryable_auto_credentials.clear()
     task_proxy_configs.clear()
@@ -946,6 +963,7 @@ async def lifespan(_: FastAPI):
         viewer_issued.clear()
         viewer_owners.clear()
         operator_sessions.clear()
+        operator_seen.clear()
         cloud_stop.set()
         warming_stop.set()
         for task in (warmer, cloud_runner):
@@ -995,6 +1013,12 @@ class BatchAutoLoginEntry(BaseModel):
     proxy_username: str = Field(default="", max_length=160)
     proxy_password: str = Field(default="", max_length=200)
     proxy_domain: str = Field(default="", max_length=200)
+    proxy_relay: str = Field(default="", max_length=300)
+    proxy_relay_username: str = Field(default="", max_length=160)
+    proxy_relay_password: str = Field(default="", max_length=200)
+    # Sign the created session into one cloud workspace's persistent profile
+    # so a later warm-up run starts already logged in.
+    workspace_id: str = Field(default="", max_length=80, pattern=r"^(ws_[0-9a-f]{16})?$")
 
 
 class BatchAutoLoginRequest(BaseModel):
@@ -1892,12 +1916,35 @@ async def batch_auto_authorization(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=f"第 {idx} 行代理配置无效：{exc}") from exc
+        relay = parse_proxy_config(
+            entry.proxy_relay,
+            entry.proxy_relay_username,
+            entry.proxy_relay_password,
+        )
+        if relay is not None:
+            if explicit_proxy is None:
+                raise HTTPException(status_code=422, detail=f"第 {idx} 行填写了中转代理但没有外部代理")
+            explicit_proxy['relay'] = relay
         note = entry.note.strip() or login[:200]
         expected = entry.expected_username.strip().lstrip("@")
-        parsed_entries.append((login, password, note, expected, explicit_proxy, two_factor_secret))
+        workspace_id = entry.workspace_id.strip()
+        profile_dir = ""
+        if workspace_id:
+            space = cloudspace.get_space(settings.db_path, workspace_id)
+            if not space:
+                raise HTTPException(status_code=422, detail=f"第 {idx} 行工作区不存在：{workspace_id}")
+            if space.get("status") == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"第 {idx} 行工作区 {space.get('name') or workspace_id} 正在运行，请先停止再登录",
+                )
+            profile_dir = str(cloudspace.profile_dir(settings.data_dir, workspace_id))
+        parsed_entries.append(
+            (login, password, note, expected, explicit_proxy, two_factor_secret, workspace_id, profile_dir))
     if not parsed_entries:
         raise HTTPException(status_code=422, detail="请至少填写一行有效的账号和密码")
-    for login, password, note, expected, explicit_proxy, two_factor_secret in parsed_entries:
+    for (login, password, note, expected, explicit_proxy,
+         two_factor_secret, workspace_id, profile_dir) in parsed_entries:
         effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
         task_id = str(uuid4())
         item = create_authorization_task(
@@ -1918,14 +1965,19 @@ async def batch_auto_authorization(
             "login": login,
             "password": password,
             "two_factor_secret": two_factor_secret,
+            "workspace_id": workspace_id,
+            "profile_dir": profile_dir,
         }
         retryable_auto_credentials[task_id] = {
             "login": login,
             "password": password,
             "explicit_proxy": dict(explicit_proxy) if explicit_proxy is not None else None,
             "two_factor_secret": two_factor_secret,
+            "workspace_id": workspace_id,
+            "profile_dir": profile_dir,
         }
-        _save_task_credentials(task_id, login, password, explicit_proxy, two_factor_secret)
+        _save_task_credentials(
+            task_id, login, password, explicit_proxy, two_factor_secret, workspace_id)
         if effective_proxy is not None:
             task_proxy_configs[task_id] = effective_proxy
         auto_queue.append(task_id)
@@ -1949,6 +2001,11 @@ async def start_authorization(task_id: str, request: Request, x_viewer_capabilit
     if len(viewer_sessions) >= settings.viewer_limit:
         raise HTTPException(status_code=429, detail="授权环境已达并发上限")
     browser = create_viewer_browser()
+    saved_creds = _load_task_credentials(task_id) or {}
+    workspace_id = str(saved_creds.get("workspace_id") or "")
+    if workspace_id:
+        browser.identity = workspace_id
+        browser.profile_dir = str(cloudspace.profile_dir(settings.data_dir, workspace_id))
     session = {"browser": browser, "activity": time.monotonic(), "ready": False, "startup_lock": asyncio.Lock(), "input_lock": asyncio.Lock(), "close_lock": asyncio.Lock(), "closing": False, "finishing": False, "auto_sync": False}
     viewer_sessions[task_id] = session
     try:
@@ -2095,11 +2152,16 @@ async def retry_authorization(task_id: str, request: Request, response: Response
     if saved:
         # Rehydrate the in-memory cache so repeated retries avoid another
         # decrypt, while the encrypted vault remains the source of truth.
+        saved_workspace = str(saved.get("workspace_id") or "")
+        saved_profile_dir = (
+            str(cloudspace.profile_dir(settings.data_dir, saved_workspace)) if saved_workspace else "")
         retryable_auto_credentials[task_id] = {
             "login": saved["login"],
             "password": saved["password"],
             "explicit_proxy": dict(saved["explicit_proxy"]) if isinstance(saved.get("explicit_proxy"), dict) else None,
             "two_factor_secret": saved.get("two_factor_secret", ""),
+            "workspace_id": saved_workspace,
+            "profile_dir": saved_profile_dir,
         }
         explicit_proxy = dict(saved["explicit_proxy"]) if isinstance(saved.get("explicit_proxy"), dict) else None
         effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
@@ -2116,6 +2178,8 @@ async def retry_authorization(task_id: str, request: Request, response: Response
             "login": saved["login"],
             "password": saved["password"],
             "two_factor_secret": saved.get("two_factor_secret", ""),
+            "workspace_id": saved_workspace,
+            "profile_dir": saved_profile_dir,
         }
         if effective_proxy is not None:
             task_proxy_configs[task_id] = effective_proxy
@@ -2164,7 +2228,13 @@ async def attach_viewer(task_id: str, request: Request, response: Response):
     operator = require_operator_session(request)
     owner = viewer_owners.get(task_id)
     if owner != operator:
-        raise HTTPException(status_code=403, detail="无权访问授权环境")
+        idle = time.monotonic() - operator_seen.get(owner or "", 0.0)
+        if owner and owner in operator_sessions and idle < OPERATOR_IDLE_TAKEOVER_SECONDS:
+            raise HTTPException(status_code=403, detail="无权访问授权环境")
+        # Single-operator deployment: a restart or a lost cookie drops the
+        # owning token, and the waiting window would otherwise be
+        # unreachable. Claim it only when that token is gone for good.
+        viewer_owners[task_id] = operator
     session = viewer_sessions.get(task_id)
     capability = viewer_capabilities.get(task_id)
     if session is None or not capability or session.get("closing"):

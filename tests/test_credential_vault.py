@@ -14,6 +14,7 @@ def test_vault_round_trip_is_encrypted_and_permission_scoped(tmp_path):
         'password': 'SuperSecret99!',
         'explicit_proxy': {'server': 'http://proxy:7890'},
         'two_factor_secret': secret,
+        'workspace_id': '',
     }
 
     raw = vault.path.read_bytes()
@@ -35,3 +36,15 @@ def test_vault_delete_and_corrupt_file_are_safe(tmp_path):
     vault.path.write_bytes(b'not-a-fernet-token')
     assert vault.get('task-2') is None
     assert list(tmp_path.glob('credential-vault.json.corrupt-*'))
+
+
+def test_vault_remembers_the_workspace_a_login_belongs_to(tmp_path):
+    from app.credential_vault import CredentialVault
+
+    vault = CredentialVault(tmp_path)
+    vault.put('t1', 'u1', 'p1', None, '', 'ws_0123456789abcdef')
+    entry = vault.get('t1')
+    assert entry is not None
+    assert entry['workspace_id'] == 'ws_0123456789abcdef'
+    vault.put('t2', 'u2', 'p2')
+    assert vault.get('t2')['workspace_id'] == ''
