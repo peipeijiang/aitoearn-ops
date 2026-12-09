@@ -22,6 +22,9 @@ import logging
 import os
 import random
 import secrets
+import shutil
+import sqlite3
+import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 from weakref import WeakValueDictionary
@@ -512,6 +515,109 @@ SURFACE_FACTORY: Callable[..., Any] | None = None  # tests inject a fake surface
 def profile_dir(data_dir: Path, space_id: str) -> Path:
     """Persistent Chromium profile owned by one workspace."""
     return Path(data_dir) / "cloud_spaces" / space_id
+
+
+# Cookies that only exist while a real account session is alive.
+SESSION_COOKIES: dict[str, tuple[str, ...]] = {
+    "tiktok": ("sessionid", "sessionid_ss", "sid_tt"),
+    "facebook": ("c_user", "xs"),
+}
+SESSION_HOSTS = {"tiktok": "tiktok.com", "facebook": "facebook.com"}
+_LOGIN_CACHE: dict[str, tuple[float, int, dict[str, Any]]] = {}
+
+
+def _cookie_db(profile: Path) -> Path | None:
+    for candidate in (profile / "Default" / "Cookies", profile / "Cookies"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _chromium_time(value: int | None) -> str | None:
+    """Chromium stores expiry as microseconds since 1601-01-01 UTC."""
+    if not value:
+        return None
+    try:
+        stamp = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=int(value))
+    except (OverflowError, ValueError):
+        return None
+    return stamp.isoformat(timespec="seconds")
+
+
+def _read_session_cookie(db: Path, platform: str) -> dict[str, Any] | None:
+    """Return the strongest live session cookie, or None.
+
+    The browser holds an exclusive lock on the profile database, so read a copy
+    instead of opening the live file.
+    """
+    names = SESSION_COOKIES.get(platform)
+    if not names:
+        return None
+    host = SESSION_HOSTS[platform]
+    with tempfile.TemporaryDirectory(prefix="ops-cookies-") as tmp:
+        copy = Path(tmp) / "Cookies"
+        shutil.copy2(db, copy)
+        for suffix in ("-wal", "-shm"):
+            extra = db.with_name(db.name + suffix)
+            if extra.is_file():
+                shutil.copy2(extra, copy.with_name(copy.name + suffix))
+        try:
+            con = sqlite3.connect(copy)
+            try:
+                rows = con.execute(
+                    "SELECT name, host_key, expires_utc FROM cookies WHERE name IN ("
+                    + ",".join("?" * len(names))
+                    + ") AND host_key LIKE ?",
+                    (*names, f"%{host}"),
+                ).fetchall()
+            finally:
+                con.close()
+        except sqlite3.DatabaseError:
+            return None
+    if not rows:
+        return None
+    now = datetime.now(timezone.utc)
+    best: dict[str, Any] | None = None
+    for name, host_key, expires_utc in rows:
+        expires = _chromium_time(expires_utc)
+        if expires and datetime.fromisoformat(expires) <= now:
+            continue  # expired session cookies do not count
+        rank = names.index(name) if name in names else len(names)
+        if best is None or rank < best["_rank"]:
+            best = {"cookie": name, "host": host_key, "expires_at": expires, "_rank": rank}
+    if best is None:
+        return None
+    best.pop("_rank", None)
+    return best
+
+
+def login_state(data_dir: Path, space_id: str, platform: str) -> dict[str, Any]:
+    """Whether this workspace's saved profile still holds a live session.
+
+    ``unknown`` means the profile was never opened (no cookie database yet);
+    it is not an error and should read as "not checked" in the UI.
+    """
+    profile = profile_dir(data_dir, space_id)
+    db = _cookie_db(profile)
+    if db is None:
+        return {"state": "unknown", "checked_at": utc_now(), "expires_at": None, "cookie": ""}
+    try:
+        stat = db.stat()
+    except OSError:
+        return {"state": "unknown", "checked_at": utc_now(), "expires_at": None, "cookie": ""}
+    cache_key = f"{db}:{platform}"
+    cached = _LOGIN_CACHE.get(cache_key)
+    if cached and cached[0] == stat.st_mtime and cached[1] == stat.st_size:
+        return cached[2]
+    found = _read_session_cookie(db, platform)
+    state = {
+        "state": "logged_in" if found else "logged_out",
+        "checked_at": utc_now(),
+        "expires_at": (found or {}).get("expires_at"),
+        "cookie": (found or {}).get("cookie", ""),
+    }
+    _LOGIN_CACHE[cache_key] = (stat.st_mtime, stat.st_size, state)
+    return state
 
 
 def _container_proxy_url(proxy: dict[str, Any]) -> str:

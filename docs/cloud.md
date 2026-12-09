@@ -9,6 +9,7 @@
 - Cloud Workspace 启动时使用统一的 `BrowserProfile`。它设置桌面 Chrome UA、UA Client Hints、`Accept-Language`、`sec-ch-ua-platform`、locale、时区、视口、硬件并发数、设备内存、WebRTC 代理策略和页面初始化脚本。CDP 可用时由 Chromium 应用完整 UA metadata。
 - 这套配置保证浏览器身份内部一致。它不等于完整仿真真实设备。当前没有把 TLS 指纹、字体集合、Canvas、WebGL 物理 GPU、音频指纹和网络栈指纹变成真实设备的可验证副本。
 - 会话面板提供实时画面、截图备用、地址栏、标签和远程输入。画面与输入关联会话 ID 和当前标签。脚本持有控制权时，操作者可停止执行后再输入。
+- 工作区卡片的登录标记直接读该工作区持久 profile 里的 Chromium cookie 数据库（`Default/Cookies`），存在未过期的 `sessionid`/`sessionid_ss`/`sid_tt`（TikTok）或 `c_user`/`xs`（Facebook）即显示「已登录」，只有过期或不相关 cookie 显示「未登录」，profile 尚未打开过显示「未检测」。状态按 cookie 文件的 mtime 与大小缓存，登录或退出后下次加载列表即更新；悬停可看会话到期时间。
 - 执行记录保存脚本和参数、触发来源、状态、已处理条目、确认点赞数和错误。登录墙与验证码会标记为 `needs_login`。计划以一次性时间或带时区的五字段 Cron 保存，服务每 60 秒检查到期计划。同工作区有执行时延后尝试，Cron 恢复后按当前时间推进。一条计划触发在同一 SQLite 事务内创建执行并推进计划状态。
 - 当前为单运营者部署。Cloud 使用下文的设备授权或 Ops Basic Auth。浏览器运行容器应通过部署网络策略限制对内部服务、宿主机和实例元数据的访问。地址栏的输入校验仅覆盖直接输入，页面的重定向及子资源仍取决于网络策略。
 

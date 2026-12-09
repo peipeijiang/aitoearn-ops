@@ -599,3 +599,64 @@ def test_batch_login_accepts_a_configured_relay_name(api, monkeypatch):
     assert resp.status_code == 200, resp.text
     assert resp.json()["items"][0]["status"] == "queued"
     assert queued[0]["explicit_proxy"]["relay"]["name"] == "SG-Relay"
+
+
+def _cookie_db(data_dir, space_id, rows):
+    import sqlite3
+
+    profile = cloudspace.profile_dir(data_dir, space_id)
+    (profile / "Default").mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(profile / "Default" / "Cookies")
+    con.execute("CREATE TABLE cookies (host_key TEXT, name TEXT, expires_utc INTEGER)")
+    con.executemany("INSERT INTO cookies VALUES (?,?,?)", rows)
+    con.commit()
+    con.close()
+    return profile
+
+
+def test_login_state_reads_real_session_cookie(tmp_path):
+    data_dir = tmp_path
+    space_id = "ws_" + "a" * 16
+    future = int((__import__("datetime").datetime(2030, 1, 1, tzinfo=__import__("datetime").timezone.utc)
+                  - __import__("datetime").datetime(1601, 1, 1, tzinfo=__import__("datetime").timezone.utc)).total_seconds() * 1_000_000)
+    _cookie_db(data_dir, space_id, [(".tiktok.com", "sessionid", future)])
+    state = cloudspace.login_state(data_dir, space_id, "tiktok")
+    assert state["state"] == "logged_in"
+    assert state["cookie"] == "sessionid"
+    assert state["expires_at"].startswith("2030")
+
+
+def test_login_state_is_logged_out_without_a_session_cookie(tmp_path):
+    space_id = "ws_" + "b" * 16
+    _cookie_db(tmp_path, space_id, [(".tiktok.com", "_gid", 0)])
+    assert cloudspace.login_state(tmp_path, space_id, "tiktok")["state"] == "logged_out"
+
+
+def test_login_state_treats_expired_session_as_logged_out(tmp_path):
+    space_id = "ws_" + "c" * 16
+    past = int((__import__("datetime").datetime(2020, 1, 1, tzinfo=__import__("datetime").timezone.utc)
+                - __import__("datetime").datetime(1601, 1, 1, tzinfo=__import__("datetime").timezone.utc)).total_seconds() * 1_000_000)
+    _cookie_db(tmp_path, space_id, [(".tiktok.com", "sessionid", past)])
+    assert cloudspace.login_state(tmp_path, space_id, "tiktok")["state"] == "logged_out"
+
+
+def test_login_state_unknown_before_the_profile_is_used(tmp_path):
+    assert cloudspace.login_state(tmp_path, "ws_" + "d" * 16, "tiktok")["state"] == "unknown"
+
+
+def test_login_state_picks_the_platform_cookie(tmp_path):
+    space_id = "ws_" + "e" * 16
+    _cookie_db(tmp_path, space_id, [(".facebook.com", "c_user", 0)])
+    assert cloudspace.login_state(tmp_path, space_id, "tiktok")["state"] == "logged_out"
+    assert cloudspace.login_state(tmp_path, space_id, "facebook")["state"] == "logged_in"
+
+
+def test_workspace_payload_carries_login_state(api):
+    space = cloudspace.create_space(api["db"]["db"], name="SG-07")
+    data_dir = api["db"]["dir"]
+    future = int((__import__("datetime").datetime(2030, 1, 1, tzinfo=__import__("datetime").timezone.utc)
+                  - __import__("datetime").datetime(1601, 1, 1, tzinfo=__import__("datetime").timezone.utc)).total_seconds() * 1_000_000)
+    _cookie_db(data_dir, space["id"], [(".tiktok.com", "sessionid", future)])
+    payload = api["client"].get("/api/cloud-spaces").json()["spaces"]
+    row = next(item for item in payload if item["id"] == space["id"])
+    assert row["login"]["state"] == "logged_in"

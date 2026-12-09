@@ -167,6 +167,19 @@ function networkChips(space) {
 const lifecycleAction = (space) => ({ running: "stop", stopped: "start", failed: "start" })[space?.status];
 const editable = (space) => ["stopped", "failed"].includes(space?.status);
 
+function loginChip(space) {
+  const login = space?.login;
+  const state = login?.state || "unknown";
+  if (state === "logged_in") {
+    const expires = login.expires_at ? "，会话有效期至 " + dateLabel(login.expires_at) : "";
+    return '<span class="login-chip on" title="' + escapeHtml("已读取到有效登录会话" + expires) + '">已登录</span>';
+  }
+  if (state === "logged_out") {
+    return '<span class="login-chip off" title="' + escapeHtml("工作区里没有有效的登录会话，请打开工作区登录") + '">未登录</span>';
+  }
+  return '<span class="login-chip" title="' + escapeHtml("这个工作区还没打开过浏览器，无法判断登录状态") + '">未检测</span>';
+}
+
 function renderSpaceCard(space) {
   const card = document.createElement("article");
   card.className = "space-card";
@@ -175,7 +188,8 @@ function renderSpaceCard(space) {
   const meta = [["平台", platformLabel(space.platform)], ["会话", minutes(space)]];
   if (login) meta.push(["登录", dateLabel(login)]);
   card.innerHTML = '<div class="space-card-head"><div><span class="space-card-name"></span><span class="space-card-id"></span></div>'
-    + pill(space.status, space.status === "failed" ? "启动失败" : undefined) + "</div>"
+    + '<div class="space-card-badges">' + pill(space.status, space.status === "failed" ? "启动失败" : undefined)
+    + loginChip(space) + "</div></div>"
     + '<div class="space-account"></div>'
     + '<dl class="space-meta">' + meta.map(([label, value]) => "<dt>" + escapeHtml(label) + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + "</dl>"
     + '<div class="net-chips">' + networkChips(space) + "</div>"

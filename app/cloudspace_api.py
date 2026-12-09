@@ -31,6 +31,13 @@ def _paths() -> tuple[Path, Path]:
     return settings.db_path, settings.data_dir
 
 
+def _public(space: dict[str, Any]) -> dict[str, Any]:
+    """Workspace payload plus the live session state of its saved profile."""
+    data = public_workspace(space)
+    data["login"] = cloudspace.login_state(_paths()[1], space["id"], space["platform"])
+    return data
+
+
 def _space_or_404(space_id: str) -> dict[str, Any]:
     space = cloudspace.get_space(_paths()[0], space_id)
     if space is None:
@@ -152,12 +159,12 @@ def _route_error(exc: ProxyRouteError) -> HTTPException:
 
 @router.get("")
 def list_workspaces() -> dict[str, Any]:
-    return {"spaces": [public_workspace(space) for space in cloudspace.list_spaces(_paths()[0])]}
+    return {"spaces": [_public(space) for space in cloudspace.list_spaces(_paths()[0])]}
 
 
 @router.post("", status_code=201)
 def create_workspace(body: SpaceIn) -> dict[str, Any]:
-    return public_workspace(cloudspace.create_space(_paths()[0], **_changes(body)))
+    return _public(cloudspace.create_space(_paths()[0], **_changes(body)))
 
 
 @router.get("/stats")
@@ -172,7 +179,7 @@ def workspace_stats(
 
 @router.get("/{space_id}")
 def get_workspace(space_id: str) -> dict[str, Any]:
-    return public_workspace(_space_or_404(space_id))
+    return _public(_space_or_404(space_id))
 
 
 @router.patch("/{space_id}")
@@ -180,7 +187,7 @@ def update_workspace(space_id: str, body: SpaceIn) -> dict[str, Any]:
     previous = _space_or_404(space_id)
     changes = _changes(body, previous)
     try:
-        return public_workspace(cloudspace.update_space(_paths()[0], space_id, changes))
+        return _public(cloudspace.update_space(_paths()[0], space_id, changes))
     except KeyError:
         raise HTTPException(404, "workspace not found") from None
     except RuntimeError as exc:

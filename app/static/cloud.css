@@ -202,6 +202,12 @@ a.choice-row:hover { border-color: var(--accent); }
 .space-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .space-card { display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 15px 16px 12px; background: var(--cloud-card); border: 1px solid var(--cloud-line); border-radius: 14px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
 .space-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.space-card-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.login-chip { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 650; white-space: nowrap; color: var(--text-3, #6b7280); background: var(--surface-raised); border: 1px solid transparent; }
+.login-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.login-chip.on { color: #047857; background: var(--green-soft); border-color: #a7f3d0; }
+.login-chip.off { color: #b45309; background: var(--amber-soft); border-color: #fde68a; }
+.login-chip:not(.on):not(.off) { color: var(--text-3, #6b7280); }
 .space-card-name { display: block; font-size: 15px; font-weight: 650; color: var(--cloud-ink); overflow-wrap: anywhere; }
 .space-card-id { display: block; margin-top: 2px; color: #98a2b3; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .space-account { font-size: 14px; font-weight: 650; letter-spacing: .1px; overflow-wrap: anywhere; }
