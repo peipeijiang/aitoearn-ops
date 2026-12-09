@@ -117,3 +117,5 @@ v2 定的状态机、容器方案、卡片字段全部保留，v3 只改三处�
 修掉的两个前端真 bug：今日块误用窗口合计（7 次 / 2h18m 显示在「今日」下）；无 handle 的工作区因缺少 `.space-account` 节点而整列表渲染失败（`Cannot set properties of null`）。
 
 容器路径在服务器上还需要三步才能真跑：`docker build -f docker/Dockerfile.warming -t aitoearn-warming:p0 .`、ops 进程挂 `/var/run/docker.sock`、`OPS_CLOUD_CONTAINERS=1`。本机无 docker daemon，这条路径只由 fake docker 单测覆盖（`tests/test_cloud_container.py`、`tests/test_warming_worker.py`，57 例）。
+
+补充：中转列接受 `host:port[:用户名:密码]`，也接受一个已配置的 System Proxy 节点名（`SG-Relay` 这种），节点名会原样显示在卡片上；没有名字的中转显示「自定义中转」，不打印网桥地址。

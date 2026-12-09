@@ -581,3 +581,21 @@ def test_batch_login_binds_and_creates_workspaces(api, monkeypatch):
     assert space["name"] == "SG-09"
     assert queued[0]["workspace_id"] == workspace_id
     assert queued[0]["profile_dir"].endswith(workspace_id)
+
+
+def test_batch_login_accepts_a_configured_relay_name(api, monkeypatch):
+    from app import cloudspace_api as api_module
+    from app import main as app_main
+
+    queued: list[dict] = []
+    monkeypatch.setattr(app_main, "queue_authorization_login", lambda **kw: queued.append(kw) or {"task_id": "t1"}, raising=True)
+    monkeypatch.setattr(app_main, "schedule_auto_logins", lambda **kw: 0, raising=True)
+    monkeypatch.setattr(api_module, "resolve_proxy_node",
+                        lambda name: {"server": "http://127.0.0.1:7901", "username": "", "password": ""}, raising=True)
+    client = api["client"]
+    resp = client.post("/api/cloud-spaces/batch-login", json={"rows": [
+        {"account": "alice", "password": "p", "exit": "203.0.113.7:1080:u:p", "relay": "SG-Relay"},
+    ]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["items"][0]["status"] == "queued"
+    assert queued[0]["explicit_proxy"]["relay"]["name"] == "SG-Relay"

@@ -13,7 +13,13 @@ from playwright.async_api import Error as BrowserError
 from app import cloud_browser, cloudspace, rpa_schema
 from app.automations import platform_of, runnable
 from app.cloud_access import require_cloud_operator
-from app.cloud_network import normalize_proxy, public_workspace, system_proxy_catalog, test_system_proxy
+from app.cloud_network import (
+    normalize_proxy,
+    public_workspace,
+    resolve_proxy_node,
+    system_proxy_catalog,
+    test_system_proxy,
+)
 from app.cloud_proxy_routes import ProxyRouteError
 
 router = APIRouter(prefix="/api/cloud-spaces", tags=["cloud-spaces"], dependencies=[Depends(require_cloud_operator)])
@@ -447,11 +453,17 @@ def batch_login(payload: BatchLoginRequest) -> dict[str, Any]:
             items.append({"index": index, "status": "failed", "error": f"出口代理无效：{exc}"})
             continue
         if row.relay.strip():
+            relay: dict[str, Any] | None = None
             try:
                 relay = parse_relay_proxy(row.relay)
-            except ValueError as exc:
-                items.append({"index": index, "status": "failed", "error": f"中转代理无效：{exc}"})
-                continue
+            except ValueError:
+                # A bare name is a configured System Proxy node, not an address.
+                node = resolve_proxy_node(row.relay)
+                if node is None:
+                    items.append({"index": index, "status": "failed",
+                                  "error": "中转代理无效：需要 host:port[:用户名:密码]，或一个已配置的节点名"})
+                    continue
+                relay = {**node, "name": row.relay.strip()}
             if relay is not None:
                 explicit["relay"] = relay
         two_factor_secret = row.totp.strip()
