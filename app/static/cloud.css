@@ -344,3 +344,7 @@ a.choice-row:hover { border-color: var(--accent); }
   .batch-foot button { flex: 1; }
 }
 
+
+/* Inside the Ops pane the host already provides the shell; the page keeps only its content. */
+html.embedded .topbar, html.embedded .cloud-header { display: none; }
+html.embedded body, html.embedded .cloud-body { padding-top: 0; }

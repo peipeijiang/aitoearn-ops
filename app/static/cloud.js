@@ -572,6 +572,11 @@ function proxyLatency(proxy) {
   return { label: latency ? delay + " ms" : "暂无延迟数据", status: !latency ? "" : delay <= 500 ? "fast" : delay <= 1200 ? "mid" : "slow" };
 }
 
+function pinNode(draft) {
+  const name = draft?.pinnedRelay?.name || "";
+  return name ? { id: "__pinned__", name: "保持初始绑定 · " + name, testable: false, delay_ms: null } : null;
+}
+
 function proxyGroups({ proxies, profiles }) {
   const groups = new Map(profiles.map((profile) => [profile.id, { ...profile, nodes: [] }]));
   for (const proxy of proxies) {
@@ -609,7 +614,11 @@ function renderProxySummary() {
 
 function renderProxyNodes(selectedId = "", keepLabel = "") {
   const fields = workspaceForm.elements;
-  const nodes = (state.workspaceDialog.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
+  const draft = state.workspaceDialog || {};
+  const pin = pinNode(draft);
+  const nodes = fields.proxy_source.value === "__pinned__" && pin
+    ? [pin]
+    : (draft.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
   const rows = nodes.map((item) => {
     const { label, status } = proxyLatency(item);
     return [item.id, status ? item.name + " · " + label : item.name];
@@ -755,11 +764,19 @@ async function updateProxyFields() {
       if (measured) proxy.delay_ms = measured;
     }
     const sources = proxyGroups(catalog);
+    if (draft.pinned) {
+      const pin = pinNode(draft);
+      if (pin) sources.unshift({ id: "__pinned__", name: "本机固定绑定", nodes: [pin] });
+    }
     const node = proxies.find((proxy) => proxy.id === nodeId);
     const initial = node ? proxySource(node) : sources.find((group) => group.id === previousSource)?.id || sources[0]?.id;
     options(fields.proxy_source, sources.map((group) => [group.id, proxyGroupLabel(group) + "（" + group.nodes.length + "）"]), initial);
+    if (draft.pinned && fields.proxy_source.value !== "__pinned__" && !draft.selectedProxyId) {
+      fields.proxy_source.value = "__pinned__";
+    }
     $("#system-proxy-options").hidden = !proxies.length;
-    const keepLabel = draft.pinned ? "保持批量登录绑定 · " + draft.pinnedLabel : "";
+    // The pinned binding is now a real source entry, so no placeholder is needed.
+    const keepLabel = "";
     renderProxyNodes(node?.id, keepLabel);
     notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换代理类型。"
       : !proxies.length ? "暂无可用节点。先在上面添加一份订阅，或改用外部代理。"
@@ -802,13 +819,14 @@ function openWorkspace(space = null, mode = null) {
   const existing = space?.proxy;
   // A batch-login exit is an external proxy we do not hand-edit: show it in the
   // 外部代理 panel so the panel never contradicts what the row actually dials.
-  const pinned = existing?.type === "pinned";
+  const born = space?.pin && space.pin.type === "pinned" ? space.pin : null;
+  const pinned = existing?.type === "pinned" || Boolean(born?.relay?.name);
   const type = pinned ? "proxy" : existing?.type || (existing?.server ? "external" : "none");
   const draft = state.workspaceDialog = {
     space, mode, keepExternal: type === "external", pinned,
-    pinnedLabel: space?.network?.exit_label || space?.network?.exit || "批量登录绑定",
-    pinnedServer: pinned ? existing?.server || "" : "",
-    pinnedRelay: pinned ? existing?.relay || null : null,
+    pinnedLabel: born?.relay?.name || space?.network?.exit_label || space?.network?.exit || "批量登录绑定",
+    pinnedServer: pinned ? existing?.server || born?.server || "" : "",
+    pinnedRelay: pinned ? (born?.relay || existing?.relay || null) : null,
     hadRelay: type === "external" && Boolean(existing?.relay?.server),
     selectedProxyId: existing?.id,
     testResults: new Map(), pendingTests: new Set(),
@@ -883,7 +901,10 @@ function workspacePayload() {
   const type = fields.proxy_type.value;
   if (type === "none") payload.proxy = { type };
   if (type === "proxy") {
-    if (!fields.proxy_id.value) {
+    if (fields.proxy_id.value === "__pinned__") {
+      const relay = draft.pinnedRelay || {};
+      payload.proxy = { type: "pinned", relay: { name: relay.name, server: draft.pinnedServer || relay.server } };
+    } else if (!fields.proxy_id.value) {
       if (draft.pinned) payload.proxy = { type: "pinned" };
       else throw new Error("请选择可用的代理节点。");
     } else {

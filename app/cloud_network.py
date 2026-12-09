@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -18,6 +19,7 @@ from app.proxy_bridge import parse_proxy_config
 
 
 _TEST_URL = "https://www.tiktok.com/favicon.ico"
+_PIN_PORT = re.compile(r"SG-Resi-(\d{1,2})")
 _TEST_SLOTS = asyncio.Semaphore(4)
 
 
@@ -210,6 +212,9 @@ def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None
         if isinstance(relay, dict):
             name = str(relay.get("name") or "").strip()
             server = str(relay.get("server") or "").strip()
+            match = _PIN_PORT.fullmatch(name)
+            if not server and match:
+                server = "aitoearn-auth-proxy:" + str(7900 + int(match.group(1)))
             host, _, port = server.partition(":")
             if name.startswith("SG-Resi-") and host == "aitoearn-auth-proxy" and port.isdigit():
                 entry: dict[str, Any] = {"type": "pinned", "server": server,

@@ -110,12 +110,22 @@ def init_cloud_schema(path: Path) -> None:
             ("cloud_spaces", "archived_at", "TEXT"),
             ("cloud_spaces", "account_handle", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_spaces", "egress_json", "TEXT NOT NULL DEFAULT ''"),
+            ("cloud_spaces", "pin_json", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_executions", "schedule_id", "TEXT"),
             ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
             ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        # A workspace provisioned by batch login keeps the exit it was born with,
+        # even after an operator points it at a subscription node for a while.
+        try:
+            conn.execute(
+                "UPDATE cloud_spaces SET pin_json = proxy_json "
+                "WHERE pin_json = '' AND json_extract(proxy_json, '$.type') = 'pinned'"
+            )
+        except Exception:
+            pass
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         execution_ddl = conn.execute("SELECT sql FROM sqlite_master WHERE name='cloud_executions'").fetchone()[0]
@@ -173,7 +183,7 @@ def _row(row: Any) -> dict[str, Any] | None:
     if row is None:
         return None
     space = dict(row)
-    for key, default in (("proxy_json", None), ("viewport_json", {}), ("params_json", {})):
+    for key, default in (("proxy_json", None), ("viewport_json", {}), ("params_json", {}), ("pin_json", None)):
         if key not in space:
             continue
         raw = space.pop(key)
@@ -187,6 +197,9 @@ def _row(row: Any) -> dict[str, Any] | None:
             space["egress"] = json.loads(raw_egress) if raw_egress else {}
         except json.JSONDecodeError:
             space["egress"] = {}
+    if isinstance(space.get("pin"), dict):
+        name = str(((space["pin"].get("relay") or {}).get("name")) or "").strip()
+        space["pin"] = {"type": "pinned", "relay": {"name": name}} if name else None
     if "proxy" in space:
         space["network"] = network_summary(space["proxy"], egress=space.get("egress"))
     return space
@@ -199,13 +212,14 @@ def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict
     now = utc_now()
     with connect(path) as conn:
         conn.execute(
-            "INSERT INTO cloud_spaces (id, name, platform, proxy_json, viewport_json, home_url, timeout_seconds, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO cloud_spaces (id, name, platform, proxy_json, pin_json, viewport_json, home_url, timeout_seconds, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 space_id,
                 name,
                 platform,
                 json.dumps(proxy or {}, ensure_ascii=False),
+                json.dumps(proxy or {}, ensure_ascii=False) if (proxy or {}).get("type") == "pinned" else "",
                 json.dumps(viewport or {"width": 1920, "height": 1080}),
                 home_url or ("https://www.tiktok.com/foryou" if platform == "tiktok" else "https://www.facebook.com"),
                 timeout_seconds,
@@ -236,9 +250,13 @@ def update_space(path: Path, space_id: str, changes: dict[str, Any]) -> dict[str
                 raise RuntimeError("Remove this workspace's schedules before changing platform")
             if "home_url" not in changes:
                 updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
+        pin = updated.get("pin") or current.get("pin")
+        if (updated["proxy"] or {}).get("type") == "pinned":
+            pin = updated["proxy"]
         conn.execute(
-            "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
-            (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}), json.dumps(updated["viewport"]),
+            "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, pin_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
+            (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}),
+             json.dumps(pin or {}, ensure_ascii=False), json.dumps(updated["viewport"]),
              updated["home_url"], updated["timeout_seconds"], space_id),
         )
     updated["network"] = network_summary(updated["proxy"])
