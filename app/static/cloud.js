@@ -1635,6 +1635,7 @@ function renderRunScript() {
   const script = scriptFor($("#run-script").value);
   $("#script-description").textContent = script ? (script.description || "") + (script.runnable === false ? "（当前部署未启用）" : "") : "";
   runParams = scriptFields($("#run-fields"), script);
+  $("#restore-defaults").disabled = !script?.input_schema && !script?.inputSchema;
   $("#run-now").disabled = !script || script.runnable === false;
 }
 
@@ -1930,6 +1931,11 @@ function displayDetail() {
   wireRemoteInput();
   $("#run-script").onchange = renderRunScript;
   $("#run-form").addEventListener("submit", runScript);
+$("#restore-defaults").onclick = () => {
+  const script = scriptFor($("#run-script").value);
+  if (!script) return;
+  runParams = scriptFields($("#run-fields"), script);
+};
   $("#refresh-history").onclick = loadHistory;
   $("#history-filter").onchange = () => { state.history.page = 1; loadHistory(); };
   $("#previous-page").onclick = () => { state.history.page--; loadHistory(); };
