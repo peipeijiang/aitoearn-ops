@@ -155,3 +155,15 @@ type PanelState =
 1. 首次点开默认落在「云工作区」还是「素材与发布」？（本文按云工作区）
 2. 面板里是否需要隐藏 ops 自己的顶部导航，只留二级页签？
 3. 窄屏是否接受退化为整页，还是希望面板全屏覆盖（侧栏也盖住）？
+
+## 12. 已落地（2026-12-09，P1 的简化版）
+
+不再是「整页跳转」：点侧栏第一项，右侧滑出一块常驻面板，里面用 iframe 载入 `/ops/`，页面本身不导航（`location.pathname` 仍是 `/zh-CN`）。
+
+- 面板脚本 `app/static/ops-dock.js`（约 4.6 KB，无依赖）：宽 `min(1180px, 68vw)`、最窄 760px；`innerWidth < 900` 时整宽 100vw；`Esc` 关闭；面板头部有「新标签页」与「关闭」。
+- 侧栏项仍是 `<a href="/ops/">`，只接管无修饰键的左键点击，`Cmd/Ctrl/Shift/中键` 保持浏览器原生行为（新标签页打开）。
+- 注入方式：`nginx/nginx.conf:159` 的 `sub_filter` 现在只注入一行 `<script src="/ops/static/ops-dock.js?v=20261209a" defer></script>`。**注意**：直接把 4 KB 以上脚本内联进 `sub_filter` 会触发 `nginx: [emerg] too long parameter`，必须走外部文件。
+- iframe 与父页同源（`http://152.136.42.128:8080`），`frame-ancestors 'self'` 因此放行，无需改 CSP。若以后 ops 换到独立域名，必须显式加白。
+- 登录态复用同源 Cookie；未登录时面板内会显示 ops 的登录页，输入用户名即可（无需密码）。
+
+实测（Playwright，`152.136.42.128:8080`）：1440×900 面板宽 979px、`src=/ops/`、`visibility=visible`、页面 `location.pathname=/zh-CN`；390×844 面板宽 390px；`Esc` 后 `visibility=hidden`。
