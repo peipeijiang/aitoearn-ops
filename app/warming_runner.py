@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Protocol
 from urllib.parse import urlsplit
 
+from app.browser_channel import channel_args, preferred_channel
 from app.warming import WarmingPlan, choose_action
 from app.warming_store import record_action
 
@@ -253,6 +254,10 @@ class PlaywrightWarmingSurface:
         }
         if self.proxy:
             launch["proxy"] = self.proxy
+        channel = preferred_channel()
+        if channel:
+            launch["channel"] = channel
+            launch["args"] = [*self.launch_args, *channel_args(channel)]
         self._context = await self._playwright.chromium.launch_persistent_context(**launch)
         self._context.set_default_timeout(20_000)
         if self.init_script:

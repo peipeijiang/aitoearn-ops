@@ -125,3 +125,17 @@ Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38
 - 在生产环境用 Chromium 访问主侧栏，验证已认证的工作区列表、两个页签、三张模式卡及 TikTok 创建表单。HTTPS 冒烟通过的项目包括频道页与深链接、旧路由跳转、无凭据返回 401、已认证的 HTML 和 API、静态资源、同源写入校验和三脚本目录。不涉及生产数据写入。
 - 历史 MJPEG 采样为 1280 宽、q45 时约 **70 KB/s**（4 秒 277 KB，10 帧）。本次只验证了画面功能，同条件带宽采样仍有待复测。[#9](https://github.com/peipeijiang/aitoearn-ops/issues/9)
 - 真实频道 OAuth 回跳、真实登录后的脚本执行及主页身份仍需用获授权的账号验收。Facebook 验收由 #8 跟踪，批量授权历史间歇失败由 #11 跟踪。[#8](https://github.com/peipeijiang/aitoearn-ops/issues/8) · [#11](https://github.com/peipeijiang/aitoearn-ops/issues/11)
+
+## 养号失败根因：播放器编解码与 DOM 契约（2026-12-09）
+
+一次 `tiktok-web-warmup` 在已登录工作区上 40 秒失败，`error="2 consecutive item load or transition failures"`。逐层拆开是三个独立缺陷，前一个盖住后一个：
+
+1. **内置 Chromium 无 H.264**。`canPlayType('video/mp4; codecs="avc1.42E01E"')` 返回空串，视频 `readyState` 永远 0，`Item.ready` 恒 False。修法：`app/browser_channel.py` 优先用系统 Google Chrome（`--no-sandbox` 必需，否则 `goto` 超时），镜像内装 `google-chrome-stable`，Playwright 回退链保留。
+2. **嵌套 root 被过滤器全部滤掉**。`el.closest(roots) === active` 会把条目自己的 `[data-e2e="feed-video"]` 后代排除，`first('video')` 恒 null。改为接受"owner 在 active 之内"。
+3. **新版 TikTok 没有 permalink 锚点、只有一个共享播放器**。`a[href*="/video/"]` 全站为 0，条目容器内无 `<video>`，播放器挂在 `[data-e2e="anchoring-player-column"]`。key 末位回退到 `video.currentSrc`（含 `blob:`），并在条目内找不到视频时取共享播放器。
+
+诊断工具：`GET /api/cloud-spaces/{id}/dom-probe` 返回当前条目解析结果与 DOM 事实（roots/anchors/permalinks/likeButtons/videos/rail/buttons/buttonHtml）。只有工作区在运行时可用，否则 409。
+
+修复后实测：`dom-probe` → `key="blob:…", ready=true`；随后 75 秒 / 5 条的 `tiktok-web-warmup` → `succeeded, items_done=5, likes_done=0`。
+
+仍未修复：点赞控件在新 DOM 里既无 `data-e2e*="like"` 也无 `aria-label*="Like"`，且不在主文档可枚举的 `button, [role="button"]` 集合里（23 个按钮无一命中），`reaction` 恒 `unknown`，`likes_done` 因此恒 0。下一步应抓一份完整 DOM 快照定位真实节点，而不是继续猜选择器。

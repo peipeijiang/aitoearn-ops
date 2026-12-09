@@ -277,6 +277,15 @@ def _frame_page(space_id: str, session_id: str, page_id: str) -> Any:
         raise _browser_error(exc) from None
 
 
+@router.get("/{space_id}/dom-probe")
+async def dom_probe(space_id: str) -> dict[str, Any]:
+    _space_or_404(space_id)
+    try:
+        return await cloudspace.dom_probe(space_id)
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @router.get("/{space_id}/screenshot")
 async def screenshot(space_id: str, full: bool = False, session_id: str = "", page_id: str = "") -> Response:
     page = _frame_page(space_id, session_id, page_id)

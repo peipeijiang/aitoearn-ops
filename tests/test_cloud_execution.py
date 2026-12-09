@@ -121,6 +121,7 @@ def test_load_failure_threshold_counts_misses_and_preserves_completed_items():
     result, reactions, _ = asyncio.run(run_feed(MODES[0], html, budget=14))
     assert (result.status, result.items, result.likes) == ("failed", 1, 1)
     assert "2 consecutive" in result.error
+    assert "media=" in result.error and "ready=" in result.error
     assert reactions == ["first"]
 
 

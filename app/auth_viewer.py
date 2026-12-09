@@ -8,6 +8,7 @@ import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
+from .browser_channel import channel_args, preferred_channel
 from .browser_profile import BrowserProfile, build_profile
 from .egress import detect_egress
 from .proxy_bridge import LocalProxyBridge, needs_local_bridge, parse_proxy_config
@@ -205,14 +206,18 @@ class ViewerBrowser:
             # Local development can point at an already installed Chrome
             # build instead of downloading Playwright's pinned revision.
             return await self.playwright.chromium.launch(executable_path=executable, **options)
-        try:
-            # The full Chromium build (new headless) exposes the same surface
-            # as a desktop browser.  headless_shell, the default target, is
-            # missing APIs and is easier to fingerprint.
-            return await self.playwright.chromium.launch(channel='chromium', **options)
-        except Exception:
-            logger.info('full chromium channel unavailable; using the default headless build')
-            return await self.playwright.chromium.launch(**options)
+        for channel in (preferred_channel(), 'chromium'):
+            if not channel:
+                continue
+            try:
+                # A real Chrome build decodes H.264/AAC, which the bundled
+                # Chromium cannot; the full Chromium build at least exposes the
+                # desktop surface that headless_shell lacks.
+                return await self.playwright.chromium.launch(
+                    channel=channel, **{**options, 'args': [*options['args'], *channel_args(channel)]})
+            except Exception:
+                logger.info('channel %s unavailable; trying the next build', channel)
+        return await self.playwright.chromium.launch(**options)
 
     async def _launch_persistent(self, profile: BrowserProfile, context_options: dict[str, Any]):
         options = dict(context_options)
@@ -221,12 +226,16 @@ class ViewerBrowser:
         if executable:
             return await self.playwright.chromium.launch_persistent_context(
                 self.profile_dir, executable_path=executable, **options)
-        try:
-            return await self.playwright.chromium.launch_persistent_context(
-                self.profile_dir, channel='chromium', **options)
-        except Exception:
-            logger.info('full chromium channel unavailable; using the default headless build')
-            return await self.playwright.chromium.launch_persistent_context(self.profile_dir, **options)
+        for channel in (preferred_channel(), 'chromium'):
+            if not channel:
+                continue
+            try:
+                return await self.playwright.chromium.launch_persistent_context(
+                    self.profile_dir, channel=channel,
+                    **{**options, 'args': [*options['args'], *channel_args(channel)]})
+            except Exception:
+                logger.info('channel %s unavailable; trying the next build', channel)
+        return await self.playwright.chromium.launch_persistent_context(self.profile_dir, **options)
 
     def _browser_version(self) -> str:
         try:

@@ -22,7 +22,14 @@ COPY requirements.txt .
 ARG PIP_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
 RUN pip install --no-cache-dir --timeout 120 --retries 5 \
     --index-url "$PIP_INDEX_URL" -r requirements.txt \
-    && playwright install --with-deps chromium
+    && playwright install --with-deps chromium \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends curl fonts-liberation \
+    && curl -fsSL -o /tmp/chrome.deb \
+        https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+    && apt-get install -y --no-install-recommends /tmp/chrome.deb \
+    && rm /tmp/chrome.deb \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=cloud-proxy /mihomo /usr/local/bin/mihomo
 COPY app ./app
 

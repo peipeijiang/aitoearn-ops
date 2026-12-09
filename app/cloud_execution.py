@@ -99,11 +99,23 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
         : areaInView(b) - areaInView(a))[0];
     if (!active) return null;
 
-    const all = selector => [...active.querySelectorAll(selector)].filter(el => el.closest(roots) === active);
+    // A root can wrap other roots (TikTok nests [data-e2e="feed-video"] inside
+    // the item container), so accept any owner that lives inside the active
+    // item and only exclude elements belonging to a sibling item.
+    const all = selector => [...active.querySelectorAll(selector)].filter(el => {
+        const owner = el.closest(roots);
+        return owner === active || (owner !== null && active.contains(owner));
+    });
     const first = selector => all(selector).find(displayed);
     const visibleText = el => (el?.innerText || '').trim();
     const links = all('a[href]');
-    const video = first('video');
+    // New TikTok feeds mount one shared player in the anchoring column and
+    // reuse it for every item, so fall back to that player when the item
+    // container itself holds no <video>.
+    const local = first('video');
+    const shared = document.querySelector('[data-e2e="anchoring-player-column"] video') ||
+        [...document.querySelectorAll('video')].find(displayed);
+    const video = local || (shared && displayed(shared) ? shared : null);
     const pathOf = link => new URL(link.href, location.href).pathname;
     const permalink = links.find(link => {
         const url = new URL(link.href, location.href);
@@ -115,15 +127,20 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     const reel = kind === 'reels' || !!active.getAttribute('data-reel-id') ||
         !!permalink && /\/reel\//.test(pathOf(permalink));
     const permalinkUrl = permalink && new URL(permalink.href);
+    // TikTok's 2026 feed no longer renders per-item permalink anchors, so the
+    // blob src the player mints for each video is the last stable identity.
     const key = (['data-item-id', 'data-video-id', 'data-reel-id', 'data-post-id']
         .map(name => active.getAttribute(name)).find(Boolean)) ||
         (permalinkUrl && (permalinkUrl.searchParams.get('story_fbid') || permalinkUrl.pathname)) ||
-        (video?.currentSrc && !/^(blob|data):/.test(video.currentSrc) ? video.currentSrc : '');
+        (video?.currentSrc && !/^data:/.test(video.currentSrc) ? video.currentSrc.split('#')[0] : '');
 
-    const body = first(kind === 'tiktok'
+    const descSelector = kind === 'tiktok'
         ? '[data-e2e="browse-video-desc"], [data-e2e="video-desc"]'
-        : '[data-ad-preview="message"], [data-ad-comet-preview="message"], [data-testid="post_message"]');
-    const text = visibleText(body);
+        : '[data-ad-preview="message"], [data-ad-comet-preview="message"], [data-testid="post_message"]';
+    const body = first(descSelector) ||
+        (kind === 'tiktok' ? [...document.querySelectorAll(descSelector)].find(displayed) : null);
+    const text = visibleText(body) ||
+        (active.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
     const author = first(kind === 'tiktok'
         ? 'a[href^="/@"], [data-e2e="browse-username"]'
         : 'h2 a, h3 a, h4 a, strong a, [data-testid="post_author"]');
@@ -275,6 +292,17 @@ class FeedPage:
         return bool(result.get("clicked"))
 
 
+async def _describe_stall(feed: FeedPage) -> str:
+    """Say what the feed was showing when a load or dwell timed out."""
+    try:
+        current = await asyncio.wait_for(feed.read(), timeout=2)
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the failure
+        return ""
+    if current is None:
+        return " (no feed item visible)"
+    return f" (last item media={current.media}, ready={current.ready})"
+
+
 async def _wait_for_item(feed: FeedPage, seen: set[str]) -> Item:
     while True:
         current = await feed.read()
@@ -284,13 +312,21 @@ async def _wait_for_item(feed: FeedPage, seen: set[str]) -> Item:
 
 
 async def _dwell(feed: FeedPage, item: Item, until: float) -> Item | None:
+    """Watch one item for the dwell window.
+
+    A video that buffers for a moment is not the feed advancing, so readiness
+    is allowed to drop and come back; only a different key ends the dwell.
+    """
+    latest = item
     while True:
         current = await feed.read()
-        if not current or not current.ready or current.key != item.key:
+        if not current or current.key != item.key:
             return None
+        if current.ready:
+            latest = current
         remaining = until - time.monotonic()
         if remaining <= 0:
-            return current
+            return latest if latest.ready else None
         await asyncio.sleep(min(_POLL_SECONDS, remaining))
 
 
@@ -358,12 +394,16 @@ async def drive(
                 item = await _dwell(feed, item, time.monotonic() + rng.uniform(low, high))
                 if item is None:
                     raise asyncio.TimeoutError
-            except (asyncio.TimeoutError, BrowserError):
+            except (asyncio.TimeoutError, BrowserError) as exc:
                 if page.is_closed():
                     return "workspace browser closed"
                 consecutive_failures += 1
                 if consecutive_failures >= failure_limit:
-                    return f"{consecutive_failures} consecutive item load or transition failures"
+                    reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+                    return (
+                        f"{consecutive_failures} consecutive item load or transition failures"
+                        f" ({reason.strip()[:120]}){await _describe_stall(feed)}"
+                    )
                 continue
 
             consecutive_failures = 0
@@ -397,3 +437,51 @@ async def drive(
     except RuntimeError as exc:
         error = str(exc)
     return ExecutionResult("failed" if error else "succeeded", error, len(seen), likes)
+
+
+async def feed_probe(surface: Any) -> dict[str, Any]:
+    """Describe what the driver sees in the open tab, for support questions.
+
+    Reads with the same DOM contract the loop uses, then adds the raw counts the
+    contract depends on, so a key or readiness failure can be explained without
+    attaching a debugger to the workspace browser.
+    """
+    page = surface._page
+    spec = _FEEDS["tiktok-web-warmup"]
+    if "facebook.com" in (page.url or ""):
+        spec = _FEEDS["facebook-web-reels-warmup"] if "/reel" in page.url else _FEEDS["facebook-web-home-warmup"]
+    read = await page.evaluate(_FEED_DOM, {
+        "kind": spec.kind, "roots": spec.roots, "operation": "read", "expected": None,
+        "verification": ", ".join(_VERIFICATION), "loginWall": ", ".join(_LOGIN_WALL),
+    }) or {}
+    facts = await page.evaluate("""() => {
+      const roots = [...document.querySelectorAll('[data-e2e="recommend-list-item-container"], [data-e2e="feed-video"], article')];
+      const videos = [...document.querySelectorAll('video')];
+      return {
+        roots: roots.length,
+        anchors: document.querySelectorAll('a[href]').length,
+        permalinks: document.querySelectorAll('a[href*="/video/"], a[href*="/reel/"]').length,
+        likeButtons: document.querySelectorAll('[data-e2e*="like"], [role="button"][aria-label*="Like" i]').length,
+        videos: videos.slice(0, 3).map(v => ({rs: v.readyState, w: v.videoWidth, ns: v.networkState})),
+        text: (document.body.innerText || '').replace(/\\s+/g, ' ').slice(0, 160),
+        rail: [...document.querySelectorAll('div, span, a')]
+          .map(el => ({el, r: el.getBoundingClientRect()}))
+          .filter(({el, r}) => r.width > 24 && r.height > 24 && r.left > innerWidth * 0.88 &&
+              r.top > innerHeight * 0.2 && r.bottom < innerHeight * 0.9 && el.querySelector('svg'))
+          .sort((a, b) => a.r.top - b.r.top)
+          .slice(0, 10)
+          .map(({el, r}) => [el.tagName, el.getAttribute('role'), el.getAttribute('aria-label'),
+              el.getAttribute('data-e2e'), Math.round(r.left), Math.round(r.top),
+              Math.round(r.width), Math.round(r.height),
+              (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 12)]),
+        buttons: document.querySelectorAll('button, [role="button"]').length,
+        buttonHtml: [...document.querySelectorAll('button, [role="button"]')].slice(0, 6)
+          .map(el => el.outerHTML.replace(/\\s+/g, ' ').slice(0, 150)),
+        likeNodes: [...document.querySelectorAll('[data-e2e], button, [role="button"]')]
+          .filter(el => /like|赞/i.test((el.getAttribute('data-e2e') || '') + ' ' + (el.getAttribute('aria-label') || '')))
+          .slice(0, 8)
+          .map(el => [el.tagName, el.getAttribute('data-e2e'), el.getAttribute('aria-label'),
+                      el.getAttribute('aria-pressed'), (el.className || '').toString().slice(0, 40)]),
+      };
+    }""")
+    return {"url": page.url, "read": read, "facts": facts}

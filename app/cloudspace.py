@@ -833,6 +833,14 @@ async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
     return {"space_id": space_id, "status": "stopped"}
 
 
+async def dom_probe(space_id: str) -> dict[str, Any]:
+    surface = LIVE.get(space_id)
+    if surface is None:
+        raise RuntimeError("workspace is not running")
+    from app.cloud_execution import feed_probe
+    return await feed_probe(surface)
+
+
 async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> bytes:
     surface = LIVE.get(space_id)
     if surface is None:
