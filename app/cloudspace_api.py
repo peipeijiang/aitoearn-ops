@@ -154,6 +154,16 @@ def create_workspace(body: SpaceIn) -> dict[str, Any]:
     return public_workspace(cloudspace.create_space(_paths()[0], **_changes(body)))
 
 
+@router.get("/stats")
+def workspace_stats(
+    response: Response,
+    window: Literal["today", "7d", "30d"] = "7d",
+    platform: Literal["tiktok", "facebook"] | None = None,
+) -> dict[str, Any]:
+    response.headers.update(NO_CACHE)
+    return cloudspace.space_stats(_paths()[0], window=window, platform=platform)
+
+
 @router.get("/{space_id}")
 def get_workspace(space_id: str) -> dict[str, Any]:
     return public_workspace(_space_or_404(space_id))
@@ -382,3 +392,117 @@ def delete_space_schedule(schedule_id: str) -> dict[str, Any]:
     if not cloudspace.delete_schedule(_paths()[0], schedule_id):
         raise HTTPException(404, "schedule not found")
     return {"deleted": schedule_id}
+
+
+class BatchLoginRow(BaseModel):
+    """One line of the Cloud batch table.
+
+    ``exit`` is ``host:port:username:password`` and is required; ``relay`` is the
+    same shape without credentials or a configured node name, and stays optional
+    so an empty cell means the default relay.
+    """
+
+    account: str = Field(min_length=1, max_length=160)
+    password: str = Field(min_length=1, max_length=200)
+    totp: str = Field(default="", max_length=400)
+    relay: str = Field(default="", max_length=300)
+    exit: str = Field(default="", max_length=320)
+    protocol: Literal["socks5", "http"] = "socks5"
+    workspace_id: str = Field(default="", max_length=40)
+    workspace_name: str = Field(default="", max_length=40)
+
+
+class BatchLoginRequest(BaseModel):
+    rows: list[BatchLoginRow] = Field(min_length=1, max_length=50)
+
+
+@router.post("/batch-login")
+def batch_login(payload: BatchLoginRequest) -> dict[str, Any]:
+    """Queue one auto login per row, each on its own exit proxy.
+
+    A bad row fails alone: the valid rows are still queued and reported as
+    ``queued``.  When a row names a workspace, that workspace's profile is used
+    (and created first if it does not exist), so the login lands where the
+    warm-up automation will later run.
+    """
+    from app.main import parse_totp_secret, queue_authorization_login
+    from app.proxy_bridge import parse_exit_proxy, parse_relay_proxy
+
+    path, data_dir = _paths()
+    items: list[dict[str, Any]] = []
+    queued = 0
+    for index, row in enumerate(payload.rows, start=1):
+        account = row.account.strip()
+        if not account or not row.password:
+            if not account and not row.password:
+                continue
+            items.append({"index": index, "status": "failed", "error": "账号和密码都需要填写"})
+            continue
+        if not row.exit.strip():
+            items.append({"index": index, "status": "failed", "error": "缺少出口代理（host:port:用户名:密码）"})
+            continue
+        try:
+            explicit = parse_exit_proxy(row.exit, row.protocol)
+        except ValueError as exc:
+            items.append({"index": index, "status": "failed", "error": f"出口代理无效：{exc}"})
+            continue
+        if row.relay.strip():
+            try:
+                relay = parse_relay_proxy(row.relay)
+            except ValueError as exc:
+                items.append({"index": index, "status": "failed", "error": f"中转代理无效：{exc}"})
+                continue
+            if relay is not None:
+                explicit["relay"] = relay
+        two_factor_secret = row.totp.strip()
+        if two_factor_secret:
+            try:
+                parse_totp_secret(two_factor_secret)
+            except ValueError as exc:
+                items.append({"index": index, "status": "failed", "error": f"2FA 密钥无效：{exc}"})
+                continue
+        workspace_id = row.workspace_id.strip()
+        if row.workspace_name.strip():
+            space = cloudspace.create_space(
+                path,
+                name=row.workspace_name.strip(),
+                platform="tiktok",
+                proxy={"type": "external", **explicit},
+            )
+            workspace_id = space["id"]
+        if workspace_id:
+            space = cloudspace.get_space(path, workspace_id)
+            if space is None:
+                items.append({"index": index, "status": "failed", "error": f"工作区不存在：{workspace_id}"})
+                continue
+            if space.get("status") == "running":
+                items.append({"index": index, "status": "failed", "error": "工作区正在运行，请先停止再登录"})
+                continue
+        try:
+            created = queue_authorization_login(
+                login=account,
+                password=row.password,
+                note=account,
+                explicit_proxy=explicit,
+                two_factor_secret=two_factor_secret,
+                workspace_id=workspace_id,
+                profile_dir=str(cloudspace.profile_dir(data_dir, workspace_id)) if workspace_id else "",
+                operator="cloud-batch",
+                schedule=False,
+            )
+        except Exception:  # noqa: BLE001 - one row must not take the batch down
+            items.append({"index": index, "status": "failed", "error": "无法创建登录任务"})
+            continue
+        queued += 1
+        items.append({
+            "index": index,
+            "status": "queued",
+            "task_id": created["task_id"],
+            "workspace_id": workspace_id,
+            "error": "",
+        })
+    from app.main import schedule_auto_logins
+
+    if queued:
+        schedule_auto_logins()
+    return {"items": items, "queued": queued}

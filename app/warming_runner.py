@@ -480,6 +480,88 @@ class PlaywrightWarmingSurface:
             pass
 
 
+class RemoteWarmingSurface(PlaywrightWarmingSurface):
+    """A workspace whose browser already runs in its own warming container.
+
+    The cloudspace start path picks this class instead of the local one when
+    ``cloud_container.enabled()`` is true; that hook is added separately, so this
+    class only owns the attach half.  Nothing here launches or kills a browser:
+    the container keeps the profile, the proxy and the exit address, and an ops
+    process that loses its CDP connection must not take the container down.
+    """
+
+    def __init__(
+        self,
+        *,
+        url: str,
+        profile_dir: Path | None = None,
+        context_options: dict[str, Any] | None = None,
+        launch_args: list[str] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        if not url:
+            raise ValueError("RemoteWarmingSurface needs a CDP url")
+        super().__init__(
+            # The base class needs these three; this surface never launches, so
+            # only the URL carries meaning and the profile stays in the container.
+            profile_dir=Path(profile_dir) if profile_dir is not None else Path("."),
+            context_options=context_options or {},
+            launch_args=launch_args or [],
+            **kwargs,
+        )
+        self.url = url
+        self._browser: Any = None
+
+    async def _start_playwright(self) -> Any:
+        from playwright.async_api import async_playwright  # imported lazily on purpose
+
+        return await async_playwright().start()
+
+    async def open_session(self) -> None:
+        self._playwright = await self._start_playwright()
+        self._browser = await self._playwright.chromium.connect_over_cdp(self.url)
+        contexts = list(getattr(self._browser, "contexts", None) or [])
+        if contexts:
+            self._context = contexts[0]
+        else:
+            # A freshly started container has one default context with one
+            # about:blank page; a bare Chromium may have neither.
+            self._context = await self._browser.new_context()
+        self._context.set_default_timeout(20_000)
+        if self.init_script:
+            await self._context.add_init_script(self.init_script)
+        pages = list(getattr(self._context, "pages", None) or [])
+        self._page = pages[0] if pages else await self._context.new_page()
+        for page in pages:
+            await self._apply_profile(page)
+        self._context.on("page", lambda page: asyncio.create_task(self._apply_profile(page)))
+        await self._goto_home()
+        if not self.interactive:
+            await self._settle(1.5, 3.5)
+            await self._assert_logged_in()
+
+    async def close(self) -> None:
+        """Drop the CDP connection; leave the container exactly as it was.
+
+        ``Browser.close`` on a connected browser closes only the transport, but
+        ``context.close`` would close the container's real context — its pages
+        and its cookies.  So the context is never closed from here.
+        """
+        browser, self._browser = self._browser, None
+        playwright, self._playwright = self._playwright, None
+        self._context = self._page = None
+        for closer in (
+            getattr(browser, "close", None),
+            getattr(playwright, "stop", None),
+        ):
+            if closer is None:
+                continue
+            try:
+                await closer()
+            except Exception:  # noqa: BLE001 - closing must never mask the outcome
+                pass
+
+
 class FacebookWarmingSurface(PlaywrightWarmingSurface):
     """Facebook Home / Reels: same lifecycle, its own selectors.
 

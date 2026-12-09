@@ -53,7 +53,8 @@ from .warming_store import init_warming_schema
 from . import cloud_access
 from .cloudspace import init_cloud_schema, recover_cloud, shutdown_cloud, scheduler_loop as cloud_scheduler_loop
 from .batch_docs import MAX_BATCH_ROWS, compute_smart_concurrency, parse_account_document
-from .proxy_bridge import mask_proxy_label, parse_proxy_config
+from .cloud_network import resolve_proxy_node
+from .proxy_bridge import mask_proxy_label, parse_exit_proxy, parse_proxy_config, parse_relay_proxy
 from .proxy_profiles import (
     create_subscription_profile,
     delete_profile as delete_proxy_profile,
@@ -891,6 +892,7 @@ async def lifespan(_: FastAPI):
     init_warming_schema(settings.db_path)
     init_cloud_schema(settings.db_path)
     recover_cloud(settings.db_path)
+    cloudspace.backfill_account_handles(settings.db_path, _credential_vault())
     recover_authorization_tasks(settings.db_path)
     viewer_capabilities.clear()
     viewer_issued.clear()
@@ -1016,6 +1018,13 @@ class BatchAutoLoginEntry(BaseModel):
     proxy_relay: str = Field(default="", max_length=300)
     proxy_relay_username: str = Field(default="", max_length=160)
     proxy_relay_password: str = Field(default="", max_length=200)
+    # Cloud v3 batch row: one exit address per line instead of a shared proxy
+    # form. `exit` is `host:port:username:password`; `relay` is either the same
+    # shape (optional credentials) or the name of a configured System Proxy.
+    exit: str = Field(default="", max_length=320)
+    relay: str = Field(default="", max_length=320)
+    protocol: Literal["socks5", "http"] = "socks5"
+    workspace_name: str = Field(default="", max_length=40)
     # Sign the created session into one cloud workspace's persistent profile
     # so a later warm-up run starts already logged in.
     workspace_id: str = Field(default="", max_length=80, pattern=r"^(ws_[0-9a-f]{16})?$")
@@ -1884,6 +1893,86 @@ async def parse_auth_document(
     return {"rows": rows}
 
 
+def _batch_relay(text: str) -> dict[str, Any]:
+    """Resolve a batch relay line: an endpoint, or a configured System Proxy node."""
+    raw = (text or "").strip()
+    if "://" in raw or ":" in raw:
+        relay = parse_relay_proxy(raw)
+    else:
+        relay = resolve_proxy_node(raw)
+        if relay is None:
+            raise ValueError(f"找不到已配置的中转节点 {raw}")
+    if relay is None:
+        raise ValueError("缺少中转地址")
+    return relay
+
+
+def _batch_rows_detail(errors: list[dict[str, Any]], items: list[dict[str, Any]]) -> dict[str, Any]:
+    detail: dict[str, Any] = {"message": errors[0]["error"], "errors": errors}
+    if items:
+        detail["items"] = items
+    return detail
+
+
+def queue_authorization_login(
+    *,
+    login: str,
+    password: str,
+    note: str,
+    expected: str = "",
+    explicit_proxy: dict[str, Any] | None = None,
+    two_factor_secret: str = "",
+    workspace_id: str = "",
+    profile_dir: str = "",
+    operator: str,
+    schedule: bool = True,
+) -> dict[str, Any]:
+    """Queue one auto login and return its task plus viewer capability.
+
+    Shared by the operator batch form and the Cloud batch table so both go
+    through the same queue, credential store and workspace binding.  Credentials
+    stay in volatile RAM until the form fill completes; only the vault copy is
+    persisted.
+    """
+    effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
+    task_id = str(uuid4())
+    item = create_authorization_task(
+        settings.db_path,
+        task_id,
+        note,
+        expected,
+        auto_stage="queued",
+        attention_reason="排队等待空闲并发槽位…",
+        proxy_label=proxy_label,
+    )
+    capability = secrets.token_urlsafe(32)
+    viewer_capabilities[task_id] = capability
+    viewer_owners[task_id] = operator
+    viewer_issued[task_id] = time.monotonic()
+    pending_auto_credentials[task_id] = {
+        "login": login,
+        "password": password,
+        "two_factor_secret": two_factor_secret,
+        "workspace_id": workspace_id,
+        "profile_dir": profile_dir,
+    }
+    retryable_auto_credentials[task_id] = {
+        "login": login,
+        "password": password,
+        "explicit_proxy": dict(explicit_proxy) if explicit_proxy is not None else None,
+        "two_factor_secret": two_factor_secret,
+        "workspace_id": workspace_id,
+        "profile_dir": profile_dir,
+    }
+    _save_task_credentials(task_id, login, password, explicit_proxy, two_factor_secret, workspace_id)
+    if effective_proxy is not None:
+        task_proxy_configs[task_id] = effective_proxy
+    auto_queue.append(task_id)
+    if schedule:
+        schedule_auto_logins()
+    return {"item": item, "viewer_capability": capability, "task_id": task_id}
+
+
 @app.post("/api/authorization-tasks/batch-auto", status_code=201)
 async def batch_auto_authorization(
     payload: BatchAutoLoginRequest,
@@ -1895,6 +1984,7 @@ async def batch_auto_authorization(
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     created_items: list[dict[str, Any]] = []
+    row_errors: list[dict[str, Any]] = []
     parsed_entries: list[tuple[str, str, str, str, dict[str, str] | None, str]] = []
     for idx, entry in enumerate(payload.entries, start=1):
         login = entry.login.strip()
@@ -1907,24 +1997,41 @@ async def batch_auto_authorization(
                 parse_totp_secret(two_factor_secret)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=f"第 {idx} 行 2FA 密钥无效：{exc}") from exc
-        try:
-            explicit_proxy = parse_proxy_config(
-                entry.proxy,
-                entry.proxy_username,
-                entry.proxy_password,
-                entry.proxy_domain,
+        if entry.exit.strip():
+            # A bad exit only fails its own line; the rest of the batch still runs.
+            try:
+                explicit_proxy = parse_exit_proxy(entry.exit, entry.protocol)
+            except ValueError as exc:
+                row_errors.append({"index": idx, "error": f"第 {idx} 行出口代理无效：{exc}"})
+                continue
+            if entry.relay.strip():
+                try:
+                    explicit_proxy["relay"] = _batch_relay(entry.relay)
+                except ValueError as exc:
+                    row_errors.append({"index": idx, "error": f"第 {idx} 行中转代理无效：{exc}"})
+                    continue
+        else:
+            if entry.relay.strip():
+                row_errors.append({"index": idx, "error": f"第 {idx} 行填写了中转代理但没有出口代理"})
+                continue
+            try:
+                explicit_proxy = parse_proxy_config(
+                    entry.proxy,
+                    entry.proxy_username,
+                    entry.proxy_password,
+                    entry.proxy_domain,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=f"第 {idx} 行代理配置无效：{exc}") from exc
+            relay = parse_proxy_config(
+                entry.proxy_relay,
+                entry.proxy_relay_username,
+                entry.proxy_relay_password,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=f"第 {idx} 行代理配置无效：{exc}") from exc
-        relay = parse_proxy_config(
-            entry.proxy_relay,
-            entry.proxy_relay_username,
-            entry.proxy_relay_password,
-        )
-        if relay is not None:
-            if explicit_proxy is None:
-                raise HTTPException(status_code=422, detail=f"第 {idx} 行填写了中转代理但没有外部代理")
-            explicit_proxy['relay'] = relay
+            if relay is not None:
+                if explicit_proxy is None:
+                    raise HTTPException(status_code=422, detail=f"第 {idx} 行填写了中转代理但没有外部代理")
+                explicit_proxy['relay'] = relay
         note = entry.note.strip() or login[:200]
         expected = entry.expected_username.strip().lstrip("@")
         workspace_id = entry.workspace_id.strip()
@@ -1942,48 +2049,29 @@ async def batch_auto_authorization(
         parsed_entries.append(
             (login, password, note, expected, explicit_proxy, two_factor_secret, workspace_id, profile_dir))
     if not parsed_entries:
+        if row_errors:
+            raise HTTPException(status_code=400, detail=_batch_rows_detail(row_errors, []))
         raise HTTPException(status_code=422, detail="请至少填写一行有效的账号和密码")
     for (login, password, note, expected, explicit_proxy,
          two_factor_secret, workspace_id, profile_dir) in parsed_entries:
-        effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
-        task_id = str(uuid4())
-        item = create_authorization_task(
-            settings.db_path,
-            task_id,
-            note,
-            expected,
-            auto_stage="queued",
-            attention_reason="排队等待空闲并发槽位…",
-            proxy_label=proxy_label,
-        )
-        capability = secrets.token_urlsafe(32)
-        viewer_capabilities[task_id] = capability
-        viewer_owners[task_id] = operator
-        viewer_issued[task_id] = time.monotonic()
-        # Keep credentials strictly in volatile RAM until form fill completes.
-        pending_auto_credentials[task_id] = {
-            "login": login,
-            "password": password,
-            "two_factor_secret": two_factor_secret,
-            "workspace_id": workspace_id,
-            "profile_dir": profile_dir,
-        }
-        retryable_auto_credentials[task_id] = {
-            "login": login,
-            "password": password,
-            "explicit_proxy": dict(explicit_proxy) if explicit_proxy is not None else None,
-            "two_factor_secret": two_factor_secret,
-            "workspace_id": workspace_id,
-            "profile_dir": profile_dir,
-        }
-        _save_task_credentials(
-            task_id, login, password, explicit_proxy, two_factor_secret, workspace_id)
-        if effective_proxy is not None:
-            task_proxy_configs[task_id] = effective_proxy
-        auto_queue.append(task_id)
-        created_items.append({"item": item, "viewer_capability": capability})
+        created_items.append(queue_authorization_login(
+            login=login,
+            password=password,
+            note=note,
+            expected=expected,
+            explicit_proxy=explicit_proxy,
+            two_factor_secret=two_factor_secret,
+            workspace_id=workspace_id,
+            profile_dir=profile_dir,
+            operator=operator,
+            schedule=False,
+        ))
     schedule_auto_logins()
-    return {"items": [{**e, "item": _decorate_auth_task(e["item"])} for e in created_items], "scheduler": scheduler_snapshot()}
+    items = [{**e, "item": _decorate_auth_task(e["item"])} for e in created_items]
+    if row_errors:
+        # Valid rows are already queued; the 400 reports the lines that were not.
+        raise HTTPException(status_code=400, detail=_batch_rows_detail(row_errors, items))
+    return {"items": items, "scheduler": scheduler_snapshot()}
 
 
 @app.post("/api/authorization-tasks/{task_id}/start")

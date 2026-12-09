@@ -2,17 +2,47 @@
 # One service block = one warming account. `scripts/run_warming_account.sh`
 # renders this file per account; do not scale a single block to N accounts —
 # an account is a container, a volume and an exit address.
+#
+# The ops process owns the start: app/cloud_container.py runs
+# `docker compose -p ops-ws-<space_id> -f docker-compose.warming.yml up -d
+# --no-build` with WARMING_ACCOUNT / WARMING_PROXY / WARMING_EXPECTED_IP and
+# WARMING_CDP_PORT, then drives the browser over the published CDP port.
 services:
   warming:
     build:
       context: .
       dockerfile: docker/Dockerfile.warming
-    image: aitoearn-warming:p0
+    image: "${WARMING_IMAGE:-aitoearn-warming:p0}"
     container_name: "warming-${WARMING_ACCOUNT:?set WARMING_ACCOUNT}"
-    env_file: [.env.warming]
+    # The worker launches Chromium, answers /health and never exits 0 while the
+    # browser is gone, so `restart: unless-stopped` replaces a broken container.
+    command: ["python", "-m", "app.warming_worker"]
+    # The entrypoint validates the proxy before this command runs; env_file is
+    # optional because every value it could carry is also passed explicitly.
+    env_file:
+      - path: .env.warming
+        required: false
     environment:
       WARMING_PROXY: "${WARMING_PROXY:?set WARMING_PROXY}"
       WARMING_EXPECTED_IP: "${WARMING_EXPECTED_IP:-}"
+      WARMING_PROFILE_DIR: /data/warming_profiles
+    # CDP is published to the loopback of the host only: 127.0.0.1 is the ops
+    # process on this machine, never a public interface. The health port 8099
+    # is deliberately not published — the healthcheck below reads it from
+    # inside the container.
+    ports:
+      - "127.0.0.1:${WARMING_CDP_PORT:?set WARMING_CDP_PORT}:9222"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # The entrypoint's proxy probe can take 15 s before the worker starts.
+      start_period: 30s
     cap_add: [NET_ADMIN]
     security_opt: ["no-new-privileges:true"]
     read_only: true

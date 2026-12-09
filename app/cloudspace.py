@@ -25,12 +25,12 @@ import secrets
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
 from weakref import WeakValueDictionary
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app import cloud_browser, cloud_execution
-from app.cloud_network import browser_proxy, has_external_relay, is_batch_route
+from app.cloud_network import browser_proxy, has_external_relay, is_batch_route, network_summary
 from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError
 from app.automations import WarmingScript, platform_of
 from app.browser_profile import build_profile
@@ -105,6 +105,7 @@ def init_cloud_schema(path: Path) -> None:
         conn.executescript(SCHEMA)
         for table, column, definition in (
             ("cloud_spaces", "archived_at", "TEXT"),
+            ("cloud_spaces", "account_handle", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_executions", "schedule_id", "TEXT"),
             ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
             ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
@@ -133,6 +134,34 @@ def recover_cloud(path: Path) -> None:
         )
 
 
+def backfill_account_handles(path: Path, vault: Any) -> int:
+    """Name each workspace card after the account the vault already holds.
+
+    Runs once at startup and stays idempotent: an empty handle is filled from the
+    newest vault entry of that workspace, a handle a person typed is never
+    overwritten.  The vault is optional so a host without one still boots.
+    """
+    try:
+        pairs = vault.workspace_logins()
+    except (AttributeError, OSError):
+        return 0
+    handled: dict[str, str] = {}
+    for workspace_id, login in pairs:
+        handled.setdefault(workspace_id, login)
+    if not handled:
+        return 0
+    changed = 0
+    with connect(path) as conn:
+        for workspace_id, login in handled.items():
+            cursor = conn.execute(
+                "UPDATE cloud_spaces SET account_handle = ? "
+                "WHERE id = ? AND (account_handle IS NULL OR account_handle = '')",
+                (login[:200], workspace_id),
+            )
+            changed += cursor.rowcount or 0
+    return changed
+
+
 # --------------------------------------------------------------------------
 # rows
 # --------------------------------------------------------------------------
@@ -148,6 +177,8 @@ def _row(row: Any) -> dict[str, Any] | None:
             space[key.removesuffix("_json")] = json.loads(raw) if raw else default
         except json.JSONDecodeError:
             space[key.removesuffix("_json")] = default
+    if "proxy" in space:
+        space["network"] = network_summary(space["proxy"])
     return space
 
 
@@ -200,6 +231,7 @@ def update_space(path: Path, space_id: str, changes: dict[str, Any]) -> dict[str
             (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}), json.dumps(updated["viewport"]),
              updated["home_url"], updated["timeout_seconds"], space_id),
         )
+    updated["network"] = network_summary(updated["proxy"])
     return updated
 
 
@@ -482,6 +514,73 @@ def profile_dir(data_dir: Path, space_id: str) -> Path:
     return Path(data_dir) / "cloud_spaces" / space_id
 
 
+def _container_proxy_url(proxy: dict[str, Any]) -> str:
+    """Turn ``browser_proxy`` output into the URL the container entrypoint gets.
+
+    The entrypoint validates it and pins egress to that address, so an
+    unparseable value must fail here rather than inside a container start.
+    """
+    from urllib.parse import quote, urlsplit
+
+    server = str(proxy.get("server") or "")
+    parts = urlsplit(server)
+    if not parts.hostname or not parts.port:
+        raise ProxyRouteError("proxy_unavailable", "This workspace proxy is incomplete. Set it again in Network.")
+    credentials = ""
+    username = proxy.get("username")
+    if username:
+        credentials = f"{quote(str(username), safe='')}:{quote(str(proxy.get('password') or ''), safe='')}@"
+    return f"{parts.scheme or 'http'}://{credentials}{parts.hostname}:{parts.port}"
+
+
+async def _container_surface(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
+    """Attach to the workspace's own container instead of launching locally.
+
+    Only reached when ``OPS_CLOUD_CONTAINERS=1``; the container owns the profile,
+    the proxy and the exit IP, and this process owns nothing but the CDP link.
+    """
+    from app import cloud_container
+    from app.warming_runner import RemoteWarmingSurface
+
+    network = space.get("proxy") or {}
+    try:
+        proxy = browser_proxy(network)
+    except ValueError:
+        raise ProxyRouteError(
+            "proxy_unavailable", "This workspace proxy is unavailable. Check its network settings.",
+        ) from None
+    if not proxy or not proxy.get("server"):
+        raise ProxyRouteError(
+            "container_needs_proxy",
+            "A workspace container needs an exit proxy. Choose one in Network first.",
+        )
+    spec = cloud_container.Spec(
+        space_id=space["id"],
+        account=space["id"],
+        proxy_url=_container_proxy_url(proxy),
+        expected_ip=str(network.get("expected_ip") or ""),
+    )
+    info = await asyncio.to_thread(cloud_container.up, spec)
+    viewport = space.get("viewport") or {"width": 1920, "height": 1080}
+    return RemoteWarmingSurface(
+        url=str(info.get("cdp") or ""),
+        profile_dir=profile_dir(data_dir, space["id"]),
+        context_options={"viewport": {"width": int(viewport["width"]), "height": int(viewport["height"])}},
+        launch_args=[],
+        headless=headless,
+        home_url=space["home_url"] if manual else "about:blank",
+        interactive=True,
+    )
+
+
+async def _open_surface(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
+    from app import cloud_container
+
+    if cloud_container.enabled():
+        return await _container_surface(space, data_dir, headless=headless, manual=manual)
+    return _surface_for(space, data_dir, headless=headless, manual=manual)
+
+
 def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
     if SURFACE_FACTORY is not None:
         return SURFACE_FACTORY(space=space, data_dir=data_dir)
@@ -541,12 +640,16 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         set_space_status(path, space_id, "starting")
         surface = None
         pinned_proxy = None
+        from app import cloud_container
+
+        containerised = cloud_container.enabled()
         try:
-            surface = _surface_for(space, data_dir, headless=headless, manual=manual)
-            pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
-            if pinned_proxy is not None:
-                _PINNED_PROXIES[space_id] = pinned_proxy
-            await asyncio.wait_for(surface.open_session(), timeout=90)
+            surface = await _open_surface(space, data_dir, headless=headless, manual=manual)
+            if not containerised:
+                pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
+                if pinned_proxy is not None:
+                    _PINNED_PROXIES[space_id] = pinned_proxy
+            await asyncio.wait_for(surface.open_session(), timeout=120 if containerised else 90)
             LIVE[space_id] = surface
             cloud_browser.opened(space, surface, lambda: stop_space(path, space_id),
                                  automation_busy=lambda: has_live_execution(path, space_id))
@@ -598,6 +701,13 @@ async def _close_space(path: Path, space_id: str) -> None:
         try:
             await _close_pinned_proxy(space_id)
         finally:
+            from app import cloud_container
+
+            if cloud_container.enabled():
+                # The container outlives this process only while the workspace is
+                # open; closing the workspace is the operator asking for it to stop.
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(cloud_container.down, space_id)
             set_space_status(path, space_id, "stopped")
 
 
@@ -914,3 +1024,115 @@ async def stream_jpeg(space_id: str, *, timeout: float = 10.0, min_interval: flo
         if not caster._viewers and CASTERS.get(space_id) is caster:
             CASTERS.pop(space_id, None)
             await caster.stop()
+
+
+# --------------------------------------------------------------------------
+# stats
+# --------------------------------------------------------------------------
+STATS_WINDOWS = {"today": 1, "7d": 7, "30d": 30}
+
+_TERMINAL_SQL = "('succeeded', 'failed', 'needs_login', 'stopped')"
+_SECONDS_SQL = (
+    "COALESCE(SUM(CASE WHEN e.started_at IS NOT NULL AND e.finished_at IS NOT NULL "
+    "THEN max(0, CAST(strftime('%s', e.finished_at) AS INTEGER) - CAST(strftime('%s', e.started_at) AS INTEGER)) "
+    "ELSE 0 END), 0)"
+)
+_ABNORMAL_SQL = "COALESCE(SUM(CASE WHEN e.finished_at IS NULL THEN 1 ELSE 0 END), 0)"
+
+
+def space_stats(path: Path, *, window: str = "7d", platform: str | None = None) -> dict[str, Any]:
+    """Aggregate terminal executions per workspace for the data page.
+
+    Runs are counted by the local date of ``started_at``; a terminal execution
+    that never finished still counts as a run, contributes no seconds and is
+    reported as abnormal.  Aggregation stays in SQLite — three grouped queries
+    feed every workspace, including the ones with no runs at all.
+    """
+    buckets = STATS_WINDOWS.get(window)
+    if buckets is None:
+        raise ValueError(f"unknown stats window {window!r}")
+    start_day = date.today() - timedelta(days=buckets - 1)
+    since = f"-{buckets - 1} days"
+    scope = (
+        "FROM cloud_executions e JOIN cloud_spaces s ON s.id = e.space_id "
+        f"WHERE e.status IN {_TERMINAL_SQL} AND s.archived_at IS NULL "
+        "AND date(e.started_at, 'localtime') >= date('now', 'localtime', ?) "
+        "AND (? IS NULL OR s.platform = ?)"
+    )
+    with connect(path) as conn:
+        grouped = conn.execute(
+            "SELECT e.space_id AS space_id, COUNT(*) AS runs, "
+            f"{_SECONDS_SQL} AS seconds, {_ABNORMAL_SQL} AS abnormal, "
+            "(SELECT MAX(last.started_at) FROM cloud_executions last "
+            f"WHERE last.space_id = e.space_id AND last.status IN {_TERMINAL_SQL}) AS last_run_at "
+            f"{scope} GROUP BY e.space_id",
+            (since, platform, platform),
+        ).fetchall()
+        if buckets == 1:
+            todays = grouped
+        else:
+            todays = conn.execute(
+                "SELECT e.space_id AS space_id, COUNT(*) AS runs, "
+                f"{_SECONDS_SQL} AS seconds "
+                f"{scope} AND date(e.started_at, 'localtime') = date('now', 'localtime') "
+                "GROUP BY e.space_id",
+                (since, platform, platform),
+            ).fetchall()
+        dailies = conn.execute(
+            "SELECT e.space_id AS space_id, date(e.started_at, 'localtime') AS day, COUNT(*) AS runs "
+            f"{scope} GROUP BY e.space_id, day",
+            (since, platform, platform),
+        ).fetchall()
+
+    per_window = {row["space_id"]: row for row in grouped}
+    per_today = {row["space_id"]: row for row in todays}
+    daily: dict[str, list[int]] = {}
+    for row in dailies:
+        try:
+            day = date.fromisoformat(str(row["day"]))
+        except ValueError:
+            continue
+        offset = (day - start_day).days
+        if not 0 <= offset < buckets:
+            continue
+        daily.setdefault(row["space_id"], [0] * buckets)[offset] += int(row["runs"] or 0)
+
+    totals = {"accounts": 0, "runs": 0, "seconds": 0, "abnormal": 0}
+    rows: list[dict[str, Any]] = []
+    for space in list_spaces(path):
+        if platform is not None and space["platform"] != platform:
+            continue
+        space_id = space["id"]
+        aggregate = per_window.get(space_id)
+        today_aggregate = per_today.get(space_id)
+        network = space.get("network") or network_summary(space.get("proxy"))
+        row: dict[str, Any] = {
+            "space_id": space_id,
+            "name": space["name"],
+            "platform": space["platform"],
+            "account_handle": space.get("account_handle") or "",
+        }
+        if network.get("exit"):
+            row["exit"] = network["exit"]
+        row["relay"] = network.get("relay", "")
+        row["relay_mode"] = network.get("relay_mode", "none")
+        row["today"] = {
+            "runs": int(today_aggregate["runs"]) if today_aggregate else 0,
+            "seconds": int(today_aggregate["seconds"]) if today_aggregate else 0,
+        }
+        row["window"] = {
+            "runs": int(aggregate["runs"]) if aggregate else 0,
+            "seconds": int(aggregate["seconds"]) if aggregate else 0,
+        }
+        row["last_run_at"] = (aggregate["last_run_at"] if aggregate else None) or None
+        row["daily"] = daily.get(space_id) or [0] * buckets
+        totals["accounts"] += 1
+        totals["runs"] += row["window"]["runs"]
+        totals["seconds"] += row["window"]["seconds"]
+        totals["abnormal"] += int(aggregate["abnormal"]) if aggregate else 0
+        rows.append(row)
+    rows.sort(key=lambda item: (-item["window"]["seconds"], item["name"]))
+    generated_at = utc_now()
+    if generated_at.endswith("+00:00"):
+        generated_at = generated_at[:-6] + "Z"
+    return {"window": window, "generated_at": generated_at, "totals": totals, "rows": rows}

@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>云工作区 v3 · 设计稿</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --card:#fff; --line:#e5e8ee; --ink:#1f2430; --muted:#6b7280;
+    --blue:#2563eb; --blue-soft:#eff4ff; --green:#0f9d58; --amber:#c77700;
+    --red:#d92d20; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  h1{font-size:30px;letter-spacing:-.5px;margin:0}
+  h2{font-size:16px;margin:0}
+  h3{font-size:13px;margin:0;color:#667085;font-weight:600;letter-spacing:.3px}
+  .wrap{max-width:1240px;margin:0 auto;padding:26px 24px 72px}
+  .muted{color:var(--muted);font-size:13px;margin:6px 0 0}
+  .screen{border-top:1px dashed #d5dae4;margin-top:34px;padding-top:22px}
+  .screen-label{font-size:12px;color:var(--muted);letter-spacing:.4px;margin-bottom:14px}
+  .top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:18px 0 20px}
+  .top-actions{display:flex;gap:10px;align-items:center}
+  .btn{border:0;border-radius:10px;padding:9px 16px;font-size:13.5px;cursor:pointer;font-weight:500}
+  .primary{background:var(--blue);color:#fff}
+  .ghost{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+  .quiet{background:transparent;color:var(--blue);padding:6px 8px}
+  .tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:18px}
+  .tab{padding:10px 2px;font-size:13.5px;color:var(--muted);border-bottom:2px solid transparent}
+  .tab.on{color:var(--blue);border-color:var(--blue);font-weight:600}
+  .filters{display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+  .chip{border-radius:999px;padding:6px 13px;font-size:12.5px;background:#fff;
+    box-shadow:inset 0 0 0 1px var(--line);color:#46505f;cursor:pointer}
+  .chip.on{background:var(--blue-soft);color:var(--blue);box-shadow:inset 0 0 0 1px #c7d7ff;font-weight:600}
+  .search{margin-left:auto;display:flex;align-items:center;gap:8px;background:#fff;
+    border-radius:10px;padding:7px 12px;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+  @media (max-width:1080px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media (max-width:720px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border-radius:var(--radius);box-shadow:0 1px 2px rgba(16,24,40,.04),inset 0 0 0 1px var(--line);padding:16px 16px 13px;display:flex;flex-direction:column;gap:10px}
+  .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .name{font-weight:600;font-size:15px}
+  .id{font-size:11.5px;color:#98a2b3;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:999px;padding:3px 9px;background:#f2f4f7;color:#475467}
+  .pill i{width:6px;height:6px;border-radius:50%;background:currentColor;display:block}
+  .pill.run{background:#ecfdf3;color:var(--green)}
+  .pill.warn{background:#fffaeb;color:var(--amber)}
+  .pill.bad{background:#fef3f2;color:var(--red)}
+  .account{font-size:14px;font-weight:600;letter-spacing:.1px}
+  .account.none{color:#98a2b3;font-weight:500}
+  .meta{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:12.5px;color:#475467}
+  .meta span:nth-child(odd){color:#98a2b3}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  .net{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:1px}
+  .net .tag{font-size:11.5px;padding:2px 8px;border-radius:6px;background:#f4f6f9;color:#57606e;display:inline-flex;gap:5px;align-items:center}
+  .net .tag b{font-weight:600;color:#344054}
+  .net .tag.blue{background:var(--blue-soft);color:#1d4ed8}
+  .net .tag.slate{background:#f8fafc;color:#667085;box-shadow:inset 0 0 0 1px #eef1f5}
+  .tags{display:flex;gap:6px;flex-wrap:wrap}
+  .tag{font-size:11.5px;padding:2px 8px;border-radius:6px;background:#f4f6f9;color:#57606e}
+  .tag.blue{background:var(--blue-soft);color:var(--blue)}
+  .tag.warn{background:#fffaeb;color:var(--amber)}
+  .card-foot{display:flex;gap:8px;align-items:center;border-top:1px solid #f0f2f6;padding-top:11px;margin-top:2px}
+  .card-foot .grow{flex:1}
+  .link{color:var(--blue);font-size:12.5px;cursor:pointer;background:none;border:0;padding:4px 2px}
+  .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+  .tile{background:#fff;border-radius:var(--radius);box-shadow:inset 0 0 0 1px var(--line);padding:14px 16px}
+  .tile .k{font-size:12px;color:#98a2b3}
+  .tile .v{font-size:24px;font-weight:600;letter-spacing:-.4px;margin-top:4px}
+  .tile .v small{font-size:12.5px;font-weight:500;color:#667085;margin-left:4px;letter-spacing:0}
+  .table{background:#fff;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line);overflow:hidden}
+  .sheet{overflow-x:auto}
+  .sheet .tr{min-width:1180px}
+  .tr{display:grid;align-items:center;gap:8px;padding:10px 14px;font-size:13px;border-top:1px solid #f0f2f6}
+  .tr:first-child{border-top:0;background:#fafbfc;color:#667085;font-size:11.5px;font-weight:600}
+  .tr.dim{color:#98a2b3}
+  .sheet .tr.err .inp{font-size:11.4px}
+  .stats .tr{grid-template-columns:1.5fr .8fr 1.6fr .7fr .8fr .7fr .8fr 1fr 1.2fr}
+  .num{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+  .spark{display:flex;gap:3px;align-items:flex-end;height:20px}
+  .spark i{width:6px;background:#c7d7ff;border-radius:2px;display:block}
+  .spark i.hot{background:var(--blue)}
+  .sheet .tr{grid-template-columns:28px .92fr .86fr 1.1fr 1.42fr 2.55fr .64fr .92fr;gap:9px}
+  .sheet .inp{font-size:11.2px}
+  .sheet .tr.err{background:#fffbfa}
+  .cell{padding:2px 0}
+  .inp{width:100%;border:1px solid transparent;background:transparent;border-radius:6px;padding:5px 7px;font-size:11.8px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#1f2430}
+  .inp:hover{border-color:#e5e8ee}
+  .inp:focus{outline:0;border-color:var(--blue);background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.10)}
+  .inp.bad{border-color:#fda29b;background:#fff}
+  .inp::placeholder{color:#b3bac6;font-family:-apple-system,"PingFang SC",sans-serif}
+  .hintcell{font-size:11.5px;color:#98a2b3}
+  .errline{color:var(--red);font-size:11.5px;margin-top:3px}
+  .okline{color:var(--green);font-size:11.5px}
+  .sheet-foot{display:flex;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid #f0f2f6;background:#fafbfc}
+  .sheet-foot .grow{flex:1}
+  .legend{display:flex;gap:16px;font-size:12px;color:#667085}
+  .legend b{font-weight:600;color:var(--ink)}
+  .note{background:#f8fafc;border:1px solid #eef1f5;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#475467}
+  .note code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f7;padding:1px 5px;border-radius:4px;font-size:11.5px}
+  .seg{display:inline-flex;background:#f2f4f7;border-radius:9px;padding:3px}
+  .seg button{border:0;background:transparent;padding:6px 13px;border-radius:7px;font-size:12.5px;color:#475467;cursor:pointer}
+  .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.10);font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div>
+      <h1>云工作区</h1>
+      <p class="muted">每个账号一个容器：独立登录态、独立出口、独立资源。停容器不删登录态。</p>
+    </div>
+    <div class="top-actions">
+      <button class="btn ghost">批量登录</button>
+      <button class="btn primary">＋ 创建新工作区</button>
+    </div>
+  </div>
+
+  <!-- ① 数据 -->
+  <div class="screen" style="border-top:0;margin-top:0;padding-top:0">
+    <div class="screen-label">① 数据 · 每个账号 / 平台跑了多少次、多久（口径见下方注释）</div>
+
+    <div class="tiles">
+      <div class="tile"><div class="k">今日养号</div><div class="v">4 <small>个号</small></div></div>
+      <div class="tile"><div class="k">今日次数</div><div class="v">27 <small>次</small></div></div>
+      <div class="tile"><div class="k">今日时长</div><div class="v">1h 48m</div></div>
+      <div class="tile"><div class="k">7 日时长</div><div class="v">9h 12m <small>6 个号</small></div></div>
+    </div>
+
+    <div class="filters">
+      <div class="seg"><button class="on">今日</button><button>7 日</button><button>30 日</button></div>
+      <div class="chip on">全部平台</div>
+      <div class="chip">TikTok</div>
+      <div class="chip">Facebook</div>
+      <div class="search">🔍 搜索账号</div>
+    </div>
+
+    <div class="table stats">
+      <div class="tr"><span>账号</span><span>平台</span><span>出口</span><span class="num">今日次数</span><span class="num">今日时长</span><span class="num">7 日次数</span><span class="num">7 日时长</span><span>最近一次</span><span>近 7 天</span></div>
+      <div class="tr"><span><b>@fqlrxbsadtfw</b></span><span>TikTok</span><span class="mono">203.166.135.206</span><span class="num">9</span><span class="num">34m</span><span class="num">63</span><span class="num">4h 05m</span><span>14:32</span><span class="spark"><i style="height:9px"></i><i style="height:14px"></i><i class="hot" style="height:20px"></i><i style="height:12px"></i><i style="height:17px"></i><i class="hot" style="height:18px"></i><i style="height:8px"></i></span></div>
+      <div class="tr"><span><b>@zvhgkfgjytaa</b></span><span>TikTok</span><span class="mono">23.177.152.31</span><span class="num">6</span><span class="num">24m</span><span class="num">41</span><span class="num">2h 30m</span><span>13:58</span><span class="spark"><i style="height:6px"></i><i style="height:11px"></i><i style="height:15px"></i><i class="hot" style="height:19px"></i><i style="height:10px"></i><i style="height:13px"></i><i style="height:7px"></i></span></div>
+      <div class="tr"><span><b>@uersheqevids</b></span><span>TikTok</span><span class="mono">203.166.136.140</span><span class="num">5</span><span class="num">22m</span><span class="num">38</span><span class="num">2h 51m</span><span>12:20</span><span class="spark"><i style="height:12px"></i><i style="height:9px"></i><i style="height:16px"></i><i style="height:8px"></i><i class="hot" style="height:18px"></i><i style="height:14px"></i><i style="height:5px"></i></span></div>
+      <div class="tr"><span><b>@avdzlomyaocr</b></span><span>TikTok</span><span class="mono">130.12.42.168</span><span class="num">7</span><span class="num">28m</span><span class="num">—</span><span class="num">—</span><span>新建</span><span class="spark"><i style="height:4px"></i><i style="height:8px"></i><i style="height:13px"></i><i style="height:16px"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i></span></div>
+      <div class="tr dim"><span><b>@wgstcy.wyfjlh</b></span><span>TikTok</span><span class="mono">61.13.170.93</span><span class="num">0</span><span class="num">0m</span><span class="num">0</span><span class="num">0m</span><span>—</span><span class="spark"><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i></span></div>
+    </div>
+
+    <div class="note" style="margin-top:12px">
+      口径：次数 = 已完成的 <code>cloud_executions</code> 条数；时长 = <code>finished_at − started_at</code> 求和（不含排队与等待人工的时间）；
+      趋势 = 每日次数，深色为当日最高。同一账号换平台/换出口会拆行，不合并。
+    </div>
+
+    <!-- ③ 工作区卡片 -->
+    <div class="screen">
+      <div class="screen-label">② 工作区卡片 · 网络一行说清「出口在哪、从哪中转」</div>
+      <div class="grid">
+
+        <div class="card">
+          <div class="card-head"><div><div class="name">SG-01</div><div class="id">ws_da0798…c941</div></div><div class="pill run"><i></i>运行中</div></div>
+          <div class="account">@fqlrxbsadtfw</div>
+          <div class="meta">
+            <span>登录</span><span>12-09 14:32 · 2 小时前</span>
+            <span>容器</span><span class="mono">ops-ws-…c941 · 1h 12m</span>
+          </div>
+          <div class="net">
+            <span class="tag blue">出口 <b>203.166.135.206:443</b></span>
+            <span class="tag slate">中转 默认 · SG-Relay</span>
+          </div>
+          <div class="tags"><span class="tag blue">已登录</span><span class="tag">2FA 已绑定</span><span class="tag">今日 9 次 · 34m</span></div>
+          <div class="card-foot">
+            <button class="btn primary" style="padding:6px 12px;font-size:12.5px">养号</button>
+            <button class="link">画面</button>
+            <span class="grow"></span>
+            <button class="link">网络</button>
+            <button class="link">停止</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><div class="name">SG-02</div><div class="id">ws_8d1560…a207</div></div><div class="pill warn"><i></i>待验证</div></div>
+          <div class="account none">未登录</div>
+          <div class="meta">
+            <span>登录</span><span>—</span>
+            <span>容器</span><span class="mono">ops-ws-…a207 · 0h 04m</span>
+          </div>
+          <div class="net">
+            <span class="tag blue">出口 <b>23.177.152.31:443</b></span>
+            <span class="tag">中转 香港-1 · 180 ms</span>
+          </div>
+          <div class="tags"><span class="tag warn">等待验证码</span><span class="tag">3 分钟前提交</span></div>
+          <div class="card-foot">
+            <button class="btn primary" style="padding:6px 12px;font-size:12.5px">继续登录</button>
+            <button class="link">画面</button>
+            <span class="grow"></span>
+            <button class="link">网络</button>
+            <button class="link">停止</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><div><div class="name">SG-04</div><div class="id">ws_ef08f5…3666</div></div><div class="pill"><i></i>已停止</div></div>
+          <div class="account">@uersheqevids</div>
+          <div class="meta">
+            <span>登录</span><span>12-08 21:04</span>
+            <span>容器</span><span class="mono">— 已删除 · 卷保留</span>
+          </div>
+          <div class="net">
+            <span class="tag blue">出口 <b>203.166.136.140:443</b></span>
+            <span class="tag slate">中转 默认 · SG-Relay</span>
+          </div>
+          <div class="tags"><span class="tag">已登录</span><span class="tag">7 日 38 次 · 2h 51m</span></div>
+          <div class="card-foot">
+            <button class="btn ghost" style="padding:6px 12px;font-size:12.5px">启动</button>
+            <span class="grow"></span>
+            <button class="link">网络</button>
+            <button class="link">删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ③ 批量登录表格 -->
+    <div class="screen">
+      <div class="screen-label">③ 批量登录 · 在线表格，一行一个账号；中转可空，出口必填</div>
+
+      <div class="note" style="margin-bottom:12px">
+        出口格式 <code>host:port:用户名:密码</code>，例 <code>203.166.135.206:443:qcUeYxPbCLNU:5OO7HRzQRj</code>；
+        中转留空 = 默认中转（SG-Relay）。支持从 Excel / CSV 整块粘贴，自动按列填。
+      </div>
+
+      <div class="table sheet" id="sheet">
+        <div class="tr"><span>#</span><span>账号</span><span>密码</span><span>2FA</span><span>中转代理（选填）</span><span>出口代理（必填）</span><span>协议</span><span>校验</span></div>
+
+        <div class="tr ok">
+          <span class="num" style="text-align:left">1</span>
+          <div class="cell"><input class="inp" value="fqlrxbsadtfw" /></div>
+          <div class="cell"><input class="inp" value="Ba1234ed!" /></div>
+          <div class="cell"><input class="inp" value="JBSWY3DPEHPK3PXP" /></div>
+          <div class="cell"><input class="inp" placeholder="留空 = 默认中转" value="" /></div>
+          <div class="cell"><input class="inp" value="203.166.135.206:443:qcUeYxPbCLNU:5OO7HRzQRj" /><div class="okline">可解析 · 203.166.135.206:443</div></div>
+          <div class="cell"><input class="inp" value="socks5" /></div>
+          <div class="cell"><span class="tag blue">就绪</span></div>
+        </div>
+
+        <div class="tr ok">
+          <span class="num" style="text-align:left">2</span>
+          <div class="cell"><input class="inp" value="zvhgkfgjytaa" /></div>
+          <div class="cell"><input class="inp" value="Ba1234ed!" /></div>
+          <div class="cell"><input class="inp" value="KRSXG5CTMVRXEZLU" /></div>
+          <div class="cell"><input class="inp" value="http://172.18.0.10:7902" /></div>
+          <div class="cell"><input class="inp" value="23.177.152.31:443:qcUeYxPbCLNU:5OO7HRzQRj" /><div class="okline">可解析 · 23.177.152.31:443</div></div>
+          <div class="cell"><input class="inp" value="socks5" /></div>
+          <div class="cell"><span class="tag blue">就绪</span></div>
+        </div>
+
+        <div class="tr err">
+          <span class="num" style="text-align:left">3</span>
+          <div class="cell"><input class="inp" value="uersheqevids" /></div>
+          <div class="cell"><input class="inp" value="Ba1234ed!" /></div>
+          <div class="cell"><input class="inp" value="MZXW6YTBOI======" /></div>
+          <div class="cell"><input class="inp" value="" placeholder="留空 = 默认中转" /></div>
+          <div class="cell"><input class="inp bad" value="203.166.136.140:443:qcUeYxPbCLNU" /><div class="errline">缺一段：需要 host:port:用户名:密码（4 段，用 : 分隔）</div></div>
+          <div class="cell"><input class="inp" value="socks5" /></div>
+          <div class="cell"><span class="tag" style="background:#fef3f2;color:var(--red)">格式错误</span></div>
+        </div>
+
+        <div class="tr ok">
+          <span class="num" style="text-align:left">4</span>
+          <div class="cell"><input class="inp" value="avdzlomyaocr" /></div>
+          <div class="cell"><input class="inp" value="Ba1234ed!" /></div>
+          <div class="cell"><input class="inp" value="GEZDGNBVGY3TQOJQ" /></div>
+          <div class="cell"><input class="inp" value="香港-2" placeholder="留空 = 默认中转" /></div>
+          <div class="cell"><input class="inp" value="130.12.42.168:443:qcUeYxPbCLNU:5OO7HRzQRj" /><div class="okline">可解析 · 130.12.42.168:443</div></div>
+          <div class="cell"><input class="inp" value="socks5" /></div>
+          <div class="cell"><span class="tag blue">就绪</span></div>
+        </div>
+
+        <div class="tr">
+          <span class="num" style="text-align:left">5</span>
+          <div class="cell"><input class="inp" placeholder="账号或邮箱" /></div>
+          <div class="cell"><input class="inp" placeholder="密码" /></div>
+          <div class="cell"><input class="inp" placeholder="可选" /></div>
+          <div class="cell"><input class="inp" placeholder="留空 = 默认中转" /></div>
+          <div class="cell"><input class="inp" placeholder="203.166.135.206:443:user:pass" /></div>
+          <div class="cell"><input class="inp" value="socks5" /></div>
+          <div class="cell"><span class="hintcell">待填</span></div>
+        </div>
+
+        <div class="sheet-foot">
+          <span class="legend">已填 <b>4</b> 行 · 就绪 <b>3</b> · 错误 <b>1</b> · 空白 <b>1</b></span>
+          <span class="grow"></span>
+          <button class="btn ghost">从剪贴板粘贴</button>
+          <button class="btn ghost">校验表格</button>
+          <button class="btn primary">开始登录（3）</button>
+        </div>
+      </div>
+
+      <div class="note" style="margin-top:12px">
+        凭据只写进工作区密文（<code>credential_vault</code>），页面回显时密码与出口密码一律打码；每行登录成功后卡片上出现
+        <code>@账号</code>、登录时间、出口与中转标签。同一出口重复分配会标黄，允许但提示。
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // 出口代理格式校验：host:port:user:pass
+  const EXIT_RE = /^([a-z0-9.\-]+):(\d{2,5}):([^:\s]+):([^:\s]+)$/i;
+  function validateExit(node) {
+    const input = node.querySelector('.inp.bad, .inp');
+    if (!input) return;
+    const v = input.value.trim();
+    let line = node.querySelector('.errline, .okline');
+    if (!line) { line = document.createElement('div'); node.appendChild(line); }
+    if (!v) { input.classList.remove('bad'); line.className = 'hintcell'; line.textContent = ''; return; }
+    const m = v.match(EXIT_RE);
+    if (!m) {
+      input.classList.add('bad');
+      line.className = 'errline';
+      line.textContent = v.split(':').length !== 4
+        ? `缺一段：需要 host:port:用户名:密码（4 段，用 : 分隔）`
+        : '端口或主机不合法';
+    } else {
+      input.classList.remove('bad');
+      line.className = 'okline';
+      line.textContent = `可解析 · ${m[1]}:${m[2]}`;
+    }
+  }
+  document.querySelectorAll('#sheet .inp').forEach(el => {
+    if (el.value.includes(':') && el.value.split(':').length >= 4) {
+      el.addEventListener('input', () => validateExit(el.parentElement));
+    }
+  });
+
+  // 表格整块粘贴：Tab / 逗号分隔，按列写入
+  document.addEventListener('paste', (e) => {
+    const text = (e.clipboardData || window.clipboardData).getData('text');
+    if (!text || !/[\t,]/.test(text)) return;
+    const rows = text.trim().split(/\r?\n/).map(r => r.split(/\t|,(?=[^,]*:)/));
+    if (rows.length < 1) return;
+    const first = prompt('把粘贴内容写入从第几行开始？', '3');
+    if (!first) return;
+    e.preventDefault();
+    alert('原型：将写入 ' + rows.length + ' 行，起始行 ' + first);
+  });
+</script>
+</body>
+</html>

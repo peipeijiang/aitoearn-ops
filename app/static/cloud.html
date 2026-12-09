@@ -6,7 +6,7 @@
 <base href="__OPS_BASE__/" />
 <title>云工作区 · AiToEarn Ops</title>
 <link rel="stylesheet" href="static/styles.css" />
-<link rel="stylesheet" href="static/cloud.css?v=20261209d" />
+<link rel="stylesheet" href="static/cloud.css?v=20261209f" />
 </head>
 <body class="cloud-body">
 <header class="cloud-header" hidden>
@@ -24,13 +24,14 @@
       <div><h1 id="overview-title">云工作区</h1><p>为每个平台账号保留独立的浏览器、登录状态和网络设置。</p></div>
       <div class="actions">
         <a class="ghost-button" href="https://docs.aitoearn.ai/zh/help/cloud-workspace/index.md" target="_blank" rel="noopener noreferrer">完整指南 ↗</a>
-        <button class="ghost-button" id="proxy-list">系统代理</button>
+        <button class="ghost-button" id="batch-login">批量登录</button>
         <button class="primary-button" id="new-workspace">＋ 创建工作区</button>
       </div>
     </div>
     <nav class="section-nav" aria-label="工作区功能">
       <a id="browser-view" href="cloud-space">云浏览器</a>
       <a id="automation-view" href="cloud-space?view=automation">账号自动化</a>
+      <a id="data-view" href="cloud-space?view=data">数据</a>
     </nav>
     <div id="browser-overview" hidden>
       <section id="guide" class="guide" aria-labelledby="guide-title" hidden>
@@ -49,6 +50,28 @@
     <section id="automation-overview" aria-labelledby="mode-title" hidden>
       <div class="section-head"><h2 id="mode-title">选择运行模式</h2><p>选择一个工作区，打开对应的脚本表单。</p></div>
       <div id="mode-cards" class="mode-cards"></div>
+    </section>
+    <section id="data-overview" aria-labelledby="data-title" hidden>
+      <div class="section-head"><h2 id="data-title">养号数据</h2><p>按账号和平台统计已完成的养号次数与时长。</p></div>
+      <div id="stat-tiles" class="stat-tiles" aria-live="polite"></div>
+      <div class="stats-filters">
+        <div class="seg" role="group" aria-label="统计窗口">
+          <button type="button" data-window="today" aria-pressed="false">今日</button>
+          <button type="button" data-window="7d" aria-pressed="true">7 日</button>
+          <button type="button" data-window="30d" aria-pressed="false">30 日</button>
+        </div>
+        <div class="chips" role="group" aria-label="平台筛选">
+          <button type="button" class="chip" data-platform="" aria-pressed="true">全部平台</button>
+          <button type="button" class="chip" data-platform="tiktok" aria-pressed="false">TikTok</button>
+          <button type="button" class="chip" data-platform="facebook" aria-pressed="false">Facebook</button>
+        </div>
+        <span id="stats-updated" class="muted"></span>
+      </div>
+      <section class="surface stats-surface" aria-labelledby="stats-table-title">
+        <div class="surface-head"><h2 id="stats-table-title">账号明细</h2><span id="stats-count" class="muted"></span></div>
+        <div id="stats-table" aria-live="polite"><p class="empty">正在加载统计数据…</p></div>
+        <p id="stats-note" class="stats-note" role="status" hidden></p>
+      </section>
     </section>
   </section>
 
@@ -182,10 +205,43 @@
   <div class="dialog-foot"><button class="primary-button" id="mode-create">＋ 创建工作区</button></div>
 </dialog>
 
-<dialog id="proxy-dialog" aria-labelledby="proxy-dialog-title">
-  <div class="dialog-head"><h2 id="proxy-dialog-title">系统代理</h2><button class="quiet-button" data-dismiss>关闭</button></div>
-  <p class="muted">查看 Ops 批量登录订阅和管理员配置的节点。可在工作区设置中选择出口。</p>
-  <div id="available-proxies" aria-live="polite"></div>
+<dialog id="batch-dialog" aria-labelledby="batch-dialog-title">
+  <div class="batch-head">
+    <div>
+      <h2 id="batch-dialog-title">批量登录</h2>
+      <p class="muted">一行一个账号。中转可留空，出口必填；密码与 2FA 提交后清空。</p>
+    </div>
+    <button type="button" class="quiet-button" data-dismiss>关闭</button>
+  </div>
+  <p class="note batch-note">出口格式 <code>host:port:用户名:密码</code>，例如 <code>203.166.135.206:443:user:pass</code>；中转留空表示使用默认中转。支持从 Excel / CSV 整块粘贴。</p>
+  <div class="batch-scroll">
+    <table class="batch-table" id="batch-table">
+      <thead><tr>
+        <th scope="col" class="batch-index">#</th>
+        <th scope="col">账号</th>
+        <th scope="col">密码</th>
+        <th scope="col">2FA</th>
+        <th scope="col">中转代理（选填）</th>
+        <th scope="col">出口代理（必填）</th>
+        <th scope="col">协议</th>
+        <th scope="col">校验</th>
+      </tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <div id="batch-paste-box" class="paste-box" hidden>
+    <label class="field">粘贴表格<textarea id="batch-paste-input" rows="3" placeholder="从 Excel / CSV 复制后粘贴到这里，一行一个账号"></textarea></label>
+    <button type="button" class="ghost-button" id="batch-paste-apply">填入表格</button>
+  </div>
+  <p id="batch-note" class="muted batch-hint" role="status" hidden></p>
+  <p id="batch-error" class="form-error" role="alert" hidden></p>
+  <div class="batch-foot">
+    <span class="legend" id="batch-legend" aria-live="polite">已填 <b>0</b> 行 · 就绪 <b>0</b> · 错误 <b>0</b> · 空白 <b>0</b></span>
+    <span class="grow"></span>
+    <button type="button" class="ghost-button" id="batch-paste">从剪贴板粘贴</button>
+    <button type="button" class="ghost-button" id="batch-validate">校验表格</button>
+    <button type="button" class="primary-button" id="batch-submit" disabled>开始登录（0）</button>
+  </div>
 </dialog>
 
 <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-copy">
@@ -219,6 +275,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=20261209d" type="module"></script>
+<script src="static/cloud.js?v=20261209g" type="module"></script>
 </body>
 </html>

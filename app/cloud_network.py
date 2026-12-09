@@ -12,6 +12,7 @@ import httpx
 
 from app.cloud_proxy_routes import BATCH_ID, PinnedRoute, ProxyRouteError, Route, get_route, read_routes
 from app.config import settings
+from app.proxy_bridge import parse_proxy_config
 
 
 _TEST_URL = "https://www.tiktok.com/favicon.ico"
@@ -293,3 +294,87 @@ def browser_proxy(data: dict[str, Any] | None) -> dict[str, Any] | None:
         return _external(config)
     # Rows from the original Ops API already contain Playwright proxy options.
     return {key: data[key] for key in ("server", "username", "password", "bypass") if key in data} or None
+
+
+DEFAULT_RELAY_NAME = "SG-Relay"
+
+
+def _default_relay_name() -> str:
+    return (os.getenv("OPS_CLOUD_DEFAULT_RELAY_NAME", "") or "").strip() or DEFAULT_RELAY_NAME
+
+
+def _host_port(server: Any) -> str:
+    """Render `host:port` without credentials, or an empty string."""
+    raw = str(server or "").strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw if "://" in raw else f"http://{raw}")
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not host or not port:
+        return ""
+    host_fmt = f"[{host}]" if ":" in host else host
+    return f"{host_fmt}:{port}"
+
+
+def _configured_host_port(ref: Any) -> str:
+    if not isinstance(ref, str) or not ref:
+        return ""
+    try:
+        config = _legacy_proxies().get(ref) or {}
+    except ValueError:
+        return ""
+    return _host_port(config.get("server"))
+
+
+def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
+    """Describe a workspace network for its card: exit host:port plus a relay label."""
+    data = proxy if isinstance(proxy, dict) else {}
+    kind = data.get("type", "external" if data.get("server") else "none")
+    if kind == "none" or not data:
+        return {"relay": "直连", "relay_mode": "none"}
+    summary: dict[str, Any] = {}
+    exit_server = _configured_host_port(data.get("id")) if kind == "proxy" else _host_port(data.get("server"))
+    if exit_server:
+        summary["exit"] = exit_server
+    relay = data.get("relay")
+    if data.get("relay_mode") == "direct" or (isinstance(relay, dict) and relay.get("mode") == "direct"):
+        summary["relay"] = "直连"
+        summary["relay_mode"] = "direct"
+    elif isinstance(relay, dict) and relay.get("server"):
+        label = str(relay.get("name") or "").strip() or _host_port(relay.get("server")) or "中转"
+        summary["relay"] = label
+        summary["relay_mode"] = "custom"
+    else:
+        summary["relay"] = f"默认 · {_default_relay_name()}"
+        summary["relay_mode"] = "default"
+    return summary
+
+
+def resolve_proxy_node(name: str) -> dict[str, Any] | None:
+    """Resolve a configured System Proxy ID or display name to a dialable endpoint."""
+    ref = (name or "").strip()
+    if not ref:
+        return None
+    try:
+        configs = _legacy_proxies()
+    except ValueError:
+        return None
+    for key, config in configs.items():
+        if ref not in (key, str(config.get("name") or key)):
+            continue
+        try:
+            return _as_proxy_config(str(config.get("server") or ""), str(config.get("username") or ""), str(config.get("password") or ""))
+        except ValueError:
+            return None
+    return None
+
+
+def _as_proxy_config(server: str, username: str = "", password: str = "") -> dict[str, Any]:
+    parsed = parse_proxy_config(server, username, password)
+    if parsed is None:
+        raise ValueError("代理地址为空")
+    return parsed

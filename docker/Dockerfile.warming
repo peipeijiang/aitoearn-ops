@@ -33,7 +33,11 @@ RUN mkdir -p /data/warming_profiles && chmod 700 /data/warming_profiles
 COPY docker/entrypoint.sh /usr/local/bin/warming-entrypoint
 RUN chmod 755 /usr/local/bin/warming-entrypoint
 
-EXPOSE 8080
+# 8099 = the worker's /health (container-internal, read by the healthcheck);
+# 9222 = Chromium's CDP, published to 127.0.0.1 by compose, never to the world.
+EXPOSE 8099 9222
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/warming-entrypoint"]
-# Default: idle so a control plane can attach; P2 replaces this with the worker.
+# Default: idle so a control plane can attach. docker-compose.warming.yml
+# overrides this with `python -m app.warming_worker`, which runs from /app so
+# the module resolves as app.warming_worker.
 CMD ["sleep", "infinity"]

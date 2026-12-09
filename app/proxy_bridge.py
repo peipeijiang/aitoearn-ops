@@ -83,6 +83,61 @@ def parse_proxy_config(
     }
 
 
+def parse_exit_proxy(text: str, protocol: str = "socks5") -> dict[str, str]:
+    """Turn a batch-login exit line `host:port:username:password` into a proxy config."""
+    raw = (text or "").strip()
+    scheme = (protocol or "socks5").strip().lower()
+    if scheme not in {"socks5", "http"}:
+        raise ValueError("协议只支持 socks5 或 http")
+    if not raw:
+        raise ValueError("缺少出口地址")
+    if "://" in raw:
+        parsed = parse_proxy_config(raw)
+        if parsed is None:
+            raise ValueError("缺少出口地址")
+        return parsed
+    parts = raw.split(":")
+    host = parts[0].strip() if parts else ""
+    port = parts[1].strip() if len(parts) > 1 else ""
+    username = parts[2].strip() if len(parts) > 2 else ""
+    password = ":".join(parts[3:]) if len(parts) > 3 else ""
+    if not host:
+        raise ValueError("缺少主机地址，格式应为 host:port:username:password")
+    if not port:
+        raise ValueError("缺少端口，格式应为 host:port:username:password")
+    if not port.isdigit():
+        raise ValueError("端口必须是数字")
+    if not username:
+        raise ValueError("缺少用户名，格式应为 host:port:username:password")
+    if not password:
+        raise ValueError("缺少密码，格式应为 host:port:username:password")
+    parsed = parse_proxy_config(f"{scheme}://{host}:{port}", username, password)
+    if parsed is None:
+        raise ValueError("缺少出口地址")
+    return parsed
+
+
+def parse_relay_proxy(text: str) -> dict[str, str] | None:
+    """Turn a batch-login relay line `host:port[:user:pass]` into a proxy config."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        return parse_proxy_config(raw)
+    parts = raw.split(":")
+    if len(parts) == 2:
+        return parse_proxy_config(f"{parts[0].strip()}:{parts[1].strip()}")
+    if len(parts) == 3:
+        raise ValueError("中转地址缺少密码，格式应为 host:port:user:pass")
+    if len(parts) >= 4:
+        return parse_proxy_config(
+            f"{parts[0].strip()}:{parts[1].strip()}",
+            parts[2].strip(),
+            ":".join(parts[3:]),
+        )
+    raise ValueError("中转地址格式无效，请使用 host:port、host:port:user:pass 或已配置的节点名称")
+
+
 def mask_proxy_label(proxy: dict[str, str] | None) -> str:
     if not proxy:
         return ""

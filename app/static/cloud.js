@@ -1,4 +1,4 @@
-window.__cloudBuild = "20261209d";
+window.__cloudBuild = "20261209e";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -28,6 +28,7 @@ const state = {
   spaces: null, space: null, session: null, scripts: [], mode: null, pane: "run",
   history: { page: 1, items: [], total: 0 }, busyExecution: null,
   stream: null, workspaceDialog: null, schedule: null, confirm: null,
+  stats: { window: "7d", platform: "", payload: null, error: "" },
 };
 const workspaceForm = $("#workspace-form");
 const scheduleForm = $("#schedule-form");
@@ -130,8 +131,91 @@ function dateLabel(value) {
   return date && Number.isFinite(date.valueOf()) ? date.toLocaleString() : "—";
 }
 
+function shortId(id) {
+  const text = String(id || "");
+  return text.length > 14 ? text.slice(0, 7) + "…" + text.slice(-4) : text;
+}
+
+function exitLabel(value) {
+  const text = String(value || "").trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^[^/@\s]+@/, "");
+  const parts = text.split(":");
+  return parts.length > 2 ? parts.slice(0, 2).join(":") : text;
+}
+
+function relayLabel(network) {
+  const relay = network?.relay;
+  if (typeof relay === "string" && relay.trim()) return relay.trim();
+  if (relay && typeof relay === "object") {
+    const text = relay.label || relay.name;
+    if (text) return text;
+    if (relay.server) return exitLabel(relay.server);
+  }
+  return network?.relay_mode === "default" ? "默认中转" : "直连";
+}
+
+function networkChips(space) {
+  const network = space?.network;
+  if (!network || typeof network !== "object") {
+    return '<span class="net-chip">网络 <b>' + escapeHtml(networkLabel(space?.proxy)) + "</b></span>";
+  }
+  const raw = typeof network.exit === "string" ? network.exit
+    : network.exit ? [network.exit.host, network.exit.port].filter(Boolean).join(":") : "";
+  const exit = raw ? '<span class="net-chip exit">出口 <b>' + escapeHtml(exitLabel(raw)) + "</b></span>" : "";
+  return exit + '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(network)) + "</b></span>";
+}
+
 const lifecycleAction = (space) => ({ running: "stop", stopped: "start", failed: "start" })[space?.status];
 const editable = (space) => ["stopped", "failed"].includes(space?.status);
+
+function renderSpaceCard(space) {
+  const card = document.createElement("article");
+  card.className = "space-card";
+  const handle = String(space.account_handle || space.handle || "").trim();
+  const login = space.logged_in_at || space.last_login_at;
+  const meta = [["平台", platformLabel(space.platform)], ["会话", minutes(space)]];
+  if (login) meta.push(["登录", dateLabel(login)]);
+  card.innerHTML = '<div class="space-card-head"><div><span class="space-card-name"></span><span class="space-card-id"></span></div>'
+    + pill(space.status, space.status === "failed" ? "启动失败" : undefined) + "</div>"
+    + '<div class="space-account"></div>'
+    + '<dl class="space-meta">' + meta.map(([label, value]) => "<dt>" + escapeHtml(label) + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + "</dl>"
+    + '<div class="net-chips">' + networkChips(space) + "</div>"
+    + '<div class="space-card-foot"><span class="space-grow"></span><div class="actions"></div></div>';
+  $(".space-card-name", card).textContent = space.name;
+  $(".space-card-id", card).textContent = shortId(space.id);
+  const accountSlot = $(".space-account", card);
+  if (handle) accountSlot.textContent = handle.startsWith("@") ? handle : "@" + handle;
+  else {
+    accountSlot.textContent = "未绑定账号";
+    accountSlot.classList.add("muted");
+  }
+  const controls = $(".actions", card);
+  const enter = document.createElement("a");
+  setCloudLink(enter, spaceHref(space.id));
+  enter.textContent = space.status === "running" ? "进入" : "打开";
+  enter.className = space.status === "running" ? "primary-button" : "ghost-button";
+  enter.dataset.focusKey = space.id + ":enter";
+  controls.append(enter);
+  const action = lifecycleAction(space);
+  if (action) {
+    const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
+      await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
+      await loadList();
+    }, action === "start" ? "启动失败。请检查工作区所选网络后重试。" : undefined), "ghost-button");
+    control.dataset.focusKey = space.id + ":lifecycle";
+    controls.append(control);
+  }
+  if (editable(space)) {
+    const edit = button("编辑", () => openWorkspace(space));
+    const remove = button("删除", () => confirmAction("删除工作区", "删除「" + space.name + "」后，工作区及其保存的登录状态将无法从列表使用，关联排程会停止。", async () => {
+      await api("/" + encodeURIComponent(space.id), "DELETE");
+      await loadList();
+    }));
+    edit.dataset.focusKey = space.id + ":edit";
+    remove.dataset.focusKey = space.id + ":delete";
+    controls.append(edit, remove);
+  }
+  return card;
+}
 
 function renderList() {
   const host = $("#space-list");
@@ -148,47 +232,13 @@ function renderList() {
     host.replaceChildren(empty);
     return;
   }
-  host.innerHTML = '<div class="table-scroll"><table class="space-table"><thead><tr><th scope="col">名称</th><th scope="col">状态</th><th scope="col">会话时长</th><th scope="col">网络</th><th scope="col">操作</th></tr></thead><tbody></tbody></table></div>';
-  const rows = $("tbody", host);
-  for (const space of state.spaces) {
-    const row = rows.insertRow();
-    row.innerHTML = '<td><a class="space-name"></a><span class="muted"></span></td><td>' + pill(space.status, space.status === "failed" ? "启动失败" : undefined) + '</td><td></td><td></td><td><div class="actions"></div></td>';
-    const link = $("a", row);
-    setCloudLink(link, spaceHref(space.id));
-    link.textContent = space.name;
-    link.dataset.focusKey = space.id + ":enter";
-    $(".muted", row).textContent = platformLabel(space.platform);
-    row.cells[2].textContent = minutes(space);
-    row.cells[3].textContent = networkLabel(space.proxy);
-    const controls = $(".actions", row);
-    const action = lifecycleAction(space);
-    if (action) {
-      const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
-        await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
-        await loadList();
-      }, action === "start" ? "启动失败。请检查工作区所选网络后重试。" : undefined), "ghost-button");
-      control.dataset.focusKey = space.id + ":lifecycle";
-      controls.append(control);
-    }
-    if (space.status === "running") {
-      const enter = document.createElement("a");
-      setCloudLink(enter, link.href);
-      enter.textContent = "进入";
-      enter.className = "primary-button";
-      enter.dataset.focusKey = space.id + ":open";
-      controls.prepend(enter);
-    }
-    if (editable(space)) {
-      const edit = button("编辑", () => openWorkspace(space));
-      const remove = button("删除", () => confirmAction("删除工作区", "删除「" + space.name + "」后，工作区及其保存的登录状态将无法从列表使用，关联排程会停止。", async () => {
-        await api("/" + encodeURIComponent(space.id), "DELETE");
-        await loadList();
-      }));
-      edit.dataset.focusKey = space.id + ":edit";
-      remove.dataset.focusKey = space.id + ":delete";
-      controls.append(edit, remove);
-    }
-  }
+  host.innerHTML = '<div class="space-grid"></div>';
+  const grid = $(".space-grid", host);
+  // Stable reading order: by platform, then name, so a new workspace never
+  // jumps ahead of the ones an operator already recognises.
+  const ordered = [...state.spaces].sort((a, b) =>
+    String(a.platform).localeCompare(String(b.platform)) || String(a.name).localeCompare(String(b.name), "zh"));
+  for (const space of ordered) grid.append(renderSpaceCard(space));
   if (focusKey) $$('[data-focus-key]', host).find((el) => el.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
 }
 
@@ -212,14 +262,149 @@ function loadList() {
   return listLoading;
 }
 
+const statWindows = { today: "今日", "7d": "7 日", "30d": "30 日" };
+let statsRequest = 0;
+
+function secondsLabel(value) {
+  const minutes = Math.round(Math.max(0, Number(value) || 0) / 60);
+  if (minutes < 60) return minutes + "m";
+  return Math.floor(minutes / 60) + "h " + String(minutes % 60).padStart(2, "0") + "m";
+}
+
+function timeLabel(value) {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.valueOf())) return "—";
+  const clock = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const today = new Date();
+  return date.toDateString() === today.toDateString() ? clock
+    : date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" }) + " " + clock;
+}
+
+function sparkline(daily) {
+  const values = (Array.isArray(daily) ? daily : []).slice(-7).map((value) => Number(value) || 0);
+  const max = Math.max(0, ...values);
+  const bars = values.map((value) => {
+    const height = max ? Math.round((value / max) * 20) : 0;
+    return '<i class="' + (max && value === max ? "hot" : "") + '" style="height:' + height + 'px"></i>';
+  }).join("");
+  return '<span class="spark" role="img" aria-label="近 7 天次数：' + escapeHtml(values.join("、") || "0") + '">' + bars + "</span>";
+}
+
+function statTiles(payload) {
+  const totals = payload?.totals;
+  const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+  // "今日" tiles must come from the today buckets: totals covers the chosen
+  // window, so a 7-day payload would have printed the week inside a tile
+  // labelled 今日 (measured before the fix: 7 次 / 2h 18m for a day with 2 runs).
+  const todayRuns = rows.reduce((sum, row) => sum + (Number(row?.today?.runs) || 0), 0);
+  const todaySeconds = rows.reduce((sum, row) => sum + (Number(row?.today?.seconds) || 0), 0);
+  const windowSeconds = rows.reduce((sum, row) => sum + (Number(row?.window?.seconds) || 0), 0);
+  const specs = [
+    ["今日号数", totals ? Number(totals.accounts) || 0 : "—", "个号"],
+    ["今日次数", payload ? todayRuns : "—", "次"],
+    ["今日时长", payload ? secondsLabel(todaySeconds) : "—", ""],
+    ["窗口时长", payload ? secondsLabel(totals ? totals.seconds : windowSeconds) : "—", statWindows[state.stats.window]],
+  ];
+  $("#stat-tiles").innerHTML = specs.map(([label, value, unit]) =>
+    '<div class="stat-tile"><div class="k">' + escapeHtml(label) + '</div><div class="v">' + escapeHtml(String(value))
+    + (unit ? ' <small>' + escapeHtml(unit) + "</small>" : "") + "</div></div>").join("");
+}
+
+function statsTable(rows) {
+  const stats = state.stats;
+  const showWindow = stats.window !== "today";
+  const windowName = statWindows[stats.window] || stats.window;
+  const head = [
+    ["账号", ""], ["平台", ""], ["出口", ""], ["今日次数", "num"], ["今日时长", "num"],
+    ...(showWindow ? [[windowName + "次数", "num"], [windowName + "时长", "num"]] : []),
+    ["最近一次", ""], ["近 7 天", ""],
+  ].map(([label, kind]) => '<th scope="col"' + (kind ? ' class="' + kind + '"' : "") + ">" + escapeHtml(label) + "</th>").join("");
+  const body = rows.map((row) => {
+    const handle = String(row.account_handle || "").trim().replace(/^@+/, "");
+    const name = String(row.name || "").trim();
+    const account = handle ? "@" + handle : name || "—";
+    const exit = exitLabel(row.exit);
+    const cells = [
+      '<td><b class="stats-account">' + escapeHtml(account) + "</b>"
+        + (handle && name ? '<span class="stats-space">' + escapeHtml(name) + "</span>" : "") + "</td>",
+      "<td>" + escapeHtml(platformLabel(row.platform)) + "</td>",
+      '<td class="stats-exit"' + (row.relay ? ' title="' + escapeHtml("中转 " + row.relay) + '"' : "") + ">"
+        + escapeHtml(exit || "—") + "</td>",
+      '<td class="num">' + (Number(row.today?.runs) || 0) + "</td>",
+      '<td class="num">' + escapeHtml(secondsLabel(row.today?.seconds)) + "</td>",
+      ...(showWindow ? [
+        '<td class="num">' + (Number(row.window?.runs) || 0) + "</td>",
+        '<td class="num">' + escapeHtml(secondsLabel(row.window?.seconds)) + "</td>",
+      ] : []),
+      '<td class="stats-last" title="' + escapeHtml(dateLabel(row.last_run_at)) + '">'
+        + escapeHtml(row.last_run_at ? timeLabel(row.last_run_at) : "—") + "</td>",
+      "<td>" + sparkline(row.daily) + "</td>",
+    ];
+    return "<tr>" + cells.join("") + "</tr>";
+  }).join("");
+  return '<div class="table-scroll"><table class="stats-table"><thead><tr>' + head
+    + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+}
+
+function renderStats() {
+  const stats = state.stats;
+  const payload = stats.payload;
+  const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+  statTiles(payload);
+  $("#stats-count").textContent = payload ? rows.length + " 行" : "";
+  $("#stats-updated").textContent = payload?.generated_at ? "更新于 " + timeLabel(payload.generated_at) : "";
+  const host = $("#stats-table");
+  const note = $("#stats-note");
+  if (stats.error) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "统计数据加载失败。" + stats.error;
+    empty.append(document.createElement("br"), button("重试", () => loadStats(), "ghost-button"));
+    host.replaceChildren(empty);
+    notice(note);
+    return;
+  }
+  if (!payload) {
+    host.innerHTML = '<p class="empty">正在加载统计数据…</p>';
+    notice(note);
+    return;
+  }
+  host.innerHTML = rows.length ? statsTable(rows)
+    : '<div class="empty"><strong>还没有养号数据</strong>窗口内没有已完成的养号运行。</div>';
+  const abnormal = Number(payload?.totals?.abnormal) || 0;
+  notice(note, abnormal > 0 ? "含 " + abnormal + " 条异常结束，时长未计入" : "");
+  note.dataset.tone = abnormal > 0 ? "warn" : "";
+}
+
+async function loadStats() {
+  const stats = state.stats;
+  const request = ++statsRequest;
+  stats.error = "";
+  if (!stats.payload) renderStats();
+  const params = new URLSearchParams({ window: stats.window });
+  if (stats.platform) params.set("platform", stats.platform);
+  try {
+    const payload = await api("/stats?" + params.toString());
+    if (request !== statsRequest) return;
+    stats.payload = payload;
+  } catch (error) {
+    if (request !== statsRequest) return;
+    stats.error = error.message;
+  }
+  if (request === statsRequest) renderStats();
+}
+
 function displayOverview() {
-  const automation = query.get("view") === "automation";
+  const view = query.get("view") === "automation" ? "automation" : query.get("view") === "data" ? "data" : "browser";
+  const automation = view === "automation";
   $("#overview").hidden = false;
-  $("#browser-overview").hidden = automation;
+  $("#browser-overview").hidden = view !== "browser";
   $("#automation-overview").hidden = !automation;
+  $("#data-overview").hidden = view !== "data";
   setCloudLink($("#browser-view"), overviewHref());
   setCloudLink($("#automation-view"), overviewHref(true));
-  $(automation ? "#automation-view" : "#browser-view").setAttribute("aria-current", "page");
+  setCloudLink($("#data-view"), cloudHref(overviewPath, { view: "data" }));
+  $(automation ? "#automation-view" : view === "data" ? "#data-view" : "#browser-view").setAttribute("aria-current", "page");
   try { $("#guide").hidden = localStorage.getItem("ops-cloud-guide-hidden") === "1"; }
   catch { $("#guide").hidden = false; }
   $("#dismiss-guide").onclick = () => {
@@ -232,9 +417,33 @@ function displayOverview() {
     card.innerHTML = '<span class="mode-icon" aria-hidden="true">' + mode.icon + '</span><strong>' + mode.name + '</strong><span class="muted">' + mode.description + '</span><span class="mode-cta">选择工作区 →</span>';
     $("#mode-cards").append(card);
   }
+  if (view === "data") {
+    for (const control of $$("[data-window]", $("#data-overview"))) {
+      control.setAttribute("aria-pressed", String(control.dataset.window === state.stats.window));
+      control.onclick = () => {
+        if (control.dataset.window === state.stats.window) return;
+        state.stats.window = control.dataset.window;
+        state.stats.payload = null;
+        for (const item of $$("[data-window]", $("#data-overview"))) item.setAttribute("aria-pressed", String(item === control));
+        loadStats();
+      };
+    }
+    for (const chip of $$("[data-platform]", $("#data-overview"))) {
+      chip.setAttribute("aria-pressed", String((chip.dataset.platform || "") === state.stats.platform));
+      chip.onclick = () => {
+        if (chip.dataset.platform === state.stats.platform) return;
+        state.stats.platform = chip.dataset.platform;
+        state.stats.payload = null;
+        for (const item of $$("[data-platform]", $("#data-overview"))) item.setAttribute("aria-pressed", String(item === chip));
+        loadStats();
+      };
+    }
+    loadStats();
+    return;
+  }
   loadList().catch(() => {});
   setInterval(() => {
-    if (!automation && !document.hidden && state.spaces?.some((space) => !editable(space))) loadList().catch(() => {});
+    if (view === "browser" && !document.hidden && state.spaces?.some((space) => !editable(space))) loadList().catch(() => {});
   }, 6000);
 }
 
@@ -491,39 +700,319 @@ workspaceForm.addEventListener("submit", (event) => {
   });
 });
 
-async function showProxies() {
-  const host = $("#available-proxies");
-  host.textContent = "正在加载…";
-  const dialog = $("#proxy-dialog");
-  if (!dialog.open) dialog.showModal();
-  try {
-    const catalog = await api("/proxies");
-    host.replaceChildren(...proxyGroups(catalog).map((group) => {
-      const section = document.createElement("section");
-      section.className = "proxy-group";
-      const heading = document.createElement("h3");
-      heading.textContent = proxyGroupLabel(group);
-      section.append(heading);
-      for (const proxy of group.nodes) {
-        const row = document.createElement("div");
-        row.className = "choice-row";
-        const title = document.createElement("strong");
-        title.textContent = proxy.name;
-        const latency = document.createElement("span");
-        latency.className = "latency-pill";
-        const { label, status } = proxyLatency(proxy);
-        latency.textContent = label;
-        latency.dataset.status = status;
-        row.append(title, latency);
-        section.append(row);
-      }
-      return section;
-    }));
-    if (!catalog.proxies.length) host.textContent = "暂无可用节点，请检查 Ops 账号批量登录的订阅。";
-  } catch {
-    host.replaceChildren("无法读取系统代理。", button("重试", showProxies));
+const BATCH_ROWS = 5;
+const EXIT_PATTERN = /^([\w.\-]+):(\d{2,5}):([^:\s]+):([^:\s]+)$/;
+const batchFields = ["account", "password", "totp", "relay", "exit", "protocol"];
+const batchStatusText = { ok: "已提交", created: "已创建", queued: "排队中", running: "登录中", succeeded: "成功", success: "成功", done: "成功" };
+const batch = { rows: [], busy: false };
+
+function parseExit(raw) {
+  const value = String(raw || "").trim().replace(/^(?:https?|socks5h?):\/\//i, "");
+  const match = value.match(EXIT_PATTERN);
+  if (!match) {
+    return { error: value.split(":").length !== 4
+      ? "缺一段：需要 host:port:用户名:密码（4 段，用 : 分隔）"
+      : "端口或主机不合法" };
+  }
+  const port = Number(match[2]);
+  if (port < 1 || port > 65535) return { error: "端口或主机不合法" };
+  return { value, host: match[1], port, label: match[1] + ":" + match[2] };
+}
+
+const batchRowFilled = (row) => Boolean(row.account.trim() || row.password || row.totp.trim() || row.relay.trim() || row.exit.trim());
+
+function batchRowState(row) {
+  const account = row.account.trim();
+  const exit = row.exit.trim();
+  if (!batchRowFilled(row)) return { key: "empty", label: "待填" };
+  if (!exit) return { key: "incomplete", label: "待填", hint: account ? "缺少出口代理" : "" };
+  const parsed = parseExit(exit);
+  if (parsed.error) return { key: "error", label: "格式错误", hint: parsed.error, tone: "error" };
+  if (!account) return { key: "incomplete", label: "待填", hint: "缺少账号" };
+  if (!row.password) return { key: "incomplete", label: "待填", hint: "缺少密码" };
+  return { key: "ready", label: "就绪", hint: "可解析 · " + parsed.label, tone: "ok", parsed };
+}
+
+function batchTextInput(row, field, label, placeholder) {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "batch-input";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.placeholder = placeholder || "";
+  input.setAttribute("aria-label", label);
+  input.value = row[field];
+  input.addEventListener("input", () => {
+    row[field] = input.value;
+    row.status = ""; row.statusText = ""; row.error = ""; row.workspace = "";
+    updateBatchCounts();
+  });
+  return input;
+}
+
+function batchSecretInput(row, field, number, label) {
+  const wrap = document.createElement("div");
+  wrap.className = "secret-field";
+  const input = document.createElement("input");
+  input.type = "password";
+  input.className = "batch-input";
+  input.autocomplete = "new-password";
+  input.spellcheck = false;
+  input.placeholder = field === "totp" ? "可选" : "";
+  input.setAttribute("aria-label", "第 " + number + " 行" + label);
+  input.value = row[field];
+  input.addEventListener("input", () => {
+    row[field] = input.value;
+    row.status = ""; row.statusText = ""; row.error = ""; row.workspace = "";
+    updateBatchCounts();
+  });
+  const reveal = document.createElement("button");
+  reveal.type = "button";
+  reveal.className = "reveal-button";
+  reveal.textContent = "显示";
+  reveal.setAttribute("aria-pressed", "false");
+  reveal.setAttribute("aria-label", "显示第 " + number + " 行" + label);
+  reveal.addEventListener("click", () => {
+    const shown = input.type === "text";
+    input.type = shown ? "password" : "text";
+    reveal.textContent = shown ? "显示" : "隐藏";
+    reveal.setAttribute("aria-pressed", String(!shown));
+    reveal.setAttribute("aria-label", (shown ? "显示第 " : "隐藏第 ") + number + " 行" + label);
+    input.focus({ preventScroll: true });
+  });
+  wrap.append(input, reveal);
+  return { input, wrap };
+}
+
+function addBatchRow() {
+  const number = batch.rows.length + 1;
+  const row = { account: "", password: "", totp: "", relay: "", exit: "", protocol: "socks5", status: "", statusText: "", error: "", workspace: "" };
+  const tr = document.createElement("tr");
+  const index = document.createElement("td");
+  index.className = "batch-index";
+  index.textContent = number;
+  const accountCell = document.createElement("td");
+  const passwordCell = document.createElement("td");
+  const totpCell = document.createElement("td");
+  const relayCell = document.createElement("td");
+  const exitCell = document.createElement("td");
+  exitCell.className = "batch-exit";
+  const protocolCell = document.createElement("td");
+  const stateCell = document.createElement("td");
+  stateCell.className = "batch-state";
+  const stateTag = document.createElement("span");
+  stateTag.className = "row-state";
+  stateTag.dataset.state = "empty";
+  stateTag.textContent = "待填";
+  const stateCopy = document.createElement("div");
+  stateCopy.className = "row-state-copy";
+  stateCell.append(stateTag, stateCopy);
+  const hints = document.createElement("div");
+  hints.className = "batch-hints";
+  const account = batchTextInput(row, "account", "第 " + number + " 行账号", "账号");
+  accountCell.append(account);
+  const password = batchSecretInput(row, "password", number, "密码");
+  passwordCell.append(password.wrap);
+  const totp = batchSecretInput(row, "totp", number, "2FA");
+  totpCell.append(totp.wrap);
+  const relay = batchTextInput(row, "relay", "第 " + number + " 行中转代理（选填）", "留空 = 默认中转");
+  relayCell.append(relay);
+  const exit = batchTextInput(row, "exit", "第 " + number + " 行出口代理（必填）", "host:port:用户名:密码");
+  exitCell.append(exit, hints);
+  const protocol = document.createElement("select");
+  protocol.className = "batch-select";
+  protocol.setAttribute("aria-label", "第 " + number + " 行协议");
+  options(protocol, [["socks5", "socks5"], ["http", "http"]], row.protocol);
+  protocol.addEventListener("change", () => {
+    row.protocol = protocol.value;
+    updateBatchCounts();
+  });
+  protocolCell.append(protocol);
+  tr.append(index, accountCell, passwordCell, totpCell, relayCell, exitCell, protocolCell, stateCell);
+  row.el = tr;
+  row.hints = hints;
+  row.stateEl = stateTag;
+  row.copyEl = stateCopy;
+  row.fields = { account, password: password.input, totp: totp.input, relay, exit, protocol };
+  $("#batch-table tbody").append(tr);
+  batch.rows.push(row);
+  return row;
+}
+
+function ensureBatchRows() {
+  if (batch.rows.length) return;
+  for (let index = 0; index < BATCH_ROWS; index += 1) addBatchRow();
+  updateBatchCounts();
+}
+
+function syncBatchRow(row) {
+  for (const field of batchFields) {
+    if (row.fields[field].value !== row[field]) row.fields[field].value = row[field];
   }
 }
+
+function renderBatchRow(row, duplicates) {
+  const current = row.state || { key: "empty", label: "待填" };
+  let kind = current.key;
+  let label = current.label;
+  if (row.status === "submitting") { kind = "busy"; label = "登录中…"; }
+  else if (row.status === "failed") { kind = "failed"; label = "失败"; }
+  else if (row.status === "done") { kind = "done"; label = row.statusText || "已提交"; }
+  row.el.dataset.state = kind;
+  row.stateEl.dataset.state = kind;
+  row.stateEl.textContent = label;
+  row.copyEl.textContent = row.status === "failed" ? row.error : row.status === "done" ? row.workspace : "";
+  row.fields.exit.setAttribute("aria-invalid", String(current.key === "error"));
+  const parts = [];
+  if (current.hint) parts.push('<div class="row-hint ' + (current.tone || "") + '">' + escapeHtml(current.hint) + "</div>");
+  const peers = current.parsed ? duplicates.get(current.parsed.value.toLowerCase()) : null;
+  const peer = peers?.find((item) => item !== row);
+  if (peer) parts.push('<div class="row-hint warn">与第 ' + (batch.rows.indexOf(peer) + 1) + " 行使用同一出口（允许）</div>");
+  row.hints.innerHTML = parts.join("");
+}
+
+function updateBatchCounts() {
+  const duplicates = new Map();
+  for (const row of batch.rows) {
+    row.state = batchRowState(row);
+    if (row.state.parsed) {
+      const key = row.state.parsed.value.toLowerCase();
+      if (!duplicates.has(key)) duplicates.set(key, []);
+      duplicates.get(key).push(row);
+    }
+  }
+  let filled = 0, ready = 0, errors = 0, empty = 0;
+  for (const row of batch.rows) {
+    if (row.state.key === "empty") empty += 1; else filled += 1;
+    if (row.state.key === "ready") ready += 1;
+    if (row.state.key === "error") errors += 1;
+    renderBatchRow(row, duplicates);
+  }
+  $("#batch-legend").innerHTML = "已填 <b>" + filled + "</b> 行 · 就绪 <b>" + ready + "</b> · 错误 <b>" + errors + "</b> · 空白 <b>" + empty + "</b>";
+  const submit = $("#batch-submit");
+  submit.textContent = "开始登录（" + ready + "）";
+  submit.disabled = batch.busy || !ready;
+  return { filled, ready, errors, empty };
+}
+
+function applyPaste(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n").filter((line) => line.trim());
+  if (!lines.length) return 0;
+  let index = batch.rows.findIndex((row) => !batchRowFilled(row));
+  if (index < 0) index = batch.rows.length;
+  for (const line of lines) {
+    const cells = line.includes("\t") ? line.split("\t") : line.split(",");
+    while (batch.rows.length <= index) addBatchRow();
+    const row = batch.rows[index];
+    batchFields.forEach((field, column) => {
+      if (cells[column] === undefined) return;
+      const value = cells[column].trim();
+      if (field === "protocol") row.protocol = /^http$/i.test(value) ? "http" : "socks5";
+      else row[field] = value;
+    });
+    row.status = ""; row.statusText = ""; row.error = ""; row.workspace = "";
+    syncBatchRow(row);
+    index += 1;
+  }
+  updateBatchCounts();
+  notice($("#batch-note"), "已填入 " + lines.length + " 行。");
+  return lines.length;
+}
+
+function openBatch() {
+  ensureBatchRows();
+  notice($("#batch-error"));
+  notice($("#batch-note"));
+  $("#batch-paste-box").hidden = true;
+  updateBatchCounts();
+  $("#batch-dialog").showModal();
+  const first = batch.rows.find((row) => !batchRowFilled(row)) || batch.rows[0];
+  first?.fields.account.focus({ preventScroll: true });
+}
+
+async function submitBatch() {
+  const summary = updateBatchCounts();
+  if (batch.busy || !summary.ready) return;
+  batch.busy = true;
+  notice($("#batch-error"));
+  const submitted = batch.rows
+    .filter((row) => row.state.key === "ready")
+    .map((row) => ({ row, parsed: row.state.parsed }));
+  for (const { row } of submitted) { row.status = "submitting"; row.error = ""; row.workspace = ""; }
+  updateBatchCounts();
+  try {
+    const result = await api("/batch-login", "POST", {
+      rows: submitted.map(({ row, parsed }) => ({
+        account: row.account.trim(),
+        password: row.password,
+        totp: row.totp.trim(),
+        relay: row.relay.trim(),
+        exit: parsed.value,
+        protocol: row.protocol,
+      })),
+    });
+    const results = Array.isArray(result?.rows) ? result.rows : [];
+    submitted.forEach(({ row }, index) => {
+      const item = results.find((entry) => Number(entry?.index) === index)
+        || results.find((entry) => Number(entry?.index) === index + 1) || results[index] || {};
+      const status = String(item.status || "").toLowerCase();
+      const failed = Boolean(item.error) || status === "failed" || status === "error";
+      row.status = failed ? "failed" : "done";
+      row.statusText = failed ? "失败" : batchStatusText[status] || "已提交";
+      row.error = failed ? String(item.error || "登录失败") : "";
+      row.workspace = item.workspace_id ? String(item.workspace_id) : "";
+      row.password = "";
+      row.totp = "";
+      syncBatchRow(row);
+    });
+    await loadList().catch(() => {});
+  } catch (error) {
+    for (const { row } of submitted) { row.status = ""; row.statusText = ""; }
+    notice($("#batch-error"), "批量登录提交失败。" + error.message);
+  } finally {
+    batch.busy = false;
+    updateBatchCounts();
+  }
+}
+
+$("#batch-submit").addEventListener("click", submitBatch);
+$("#batch-validate").addEventListener("click", () => {
+  const summary = updateBatchCounts();
+  const firstError = batch.rows.find((row) => row.state.key === "error");
+  if (firstError) {
+    firstError.fields.exit.focus();
+    notice($("#batch-note"), "第 " + (batch.rows.indexOf(firstError) + 1) + " 行出口格式不正确。");
+  } else if (summary.ready) {
+    notice($("#batch-note"), summary.ready + " 行可提交。");
+  } else {
+    notice($("#batch-note"), "还没有可提交的行。");
+  }
+});
+$("#batch-paste").addEventListener("click", async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text.trim()) return notice($("#batch-note"), "剪贴板是空的。");
+    applyPaste(text);
+  } catch {
+    $("#batch-paste-box").hidden = false;
+    const input = $("#batch-paste-input");
+    input.value = "";
+    input.focus();
+    notice($("#batch-note"), "无法读取剪贴板，请粘贴到下面的输入框，再点「填入表格」。");
+  }
+});
+$("#batch-paste-apply").addEventListener("click", () => {
+  const input = $("#batch-paste-input");
+  if (!applyPaste(input.value)) return notice($("#batch-note"), "没有可填入的内容。");
+  input.value = "";
+  $("#batch-paste-box").hidden = true;
+});
+$("#batch-dialog").addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text/plain") || "";
+  if (!/[\t\n]/.test(text)) return;
+  event.preventDefault();
+  applyPaste(text);
+});
 
 function confirmAction(title, copy, action) {
   const dialog = $("#confirm-dialog");
@@ -1385,7 +1874,7 @@ for (const control of $$("[data-dismiss]")) control.onclick = () => control.clos
 $(".cloud-header").hidden = embedded;
 setCloudLink($("#cloud-home"), overviewHref());
 $("#new-workspace").onclick = () => openWorkspace();
-$("#proxy-list").onclick = showProxies;
+$("#batch-login").onclick = openBatch;
 $("#mode-create").onclick = () => { $("#mode-dialog").close(); openWorkspace(null, state.mode); };
 for (const radio of $$('input[name="proxy_type"]', workspaceForm)) radio.onchange = updateProxyFields;
 $("#refresh-system-proxies").onclick = updateProxyFields;

@@ -5,14 +5,20 @@ Feed behavior and browser sessions are covered by the separate Chromium suites.
 from __future__ import annotations
 
 import asyncio
+import json
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import cloudspace, cloudspace_api
+from app import cloud_container, cloudspace, cloudspace_api, warming_runner
+from app.cloud_proxy_routes import ProxyRouteError
+from app.credential_vault import CredentialVault
+from app.db import connect
 
 
 @pytest.fixture()
@@ -295,3 +301,283 @@ def test_cloud_rejects_inconsistent_run_and_schedule_inputs(api, params):
     payload = {"scriptKey": "tiktok-web-warmup", "input": params}
     assert client.post(root + "/executions", json=payload).status_code == 400
     assert client.post(root + "/schedules", json={**payload, "kind": "cron", "cron": "0 9 * * *"}).status_code == 400
+
+
+# --------------------------------------------------------------------------
+# network summary
+# --------------------------------------------------------------------------
+SG_EXIT = {"type": "external", "server": "http://203.166.135.206:443",
+           "username": "oZBVNsKQ", "password": "QeS2vDcy"}
+
+
+def test_network_summary_names_exit_and_relay_without_credentials(db):
+    space = cloudspace.create_space(db["db"], name="SG-01", proxy=dict(SG_EXIT))
+    assert space["network"] == {"exit": "203.166.135.206:443", "relay": "默认 · SG-Relay",
+                                "relay_mode": "default"}
+    serialized = json.dumps(space["network"], ensure_ascii=False)
+    assert "QeS2vDcy" not in serialized and "oZBVNsKQ" not in serialized
+
+
+def test_network_summary_labels_custom_relay_and_direct_workspace(db):
+    custom = cloudspace.create_space(db["db"], name="HK-01", proxy={
+        **SG_EXIT,
+        "relay": {"server": "http://172.18.0.10:7890", "username": "relay-user", "password": "relay-pass"},
+    })
+    assert custom["network"] == {"exit": "203.166.135.206:443", "relay": "172.18.0.10:7890",
+                                 "relay_mode": "custom"}
+    assert "relay-pass" not in json.dumps(custom["network"], ensure_ascii=False)
+
+    direct = cloudspace.create_space(db["db"], name="DIRECT")
+    assert direct["network"] == {"relay": "直连", "relay_mode": "none"}
+    assert "exit" not in direct["network"]
+
+
+def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
+    created = api["client"].post(
+        "/api/cloud-spaces",
+        json={"name": "SG-01", "proxy": {"type": "external", "server": "http://203.166.135.206:443",
+                                         "username": "oZBVNsKQ", "password": "QeS2vDcy"}},
+    ).json()
+    assert created["network"]["exit"] == "203.166.135.206:443"
+    assert created["network"]["relay_mode"] == "default"
+
+    payload = api["client"].get(f"/api/cloud-spaces/{created['id']}").text
+    assert "QeS2vDcy" not in payload
+
+    patched = api["client"].patch(
+        f"/api/cloud-spaces/{created['id']}",
+        json={"proxy": {"type": "external", "server": "http://198.51.100.7:8000",
+                        "username": "u", "password": "secret-pass"}},
+    ).json()
+    assert patched["network"] == {"exit": "198.51.100.7:8000", "relay": "默认 · SG-Relay",
+                                  "relay_mode": "default"}
+    assert "secret-pass" not in json.dumps(patched, ensure_ascii=False)
+
+
+# --------------------------------------------------------------------------
+# stats
+# --------------------------------------------------------------------------
+def _local_moment(days_ago: int, hour: int, minute: int = 0) -> datetime:
+    """A UTC instant on the local calendar day `days_ago` days back."""
+    local = datetime.now().astimezone() - timedelta(days=days_ago)
+    return local.replace(hour=hour, minute=minute, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def _insert_run(path, space_id: str, status: str, started: datetime, seconds: int | None) -> None:
+    finished = None if seconds is None else started + timedelta(seconds=seconds)
+    with connect(path) as conn:
+        conn.execute(
+            "INSERT INTO cloud_executions (id, space_id, script_id, params_json, trigger, status, "
+            "scheduled_at, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (f"ex_{uuid4().hex[:12]}", space_id, "tiktok-web-warmup", "{}", "manual", status,
+             started.isoformat(timespec="seconds"),
+             started.isoformat(timespec="seconds"),
+             finished.isoformat(timespec="seconds") if finished else None),
+        )
+
+
+@pytest.fixture()
+def seeded(db):
+    spaces = {
+        "sg01": cloudspace.create_space(db["db"], name="SG-01", proxy={
+            "type": "external", "server": "http://203.166.135.206:443", "username": "u", "password": "p",
+            "relay": {"server": "http://172.18.0.10:7890"}}),
+        "sg02": cloudspace.create_space(db["db"], name="SG-02"),
+        "fb01": cloudspace.create_space(db["db"], name="FB-01", platform="facebook"),
+        "old": cloudspace.create_space(db["db"], name="OLD-01"),
+    }
+    with connect(db["db"]) as conn:
+        conn.execute("UPDATE cloud_spaces SET account_handle = 'fqlrxbsadtfw' WHERE id = ?",
+                     (spaces["sg01"]["id"],))
+    today_early = _local_moment(0, 12)
+    today_late = _local_moment(0, 13)
+    three_days = _local_moment(3, 12)
+    two_days = _local_moment(2, 12)
+    eight_days = _local_moment(8, 12)
+    yesterday = _local_moment(1, 12)
+    sg01 = spaces["sg01"]["id"]
+    _insert_run(db["db"], sg01, "succeeded", today_early, 34 * 60)      # 2040s, today
+    _insert_run(db["db"], sg01, "succeeded", today_late, 10 * 60)       # 600s, today
+    _insert_run(db["db"], sg01, "failed", three_days, 45 * 60)          # 2700s, 3 days back
+    _insert_run(db["db"], sg01, "needs_login", two_days, None)          # abnormal, 2 days back
+    _insert_run(db["db"], sg01, "stopped", eight_days, 5 * 60)          # outside 7d
+    _insert_run(db["db"], spaces["fb01"]["id"], "succeeded", yesterday, 20 * 60)  # 1200s
+    _insert_run(db["db"], spaces["old"]["id"], "succeeded", today_early, 60 * 60)
+    cloudspace.archive_space(db["db"], spaces["old"]["id"])
+    return {"db": db["db"], "spaces": spaces, "today_late": today_late}
+
+
+def test_stats_totals_seconds_abnormal_and_daily(seeded):
+    payload = cloudspace.space_stats(seeded["db"], window="7d")
+    assert payload["window"] == "7d" and payload["generated_at"].endswith("Z")
+    assert payload["totals"] == {"accounts": 3, "runs": 5, "seconds": 6540, "abnormal": 1}
+    rows = payload["rows"]
+    assert [row["name"] for row in rows] == ["SG-01", "FB-01", "SG-02"]
+
+    sg01, fb01, sg02 = rows
+    assert sg01["account_handle"] == "fqlrxbsadtfw"
+    assert sg01["today"] == {"runs": 2, "seconds": 2640}
+    assert sg01["window"] == {"runs": 4, "seconds": 5340}
+    assert sg01["daily"] == [0, 0, 0, 1, 1, 0, 2]
+    assert sg01["last_run_at"] == seeded["today_late"].isoformat(timespec="seconds")
+    assert sg01["exit"] == "203.166.135.206:443" and sg01["relay"] == "172.18.0.10:7890"
+    assert sg01["relay_mode"] == "custom"
+
+    assert fb01["today"] == {"runs": 0, "seconds": 0}
+    assert fb01["window"] == {"runs": 1, "seconds": 1200}
+    assert fb01["daily"] == [0, 0, 0, 0, 0, 1, 0]
+    assert fb01["platform"] == "facebook"
+
+    assert sg02["window"] == {"runs": 0, "seconds": 0} and sg02["daily"] == [0] * 7
+    assert sg02["last_run_at"] is None
+    assert sg02["relay_mode"] == "none" and "exit" not in sg02
+
+    assert all(row["space_id"] != seeded["spaces"]["old"]["id"] for row in rows)
+
+
+def test_stats_windows_and_platform_filter(seeded):
+    today = cloudspace.space_stats(seeded["db"], window="today")
+    assert today["totals"] == {"accounts": 3, "runs": 2, "seconds": 2640, "abnormal": 0}
+    assert [row["daily"] for row in today["rows"]] == [[2], [0], [0]]
+    assert [row["window"] for row in today["rows"]] == [row["today"] for row in today["rows"]]
+
+    month = cloudspace.space_stats(seeded["db"], window="30d")
+    assert month["totals"] == {"accounts": 3, "runs": 6, "seconds": 6840, "abnormal": 1}
+    sg01 = month["rows"][0]
+    assert len(sg01["daily"]) == 30 and sum(sg01["daily"]) == 5
+    assert sg01["daily"][29] == 2 and sg01["daily"][21] == 1
+
+    facebook = cloudspace.space_stats(seeded["db"], window="7d", platform="facebook")
+    assert facebook["totals"] == {"accounts": 1, "runs": 1, "seconds": 1200, "abnormal": 0}
+    assert [row["name"] for row in facebook["rows"]] == ["FB-01"]
+
+
+def test_api_stats_freezes_contract(api):
+    space = cloudspace.create_space(api["db"]["db"], name="SG-01", proxy={
+        "type": "external", "server": "http://203.166.135.206:443", "username": "u", "password": "p"})
+    with connect(api["db"]["db"]) as conn:
+        conn.execute("UPDATE cloud_spaces SET account_handle = 'fqlrxbsadtfw' WHERE id = ?", (space["id"],))
+    started = _local_moment(0, 9)
+    _insert_run(api["db"]["db"], space["id"], "succeeded", started, 600)
+
+    payload = api["client"].get("/api/cloud-spaces/stats?window=today").json()
+    assert payload["window"] == "today"
+    assert payload["totals"] == {"accounts": 1, "runs": 1, "seconds": 600, "abnormal": 0}
+    row = payload["rows"][0]
+    assert row == {
+        "space_id": space["id"], "name": "SG-01", "platform": "tiktok",
+        "account_handle": "fqlrxbsadtfw", "exit": "203.166.135.206:443",
+        "relay": "默认 · SG-Relay", "relay_mode": "default",
+        "today": {"runs": 1, "seconds": 600}, "window": {"runs": 1, "seconds": 600},
+        "last_run_at": started.isoformat(timespec="seconds"), "daily": [1],
+    }
+    assert api["client"].get("/api/cloud-spaces/stats?window=14d").status_code == 422
+
+
+# --------------------------------------------------------------------------
+# account handle backfill
+# --------------------------------------------------------------------------
+def test_backfill_names_cards_from_the_vault_once(db):
+    empty = cloudspace.create_space(db["db"], name="SG-01")
+    named = cloudspace.create_space(db["db"], name="HK-01")
+    with connect(db["db"]) as conn:
+        conn.execute("UPDATE cloud_spaces SET account_handle = 'keeper' WHERE id = ?", (named["id"],))
+    vault = CredentialVault(db["dir"])
+    vault.put("task-1", "fqlrxbsadtfw", "pw", workspace_id=empty["id"])
+    vault.put("task-2", "another", "pw2", workspace_id=named["id"])
+
+    assert cloudspace.backfill_account_handles(db["db"], vault) == 1
+    assert cloudspace.get_space(db["db"], empty["id"])["account_handle"] == "fqlrxbsadtfw"
+    assert cloudspace.get_space(db["db"], named["id"])["account_handle"] == "keeper"
+    assert cloudspace.backfill_account_handles(db["db"], vault) == 0
+
+
+def test_container_proxy_url_carries_credentials_and_strips_nothing_else():
+    url = cloudspace._container_proxy_url(
+        {"server": "http://1.2.3.4:8000", "username": "a b", "password": "p@ss:w"}
+    )
+    assert url == "http://a%20b:p%40ss%3Aw@1.2.3.4:8000"
+
+
+def test_container_proxy_url_rejects_incomplete_server():
+    with pytest.raises(ProxyRouteError):
+        cloudspace._container_proxy_url({"server": "http://1.2.3.4"})
+
+
+def test_container_surface_attaches_over_cdp_without_launching(monkeypatch):
+    started: list[dict] = []
+    closed: list[str] = []
+    monkeypatch.setenv("OPS_CLOUD_CONTAINERS", "1")
+    monkeypatch.setattr(cloud_container, "up", lambda spec: started.append(spec) or {"cdp": "http://127.0.0.1:39300"})
+    monkeypatch.setattr(cloud_container, "down", lambda space_id: closed.append(space_id))
+    space = {
+        "id": "ws_0123456789abcdef",
+        "platform": "tiktok",
+        "home_url": "https://www.tiktok.com/foryou",
+        "viewport": {"width": 1280, "height": 720},
+        "proxy": {"type": "external", "server": "http://203.0.113.7:1080", "username": "u", "password": "p"},
+    }
+    surface = asyncio.run(cloudspace._open_surface(space, Path("/tmp/ops"), headless=True, manual=True))
+    assert isinstance(surface, warming_runner.RemoteWarmingSurface)
+    assert surface.url == "http://127.0.0.1:39300"
+    assert started and started[0].space_id == "ws_0123456789abcdef"
+    assert started[0].proxy_url == "http://u:p@203.0.113.7:1080"
+
+
+def test_container_surface_requires_a_proxy(monkeypatch):
+    monkeypatch.setenv("OPS_CLOUD_CONTAINERS", "1")
+    space = {"id": "ws_0123456789abcdef", "platform": "tiktok", "proxy": {"type": "direct"}}
+    with pytest.raises(ProxyRouteError) as excinfo:
+        asyncio.run(cloudspace._open_surface(space, Path("/tmp/ops"), headless=True, manual=True))
+    assert excinfo.value.code == "container_needs_proxy"
+
+
+def test_flag_off_keeps_the_in_process_surface(monkeypatch):
+    monkeypatch.delenv("OPS_CLOUD_CONTAINERS", raising=False)
+    space = {"id": "ws_0123456789abcdef", "platform": "tiktok", "proxy": {"type": "direct"}}
+    surface = cloudspace._surface_for(space, Path("/tmp/ops"), headless=True, manual=False)
+    assert not isinstance(surface, warming_runner.RemoteWarmingSurface)
+
+
+def test_batch_login_queues_valid_rows_and_fails_only_bad_ones(api, monkeypatch):
+    from app import main as app_main
+
+    queued: list[dict] = []
+    monkeypatch.setattr(app_main, "queue_authorization_login", lambda **kw: queued.append(kw) or {"task_id": "t1"}, raising=True)
+    monkeypatch.setattr(app_main, "schedule_auto_logins", lambda **kw: 0, raising=True)
+    client = api["client"]
+    body = {"rows": [
+        {"account": "alice", "password": "p", "exit": "203.0.113.7:1080:u:p"},
+        {"account": "bob", "password": "p", "exit": "1.2.3.4:8080:only"},
+        {"account": "carol", "password": "p", "exit": ""},
+        {"account": "dave", "password": "p", "exit": "203.0.113.9:1080:u:p", "protocol": "http"},
+    ]}
+    resp = client.post("/api/cloud-spaces/batch-login", json=body)
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["queued"] == 2
+    by_index = {item["index"]: item for item in payload["items"]}
+    assert by_index[1]["status"] == "queued"
+    assert by_index[2]["status"] == "failed" and "出口代理无效" in by_index[2]["error"]
+    assert by_index[3]["status"] == "failed" and "缺少出口代理" in by_index[3]["error"]
+    assert by_index[4]["status"] == "queued"
+    assert [row["login"] for row in queued] == ["alice", "dave"]
+    assert queued[1]["explicit_proxy"]["server"].startswith("http://")
+
+
+def test_batch_login_binds_and_creates_workspaces(api, monkeypatch):
+    from app import main as app_main
+
+    queued: list[dict] = []
+    monkeypatch.setattr(app_main, "queue_authorization_login", lambda **kw: queued.append(kw) or {"task_id": "t1"}, raising=True)
+    monkeypatch.setattr(app_main, "schedule_auto_logins", lambda **kw: 0, raising=True)
+    client = api["client"]
+    resp = client.post("/api/cloud-spaces/batch-login", json={"rows": [
+        {"account": "alice", "password": "p", "exit": "203.0.113.7:1080:u:p", "workspace_name": "SG-09"},
+    ]})
+    assert resp.status_code == 200, resp.text
+    workspace_id = resp.json()["items"][0]["workspace_id"]
+    space = cloudspace.get_space(api["db"]["db"], workspace_id)
+    assert space["name"] == "SG-09"
+    assert queued[0]["workspace_id"] == workspace_id
+    assert queued[0]["profile_dir"].endswith(workspace_id)

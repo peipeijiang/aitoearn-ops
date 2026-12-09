@@ -133,6 +133,22 @@ class CredentialVault:
             "workspace_id": workspace_id if isinstance(workspace_id, str) else "",
         }
 
+    def workspace_logins(self) -> list[tuple[str, str]]:
+        """Return (workspace_id, login) for every saved batch credential.
+
+        Only the account handle leaves the vault; passwords and proxy
+        credentials stay sealed.
+        """
+        pairs: list[tuple[str, str]] = []
+        for entry in self._read().values():
+            workspace_id = entry.get("workspace_id")
+            login = entry.get("login")
+            if not isinstance(workspace_id, str) or not isinstance(login, str):
+                continue
+            if workspace_id.strip() and login.strip():
+                pairs.append((workspace_id.strip(), login.strip()))
+        return pairs
+
     def delete(self, task_id: str) -> None:
         items = self._read()
         if task_id in items:
