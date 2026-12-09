@@ -576,6 +576,9 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
                 attention_reason="已获取授权链接，正在启动隔离浏览器…",
             )
             proxy_cfg = task_proxy_configs.get(task_id)
+            task_row = get_authorization_task(settings.db_path, task_id) or {}
+            identity = str(task_row.get('expected_username') or task_row.get('note') or '')
+            session["browser"].identity = identity
             if proxy_cfg is not None:
                 await session["browser"].start(result["url"], proxy=dict(proxy_cfg))
             else:
@@ -956,6 +959,19 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="AiToEarn Ops", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def revalidate_static_assets(request: Request, call_next):
+    """Make browsers revalidate the ops bundle after a deploy.
+
+    Without this, Chrome heuristically caches cloud.js and keeps running the
+    previous UI for hours after the container was rebuilt.
+    """
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 app.include_router(warming_api.router)
 app.include_router(cloudspace_api.router)
 

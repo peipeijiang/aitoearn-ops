@@ -1,3 +1,4 @@
+window.__cloudBuild = "20261209c";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -399,10 +400,20 @@ function openWorkspace(space = null, mode = null) {
   fields.timeout_minutes.placeholder = fields.timeout_minutes.required ? "" : "当前 " + minutes(space);
   updateDurationPresets();
   fields.proxy_type.value = type;
+  // Show the saved proxy instead of an empty box: an operator editing a
+  // workspace must see the address it actually dials.
+  fields.server.value = type === "external" ? existing?.server || "" : "";
+  fields.username.value = type === "external" ? existing?.username || "" : "";
+  fields.password.value = "";
+  fields.password.placeholder = type === "external" && existing?.has_password ? "已保存，留空表示不修改" : "";
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
   $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
-  $("#external-proxy-note").textContent = type === "external" ? "留空保留当前外部代理。要更换代理或认证，请重新填写地址和所需凭据。" : "";
+  $("#external-proxy-note").textContent = type === "external"
+    ? (existing?.chain
+      ? "当前链路：" + existing.chain + "（" + existing.route + "，本机监听 " + existing.port + "）→ TikTok"
+      : "留空保留当前外部代理。要更换代理或认证，请重新填写地址和所需凭据。")
+    : "";
   $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
   notice($(".form-error", workspaceForm));
   $("#workspace-dialog").showModal();

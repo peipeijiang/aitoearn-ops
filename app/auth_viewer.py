@@ -79,6 +79,7 @@ class ViewerBrowser:
         self.playwright = self.browser = self.context = None
         self.profile: BrowserProfile | None = None
         self._proxy_bridge: LocalProxyBridge | None = None
+        self.identity = ''
 
     def _resolve_proxy(self, proxy: dict[str, str] | None) -> dict[str, str] | None:
         """Normalize a task proxy or the unified proxy into one shape.
@@ -141,9 +142,10 @@ class ViewerBrowser:
         # Launch arguments do not depend on the exact Chrome build, so a
         # provisional profile is enough here; the real version is read back
         # from the browser below and used for UA / Client Hints.
-        launch_profile = build_profile('', egress=egress)
+        identity = self.identity
+        launch_profile = build_profile('', egress=egress, identity=identity)
         self.browser = await self._launch_browser(launch_profile)
-        self.profile = build_profile(self._browser_version(), egress=egress)
+        self.profile = build_profile(self._browser_version(), egress=egress, identity=identity)
         context_options = self.profile.context_options()
         if proxy_spec is not None:
             if needs_local_bridge(proxy_spec):

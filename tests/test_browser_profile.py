@@ -92,3 +92,28 @@ def test_unknown_platform_and_bad_numbers_fall_back_to_sane_defaults():
     assert profile.platform_key == 'macos'
     assert profile.hardware_concurrency == 8
     assert profile.device_memory == 8
+
+
+def test_each_account_gets_a_stable_machine_of_its_own():
+    accounts = ['user%02d' % index for index in range(26)]
+    profiles = [build_profile('140.0.7339.16', identity=account) for account in accounts]
+    assert {profile.platform_key for profile in profiles} == {'macos', 'windows'}
+    assert len({(p.screen['width'], p.screen['height']) for p in profiles}) >= 4
+    assert len({p.webgl_renderer for p in profiles}) >= 4
+    assert len({(p.hardware_concurrency, p.device_memory) for p in profiles}) >= 3
+
+    again = build_profile('140.0.7339.16', identity=accounts[0])
+    assert (again.user_agent, again.seed, again.screen, again.webgl_renderer) == (
+        profiles[0].user_agent, profiles[0].seed, profiles[0].screen, profiles[0].webgl_renderer
+    )
+
+
+def test_windows_profile_stays_coherent():
+    windows = [p for p in (build_profile('140.0.7339.16', identity='user%02d' % i) for i in range(40))
+               if p.platform_key == 'windows']
+    assert windows
+    for profile in windows:
+        assert 'Windows NT 10.0' in profile.user_agent
+        assert profile.navigator_platform == 'Win32'
+        assert profile.ua_platform == 'Windows'
+        assert profile.avail['height'] < profile.screen['height']

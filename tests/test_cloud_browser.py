@@ -232,7 +232,13 @@ def test_cloud_surface_uses_the_coherent_browser_profile(tmp_path, monkeypatch):
     assert captured["profile_dir"] == tmp_path / "cloud_spaces" / "ws_profile"
     assert options["viewport"] == {"width": 1280, "height": 720}
     assert "user_agent" in options
-    assert options["extra_http_headers"]["sec-ch-ua-platform"] == '"macOS"'
+    from app.browser_profile import build_profile
+
+    expected = build_profile("140", {"OPS_BROWSER_CHROMIUM_VERSION": "140"}, identity="ws_profile")
+    assert (
+        options["extra_http_headers"]["sec-ch-ua-platform"]
+        == expected.context_options()["extra_http_headers"]["sec-ch-ua-platform"]
+    )
     assert "--disable-blink-features=AutomationControlled" in captured["launch_args"]
     assert "defineGetter(Navigator.prototype, 'webdriver', false)" in captured["init_script"]
     assert captured["cdp_metadata"]["userAgent"] == options["user_agent"]

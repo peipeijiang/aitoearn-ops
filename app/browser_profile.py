@@ -69,6 +69,58 @@ _PLATFORM_TOKENS: dict[str, dict[str, str]] = {
 }
 
 
+# One machine per account, not one window per account: macOS and Windows
+# desktops of different sizes and GPUs, chosen by the account seed.  Every
+# variant keeps the height above the fixed 1024x768 viewer frame so the outer
+# window never exceeds the reported screen.
+_DEVICE_VARIANTS: dict[str, list[dict[str, Any]]] = {
+    'macos': [
+        {'screen': (1920, 1080), 'avail': 1055, 'cpu': 8, 'memory': 8,
+         'platform_version': '14.5.0',
+         'webgl_vendor': 'Google Inc. (Apple)',
+         'webgl_renderer': 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)'},
+        {'screen': (1440, 900), 'avail': 875, 'cpu': 8, 'memory': 8,
+         'platform_version': '14.5.0',
+         'webgl_vendor': 'Google Inc. (Apple)',
+         'webgl_renderer': 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)'},
+        {'screen': (1512, 982), 'avail': 957, 'cpu': 10, 'memory': 16,
+         'platform_version': '15.0.0',
+         'webgl_vendor': 'Google Inc. (Apple)',
+         'webgl_renderer': 'ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)'},
+        {'screen': (2560, 1440), 'avail': 1415, 'cpu': 12, 'memory': 16,
+         'platform_version': '14.4.0',
+         'webgl_vendor': 'Google Inc. (Apple)',
+         'webgl_renderer': 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)'},
+        {'screen': (1680, 1050), 'avail': 1025, 'cpu': 10, 'memory': 16,
+         'platform_version': '13.6.0',
+         'webgl_vendor': 'Google Inc. (Apple)',
+         'webgl_renderer': 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)'},
+    ],
+    'windows': [
+        {'screen': (1920, 1080), 'avail': 1040, 'cpu': 8, 'memory': 8,
+         'platform_version': '15.0.0',
+         'webgl_vendor': 'Google Inc. (Intel)',
+         'webgl_renderer': 'ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)'},
+        {'screen': (1600, 900), 'avail': 860, 'cpu': 4, 'memory': 8,
+         'platform_version': '10.0.0',
+         'webgl_vendor': 'Google Inc. (Intel)',
+         'webgl_renderer': 'ANGLE (Intel, Intel(R) HD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)'},
+        {'screen': (2560, 1440), 'avail': 1400, 'cpu': 16, 'memory': 16,
+         'platform_version': '19.0.0',
+         'webgl_vendor': 'Google Inc. (NVIDIA)',
+         'webgl_renderer': 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)'},
+        {'screen': (1680, 1050), 'avail': 1010, 'cpu': 12, 'memory': 16,
+         'platform_version': '15.0.0',
+         'webgl_vendor': 'Google Inc. (Intel)',
+         'webgl_renderer': 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)'},
+        {'screen': (1920, 1200), 'avail': 1160, 'cpu': 8, 'memory': 16,
+         'platform_version': '15.0.0',
+         'webgl_vendor': 'Google Inc. (Intel)',
+         'webgl_renderer': 'ANGLE (Intel, Intel(R) UHD Graphics 770 Direct3D11 vs_5_0 ps_5_0, D3D11)'},
+    ],
+}
+
+
 def _env(environ: Mapping[str, str] | None, key: str, default: str) -> str:
     source = os.environ if environ is None else environ
     value = source.get(key, '')
@@ -243,6 +295,7 @@ def build_profile(
     chromium_version: str,
     environ: Mapping[str, str] | None = None,
     egress: 'EgressIdentity | None' = None,
+    identity: str = '',
 ) -> BrowserProfile:
     """Build a profile whose Chrome major and network identity match reality.
 
@@ -250,10 +303,22 @@ def build_profile(
     An explicit ``OPS_BROWSER_LOCALE`` / ``OPS_BROWSER_TIMEZONE`` still wins,
     which keeps manual overrides and tests deterministic.
     """
-    platform_key = _env(environ, 'OPS_BROWSER_PROFILE', 'macos').lower()
-    tokens = _PLATFORM_TOKENS.get(platform_key)
-    if tokens is None:
-        platform_key, tokens = 'macos', _PLATFORM_TOKENS['macos']
+    wanted_platform = _env(environ, 'OPS_BROWSER_PROFILE', '').lower()
+    base_seed = _seed_of(_env(environ, 'OPS_BROWSER_FINGERPRINT_SEED', _DEFAULT_SEED))
+    identity = identity.strip().lower()
+    # The same account keeps its seed across retries and restarts; different
+    # accounts land on different machines.
+    seed = _seed_of('%d:%s' % (base_seed, identity)) if identity else base_seed
+    if wanted_platform in _PLATFORM_TOKENS:
+        platform_key = wanted_platform
+    elif not identity:
+        platform_key = 'macos'
+    else:
+        # Roughly 60/40 macOS/Windows, so the fleet is not one OS.
+        platform_key = 'macos' if seed % 10 < 6 else 'windows'
+    tokens = _PLATFORM_TOKENS[platform_key]
+    variants = _DEVICE_VARIANTS[platform_key]
+    variant = variants[seed % len(variants)] if identity else variants[0]
 
     major = _major_of(chromium_version)
     full_version = chromium_version.strip() or (major + '.0.0.0')
@@ -266,11 +331,8 @@ def build_profile(
     # The viewer UI maps clicks against a fixed 1024x768 frame; do not change
     # the viewport without changing app/static/app.js at the same time.
     viewport = {'width': 1024, 'height': 768}
-    screen = {
-        'width': int(tokens['screen_width']),
-        'height': int(tokens['screen_height']),
-    }
-    avail = {'width': screen['width'], 'height': int(tokens['avail_height'])}
+    screen = {'width': int(variant['screen'][0]), 'height': int(variant['screen'][1])}
+    avail = {'width': screen['width'], 'height': int(variant['avail'])}
     # A normal window on that display: outer height includes browser chrome.
     outer = {'width': viewport['width'], 'height': viewport['height'] + 80}
     brands = (
@@ -288,7 +350,7 @@ def build_profile(
         navigator_platform=tokens['navigator_platform'],
         ua_platform=tokens['ua_platform'],
         ua_platform_version=_env(
-            environ, 'OPS_BROWSER_PLATFORM_VERSION', tokens['ua_platform_version']
+            environ, 'OPS_BROWSER_PLATFORM_VERSION', variant['platform_version']
         ),
         ua_architecture=tokens['ua_architecture'],
         locale=locale,
@@ -299,11 +361,11 @@ def build_profile(
         avail=avail,
         outer=outer,
         device_scale_factor=1,
-        hardware_concurrency=max(2, min(64, _int_env(environ, 'OPS_BROWSER_CPU', 8))),
-        device_memory=max(2, min(64, _int_env(environ, 'OPS_BROWSER_MEMORY', 8))),
-        webgl_vendor=tokens['webgl_vendor'],
-        webgl_renderer=tokens['webgl_renderer'],
-        seed=_seed_of(_env(environ, 'OPS_BROWSER_FINGERPRINT_SEED', _DEFAULT_SEED)),
+        hardware_concurrency=max(2, min(64, _int_env(environ, 'OPS_BROWSER_CPU', int(variant['cpu'])))),
+        device_memory=max(2, min(64, _int_env(environ, 'OPS_BROWSER_MEMORY', int(variant['memory'])))),
+        webgl_vendor=variant['webgl_vendor'],
+        webgl_renderer=variant['webgl_renderer'],
+        seed=seed,
         platform_key=platform_key,
     )
 

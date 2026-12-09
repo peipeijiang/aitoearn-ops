@@ -494,10 +494,10 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
         ) from None
     viewport = space.get("viewport") or {"width": 1920, "height": 1080}
     browser_env = dict(os.environ)
-    browser_env.setdefault("OPS_BROWSER_LOCALE", "en-US")
-    browser_env.setdefault("OPS_BROWSER_TIMEZONE", "America/Mexico_City")
+    browser_env.setdefault("OPS_BROWSER_LOCALE", "en-SG")
+    browser_env.setdefault("OPS_BROWSER_TIMEZONE", "Asia/Singapore")
     browser_profile = build_profile(
-        os.getenv("OPS_BROWSER_CHROMIUM_VERSION", "140"), browser_env
+        os.getenv("OPS_BROWSER_CHROMIUM_VERSION", "140"), browser_env, identity=space["id"]
     )
     browser_profile = dataclasses.replace(
         browser_profile,
