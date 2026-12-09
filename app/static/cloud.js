@@ -115,7 +115,7 @@ function networkLabel(proxy) {
   if (proxy?.type === "external" || proxy?.server) {
     return proxy?.relay?.server ? "外部代理 · 已启用中转" : "外部代理";
   }
-  return "默认网络";
+  return "默认代理";
 }
 
 function platformLabel(platform) {
@@ -195,7 +195,7 @@ function netTail(space, network) {
 function networkChips(space) {
   const network = space?.network;
   if (!network || typeof network !== "object") {
-    return '<span class="net-chip">网络 <b>' + escapeHtml(networkLabel(space?.proxy)) + "</b></span>";
+    return '<span class="net-chip">代理 <b>' + escapeHtml(networkLabel(space?.proxy)) + "</b></span>";
   }
   const name = String(network.exit_name || "").trim();
   const title = name ? ' title="' + escapeHtml("节点 " + name) + '"' : "";
@@ -288,12 +288,12 @@ function renderSpaceCard(space) {
     const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
       await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
       await loadList();
-    }, action === "start" ? "启动失败。请检查工作区所选网络后重试。" : undefined), "link");
+    }, action === "start" ? "启动失败。请检查工作区所选代理后重试。" : undefined), "link");
     control.dataset.focusKey = space.id + ":lifecycle";
     controls.append(control);
   }
   if (editable(space)) {
-    const edit = button("网络", () => openWorkspace(space), "link");
+    const edit = button("代理", () => openWorkspace(space), "link");
     const remove = button("删除", () => confirmAction("删除工作区", "删除「" + space.name + "」后，工作区及其保存的登录状态将无法从列表使用，关联排程会停止。", async () => {
       await api("/" + encodeURIComponent(space.id), "DELETE");
       await loadList();
@@ -736,7 +736,7 @@ async function updateProxyFields() {
     $("#system-proxy-options").hidden = !proxies.length;
     const keepLabel = draft.pinned ? "保持批量登录绑定 · " + draft.pinnedLabel : "";
     renderProxyNodes(node?.id, keepLabel);
-    notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换网络类型。"
+    notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换代理类型。"
       : !proxies.length ? "暂无可用节点。先在上面添加一份订阅，或改用外部代理。"
       : warning ? "部分管理员配置的代理无法读取，请检查配置。" : "");
   } catch {
@@ -779,7 +779,7 @@ function openWorkspace(space = null, mode = null) {
   // 外部代理 panel so the panel never contradicts what the row actually dials.
   const pinned = existing?.type === "pinned";
   const type = pinned ? "proxy" : existing?.type || (existing?.server ? "external" : "none");
-  state.workspaceDialog = {
+  const draft = state.workspaceDialog = {
     space, mode, keepExternal: type === "external", pinned,
     pinnedLabel: space?.network?.exit_label || space?.network?.exit || "批量登录绑定",
     pinnedServer: pinned ? existing?.server || "" : "",
@@ -810,7 +810,7 @@ function openWorkspace(space = null, mode = null) {
   fields.relay_password.placeholder = type === "external" && existing?.relay?.has_password ? "已保存，留空表示不修改" : "";
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
-  $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
+  $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和代理出口。";
   $("#external-proxy-note").textContent = type !== "external" ? ""
     : "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。";
   $("#system-proxy-lead").textContent = pinned
@@ -1336,7 +1336,7 @@ async function changeLifecycle() {
   renderDetail();
   try { await api(spacePath + "/" + action, "POST"); }
   catch {
-    notice(detailError, action === "start" ? "启动失败。请检查所选网络后重试。" : "停止失败。请刷新状态后重试。");
+    notice(detailError, action === "start" ? "启动失败。请检查所选代理后重试。" : "停止失败。请刷新状态后重试。");
   } finally {
     lifecyclePending = false;
     if (detailRefresh) await detailRefresh;

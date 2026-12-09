@@ -58,7 +58,7 @@
     </div>
 
     <div class="screen">
-      <div class="screen-label">② 工作区卡片 · 网络一行说清「出口在哪、从哪中转」</div>
+      <div class="screen-label">② 工作区卡片 · 代理一行说清「出口在哪、从哪中转」</div>
       <div id="space-list" aria-live="polite"><p class="empty">正在加载工作区…</p></div>
     </div>
 
@@ -186,9 +186,9 @@
       <button type="button" data-minutes="15">15 分钟</button><button type="button" data-minutes="30">30 分钟</button><button type="button" data-minutes="60">60 分钟</button><button type="button" data-minutes="120">120 分钟</button><button type="button" data-minutes="240">240 分钟</button><button type="button" data-minutes="360">360 分钟</button>
     </div>
     <fieldset class="network-options">
-      <legend>网络</legend>
+      <legend>代理</legend>
       <div class="network-cards">
-        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认网络<small>使用服务器出口</small></span></label>
+        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认代理<small>使用服务器出口</small></span></label>
         <label><input type="radio" name="proxy_type" value="proxy" /><span>系统代理<small>从 Ops 节点中选择</small></span></label>
         <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>手动填写 HTTP 代理</small></span></label>
       </div>
@@ -247,7 +247,7 @@
     </div>
     <p class="form-error" role="alert" hidden></p>
     </div>
-    <div class="dialog-foot"><span class="muted workspace-save-note">网络配置在下次启动时生效。</span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
+    <div class="dialog-foot"><span class="muted workspace-save-note">代理配置在下次启动时生效。</span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
   </form>
 </dialog>
 
