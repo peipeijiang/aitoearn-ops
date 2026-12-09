@@ -700,3 +700,31 @@ def test_workspace_payload_carries_login_state(api):
     payload = api["client"].get("/api/cloud-spaces").json()["spaces"]
     row = next(item for item in payload if item["id"] == space["id"])
     assert row["login"]["state"] == "logged_in"
+
+
+def test_egress_ip_reads_the_browser(monkeypatch):
+    class Page:
+        async def evaluate(self, script):
+            assert "ipify" in script
+            return "61.13.170.93"
+
+    class Surface:
+        page = Page()
+
+    monkeypatch.setitem(cloudspace.LIVE, "ws_x", Surface())
+    result = asyncio.run(cloudspace.egress_ip("ws_x"))
+    assert result == {"ip": "61.13.170.93", "error": ""}
+
+
+def test_egress_ip_reports_a_blocked_probe(monkeypatch):
+    class Page:
+        async def evaluate(self, script):
+            raise RuntimeError("net::ERR_PROXY_CONNECTION_FAILED")
+
+    class Surface:
+        page = Page()
+
+    monkeypatch.setitem(cloudspace.LIVE, "ws_y", Surface())
+    result = asyncio.run(cloudspace.egress_ip("ws_y"))
+    assert result["ip"] == ""
+    assert "ERR_PROXY_CONNECTION_FAILED" in result["error"]

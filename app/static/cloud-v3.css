@@ -147,3 +147,21 @@
 .cw .sheet-foot .legend{font-size:12px;color:#57606e}
 .cw .sheet-foot button{padding:6px 12px;font-size:12.5px;border-radius:9px}
 .cw .card-link{font-size:12.5px;color:var(--blue);text-decoration:none;padding:4px 2px}
+
+/* settings live in a right drawer, per the design's direction */
+#workspace-dialog{border:0;padding:0;margin:0 0 0 auto;width:min(460px,100vw);height:100vh;max-height:100vh;
+  border-radius:16px 0 0 16px;background:var(--card);color:var(--ink);
+  transform:translateX(28px);opacity:0;transition:transform .18s ease,opacity .18s ease}
+#workspace-dialog[open]{transform:none;opacity:1}
+#workspace-dialog::backdrop{background:rgba(15,23,42,.28)}
+#workspace-dialog .dialog-head{padding:18px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card);z-index:1}
+#workspace-dialog form{padding:16px 20px 24px;overflow:auto;max-height:calc(100vh - 68px)}
+#workspace-dialog .dialog-foot{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:12px 20px}
+
+.cw .card .spark{display:flex;gap:3px;align-items:flex-end;height:20px;margin-top:2px}
+.cw .card .spark i{width:6px;height:0;min-height:2px;background:#c7d7ff;border-radius:2px;display:block}
+.cw .card .spark i.hot{background:var(--blue)}
+
+#workspace-dialog .egress-check{display:flex;gap:10px;align-items:center;margin-top:12px}
+#workspace-dialog .egress-check .muted{font-size:12.5px}
+#workspace-dialog .egress-check [data-failed="true"]{color:var(--red)}

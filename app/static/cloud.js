@@ -190,6 +190,17 @@ function statFor(space) {
   return rows.find((row) => String(row.account_handle || "").replace(/^@+/, "") === handle) || null;
 }
 
+function sparkBars(stat) {
+  const daily = Array.isArray(stat?.daily) ? stat.daily.slice(-7) : [];
+  if (!daily.length) return '<div class="spark" aria-hidden="true">' + '<i style="height:2px"></i>'.repeat(7) + "</div>";
+  const top = Math.max(1, ...daily.map((n) => Number(n) || 0));
+  return '<div class="spark" aria-hidden="true">' + daily.map((n) => {
+    const value = Number(n) || 0;
+    const height = value ? Math.max(3, Math.round((value / top) * 20)) : 2;
+    return '<i' + (value === top && value > 0 ? ' class="hot"' : "") + ' style="height:' + height + 'px"></i>';
+  }).join("") + "</div>";
+}
+
 function statusPill(space) {
   const map = { running: ["run", "运行中"], failed: ["bad", "启动失败"], stopped: ["", "已停止"] };
   const [tone, label] = map[space?.status] || ["warn", "待验证"];
@@ -221,6 +232,7 @@ function renderSpaceCard(space) {
     + '<div class="net"><span class="tag blue">出口 <b>' + escapeHtml(exit || "—") + "</b></span>"
     + '<span class="tag slate">中转 ' + escapeHtml(relayLabel(net)) + "</span></div>"
     + '<div class="tags">' + tags.join("") + "</div>"
+    + sparkBars(stat)
     + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
   $(".name", card).textContent = space.name;
   $(".id", card).textContent = shortId(space.id);
@@ -565,15 +577,6 @@ async function updateProxyFields() {
   const type = fields.proxy_type.value;
   $("#system-proxy-fields").hidden = type !== "proxy";
   $("#external-proxy-fields").hidden = type !== "external";
-  $("#pinned-proxy-fields").hidden = type !== "pinned";
-  if (type === "pinned") {
-    const pinned = draft.space?.proxy;
-    $("#pinned-exit").textContent = pinned?.server || "由 Ops 分配";
-    const relay = pinned?.relay;
-    $("#pinned-relay").textContent = relay?.name ? "中转 " + relay.name : "直连";
-    fields.proxy_id.required = false;
-    return;
-  }
   fields.server.required = type === "external" && !draft.keepExternal;
   fields.proxy_id.required = type === "proxy";
   fields.proxy_id.disabled = type !== "proxy";
@@ -645,9 +648,15 @@ function openWorkspace(space = null, mode = null) {
   workspaceForm.reset();
   const fields = workspaceForm.elements;
   const existing = space?.proxy;
-  const type = existing?.type || (existing?.server ? "external" : "none");
+  // A batch-login exit is an external proxy we do not hand-edit: show it in the
+  // 外部代理 panel so the panel never contradicts what the row actually dials.
+  const pinned = existing?.type === "pinned";
+  const type = pinned ? "external" : existing?.type || (existing?.server ? "external" : "none");
   state.workspaceDialog = {
-    space, mode, keepExternal: type === "external", hadRelay: type === "external" && Boolean(existing?.relay?.server),
+    space, mode, keepExternal: type === "external", pinned,
+    pinnedServer: pinned ? existing?.server || "" : "",
+    pinnedRelay: pinned ? existing?.relay || null : null,
+    hadRelay: type === "external" && Boolean(existing?.relay?.server),
     selectedProxyId: existing?.id,
     testResults: new Map(), pendingTests: new Set(),
   };
@@ -661,28 +670,55 @@ function openWorkspace(space = null, mode = null) {
   fields.timeout_minutes.placeholder = fields.timeout_minutes.required ? "" : "当前 " + minutes(space);
   updateDurationPresets();
   fields.proxy_type.value = type;
-  $("#proxy-type-pinned").hidden = type !== "pinned";
   // Show the saved proxy instead of an empty box: an operator editing a
   // workspace must see the address it actually dials.
-  fields.server.value = type === "external" ? existing?.server || "" : "";
+  fields.server.value = type === "external"
+    ? (pinned ? "http://" + existing.server : existing?.server || "") : "";
   fields.username.value = type === "external" ? existing?.username || "" : "";
   fields.password.value = "";
   fields.password.placeholder = type === "external" && existing?.has_password ? "已保存，留空表示不修改" : "";
-  fields.relay_server.value = type === "external" ? existing?.relay?.server || "" : "";
+  fields.relay_server.value = type === "external"
+    ? (pinned ? "http://" + existing.server : existing?.relay?.server || "") : "";
   fields.relay_username.value = type === "external" ? existing?.relay?.username || "" : "";
   fields.relay_password.value = "";
   fields.relay_password.placeholder = type === "external" && existing?.relay?.has_password ? "已保存，留空表示不修改" : "";
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
   $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
-  $("#external-proxy-note").textContent = type === "external"
-    ? "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。"
-    : "";
+  $("#external-proxy-note").textContent = type !== "external" ? ""
+    : pinned ? "这个出口由批量登录按行分配，和登录会话绑定。改这里只影响下次启动，账号再登录时会被重新分配。"
+    : "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。";
   $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
   notice($(".form-error", workspaceForm));
   $("#workspace-dialog").showModal();
   fields.name.focus();
   updateProxyFields();
+}
+
+async function checkEgress() {
+  const button = $("#check-egress");
+  const out = $("#egress-result");
+  const space = state.workspaceDialog?.space;
+  if (!space) { out.textContent = "先保存工作区，再核验出口。"; return; }
+  const label = button.textContent;
+  button.disabled = true; button.textContent = "核验中…";
+  out.dataset.failed = "false"; out.textContent = "正在让这台浏览器请求出口地址…";
+  try {
+    const result = await api("/" + encodeURIComponent(space.id) + "/egress");
+    if (result.ip) {
+      out.textContent = result.relay
+        ? "出口 IP " + result.ip + "，经 " + result.relay + " 中转。"
+        : "出口 IP " + result.ip + "。";
+    } else {
+      out.dataset.failed = "true";
+      out.textContent = "核验失败：" + (result.error || "工作区未在运行");
+    }
+  } catch (error) {
+    out.dataset.failed = "true";
+    out.textContent = error.message || "核验失败";
+  } finally {
+    button.disabled = false; button.textContent = label;
+  }
 }
 
 function workspacePayload() {
@@ -692,8 +728,12 @@ function workspacePayload() {
   if (fields.timeout_minutes.value !== "") payload.timeout_seconds = Number(fields.timeout_minutes.value) * 60;
   if (!payload.name) throw new Error("请输入工作区名称。");
   const type = fields.proxy_type.value;
-  if (type === "none") payload.proxy = { type };
-  if (type === "pinned") payload.proxy = { type };
+  const pinnedUntouched = draft.pinned && type === "external"
+    && fields.server.value.trim() === "http://" + draft.pinnedServer
+    && !fields.username.value && !fields.password.value
+    && fields.relay_server.value.trim() === "http://" + draft.pinnedServer;
+  if (pinnedUntouched) payload.proxy = { type: "pinned" };
+  else if (type === "none") payload.proxy = { type };
   if (type === "proxy") {
     if (fields.proxy_id.disabled || !fields.proxy_id.value) throw new Error("请选择可用的代理节点。");
     payload.proxy = { type, id: fields.proxy_id.value };
@@ -1936,6 +1976,7 @@ $("#mode-create").onclick = () => { $("#mode-dialog").close(); openWorkspace(nul
 for (const radio of $$('input[name="proxy_type"]', workspaceForm)) radio.onchange = updateProxyFields;
 $("#refresh-system-proxies").onclick = updateProxyFields;
 $("#test-system-proxy").onclick = testSelectedProxy;
+$("#check-egress").onclick = checkEgress;
 workspaceForm.elements.proxy_source.onchange = () => {
   state.workspaceDialog.selectedProxyId = "";
   renderProxyNodes();

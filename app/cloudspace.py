@@ -862,6 +862,26 @@ async def dom_probe(space_id: str) -> dict[str, Any]:
     return await feed_probe(surface)
 
 
+EGRESS_PROBE = """async () => {
+  const response = await fetch('https://api.ipify.org?format=json', {cache: 'no-store'});
+  if (!response.ok) throw new Error('ipify ' + response.status);
+  const body = await response.json();
+  return String(body.ip || '');
+}"""
+
+
+async def egress_ip(space_id: str, *, timeout: float = 20.0) -> dict[str, Any]:
+    """Ask the running browser what public address it reaches the internet from."""
+    surface = LIVE.get(space_id)
+    if surface is None:
+        raise RuntimeError("workspace is not running")
+    try:
+        ip = await asyncio.wait_for(surface.page.evaluate(EGRESS_PROBE), timeout=timeout)
+    except Exception as exc:  # a blocked egress is an answer, not a crash
+        return {"ip": "", "error": f"{type(exc).__name__}: {exc}"[:300]}
+    return {"ip": str(ip or "").strip(), "error": ""}
+
+
 async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> bytes:
     surface = LIVE.get(space_id)
     if surface is None:

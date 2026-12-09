@@ -302,6 +302,18 @@ async def dom_probe(space_id: str) -> dict[str, Any]:
         raise HTTPException(409, str(exc)) from None
 
 
+@router.get("/{space_id}/egress")
+async def egress(space_id: str) -> dict[str, Any]:
+    space = _space_or_404(space_id)
+    if space_id not in cloudspace.LIVE:
+        raise HTTPException(status_code=409, detail="workspace is not running")
+    result = await cloudspace.egress_ip(space_id)
+    network = space.get("network") or {}
+    result["expected"] = str(network.get("exit") or "")
+    result["relay"] = str(network.get("relay") or "")
+    return result
+
+
 @router.get("/{space_id}/screenshot")
 async def screenshot(space_id: str, full: bool = False, session_id: str = "", page_id: str = "") -> Response:
     page = _frame_page(space_id, session_id, page_id)
