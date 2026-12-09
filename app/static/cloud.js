@@ -671,13 +671,12 @@ async function deleteSubscription(profileId, button) {
   }
 }
 
-async function saveSubscription(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
+async function saveSubscription() {
+  const box = $("#subscription-form");
   const error = $("#subscription-error");
-  const submit = $("button[type=submit]", form);
-  const url = form.elements.sub_url.value.trim();
-  const name = form.elements.sub_name.value.trim();
+  const submit = $("#subscription-save");
+  const url = box.querySelector('[name="sub_url"]').value.trim();
+  const name = box.querySelector('[name="sub_name"]').value.trim();
   notice(error);
   if (!url) { notice(error, "请填写订阅链接。"); return; }
   submit.disabled = true;
@@ -685,8 +684,9 @@ async function saveSubscription(event) {
   try {
     const result = await api("/proxy-profiles/subscription", "POST", { name, url, route_mode: "all_proxy" });
     renderSubscriptionList(result.profiles || []);
-    form.reset();
-    form.hidden = true;
+    box.querySelector('[name="sub_name"]').value = "";
+    box.querySelector('[name="sub_url"]').value = "";
+    box.hidden = true;
     await updateProxyFields();
   } catch (failure) {
     notice(error, failure.message || "订阅保存失败，请检查链接是否可访问。");
@@ -899,6 +899,13 @@ function workspacePayload() {
   }
   return payload;
 }
+
+$("#subscription-toggle").addEventListener("click", () => {
+  const box = $("#subscription-form");
+  box.hidden = !box.hidden;
+  if (!box.hidden) box.querySelector('[name="sub_name"]').focus();
+});
+$("#subscription-save").addEventListener("click", saveSubscription);
 
 workspaceForm.addEventListener("submit", (event) => {
   event.preventDefault();
