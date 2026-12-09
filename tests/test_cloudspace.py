@@ -746,3 +746,17 @@ def test_egress_ip_reports_a_blocked_probe(monkeypatch):
     result = asyncio.run(cloudspace.egress_ip("ws_y"))
     assert result["ip"] == ""
     assert "ERR_PROXY_CONNECTION_FAILED" in result["error"]
+
+
+def test_measured_egress_names_the_pinned_exit_without_the_bridge(db):
+    space = cloudspace.create_space(db["db"], name="SG-02", proxy={
+        "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
+        "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
+    })
+    cloudspace.record_egress(db["db"], space["id"], "23.177.152.31")
+    network = cloudspace.get_space(db["db"], space["id"])["network"]
+    assert network["exit"] == "23.177.152.31"
+    assert network["exit_label"] == "SG-Resi-2"
+    assert network["exit_kind"] == "pinned"
+    assert network["egress_at"]
+    assert "aitoearn-auth-proxy" not in json.dumps(network)

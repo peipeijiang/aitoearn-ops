@@ -374,7 +374,7 @@ def _is_public_host(host_port: str) -> bool:
     return True
 
 
-def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
+def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | None = None) -> dict[str, Any]:
     """Describe a workspace network for its card: where traffic leaves, how it gets there.
 
     `exit_kind` says which of the four models applies (direct / system / external /
@@ -393,9 +393,15 @@ def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
         label = pin or "外部代理"
         summary.update({"relay": label, "relay_mode": "pinned", "exit_kind": "pinned",
                         "exit_label": label})
-        server = _host_port(data.get("server"))
-        if server and _is_public_host(server):
-            summary["exit"] = server
+        measured = str((egress or {}).get("ip") or "").strip()
+        if measured:
+            # The pin names the chain; the measured address is what the site sees.
+            summary["exit"] = measured
+            summary["egress_at"] = str((egress or {}).get("at") or "")
+        else:
+            server = _host_port(data.get("server"))
+            if server and _is_public_host(server):
+                summary["exit"] = server
         return summary
     exit_server = (_route_host_port(data.get("id")) or _configured_host_port(data.get("id"))) \
         if kind == "proxy" else _host_port(data.get("server"))

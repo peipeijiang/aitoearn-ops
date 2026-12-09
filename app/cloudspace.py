@@ -109,6 +109,7 @@ def init_cloud_schema(path: Path) -> None:
         for table, column, definition in (
             ("cloud_spaces", "archived_at", "TEXT"),
             ("cloud_spaces", "account_handle", "TEXT NOT NULL DEFAULT ''"),
+            ("cloud_spaces", "egress_json", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_executions", "schedule_id", "TEXT"),
             ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
             ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
@@ -180,8 +181,14 @@ def _row(row: Any) -> dict[str, Any] | None:
             space[key.removesuffix("_json")] = json.loads(raw) if raw else default
         except json.JSONDecodeError:
             space[key.removesuffix("_json")] = default
+    if "egress_json" in space:
+        raw_egress = space.pop("egress_json")
+        try:
+            space["egress"] = json.loads(raw_egress) if raw_egress else {}
+        except json.JSONDecodeError:
+            space["egress"] = {}
     if "proxy" in space:
-        space["network"] = network_summary(space["proxy"])
+        space["network"] = network_summary(space["proxy"], egress=space.get("egress"))
     return space
 
 
@@ -751,6 +758,7 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         containerised = cloud_container.enabled()
         try:
             surface = await _open_surface(space, data_dir, headless=headless, manual=manual)
+            asyncio.create_task(_remember_egress(path, space_id))
             if not containerised:
                 pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
                 if pinned_proxy is not None:
@@ -870,6 +878,15 @@ EGRESS_PROBE = """async () => {
 }"""
 
 
+def record_egress(path: Path, space_id: str, ip: str) -> None:
+    """Remember the last measured public exit so a card can name it without a probe."""
+    if not ip:
+        return
+    with connect(path) as conn:
+        conn.execute("UPDATE cloud_spaces SET egress_json=? WHERE id=?",
+                     (json.dumps({"ip": ip, "at": utc_now()}), space_id))
+
+
 async def egress_ip(space_id: str, *, timeout: float = 20.0) -> dict[str, Any]:
     """Ask the running browser what public address it reaches the internet from."""
     surface = LIVE.get(space_id)
@@ -880,6 +897,17 @@ async def egress_ip(space_id: str, *, timeout: float = 20.0) -> dict[str, Any]:
     except Exception as exc:  # a blocked egress is an answer, not a crash
         return {"ip": "", "error": f"{type(exc).__name__}: {exc}"[:300]}
     return {"ip": str(ip or "").strip(), "error": ""}
+
+
+async def _remember_egress(path: Path, space_id: str, *, delay: float = 3.0) -> None:
+    """Measure once the browser is up; a blocked probe leaves the old value alone."""
+    try:
+        await asyncio.sleep(delay)
+        measured = await egress_ip(space_id, timeout=15.0)
+        if measured.get("ip"):
+            record_egress(path, space_id, str(measured["ip"]))
+    except Exception:
+        return
 
 
 async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> bytes:

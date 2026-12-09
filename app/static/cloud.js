@@ -158,7 +158,10 @@ function netExitText(network, proxy) {
   const label = String(net.exit_label || "").trim();
   const raw = typeof net.exit === "string" ? net.exit
     : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
-  if (net.exit_kind === "pinned") return label || "批量登录绑定";
+  if (net.exit_kind === "pinned") {
+    if (raw) return label ? label + " · " + exitLabel(raw) : exitLabel(raw);
+    return label || "批量登录绑定";
+  }
   if (raw) return net.exit_kind === "system" ? label ? "系统代理 · " + label : exitLabel(raw) : exitLabel(raw);
   if (label) return label;
   return networkLabel(proxy);
@@ -383,7 +386,7 @@ function statTiles(payload) {
 function exitText(row) {
   const label = String(row?.exit_label || "").trim();
   const exit = String(row?.exit || "").trim();
-  if (row?.exit_kind === "pinned") return label || "批量登录绑定";
+  if (row?.exit_kind === "pinned") return exit ? (label ? label + " · " + exitLabel(exit) : exitLabel(exit)) : label || "批量登录绑定";
   if (!exit) return label || "直连";
   if (!exit.includes(".") && !exit.includes("[")) return label || "系统代理";
   return exitLabel(exit);

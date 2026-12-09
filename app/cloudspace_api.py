@@ -308,6 +308,10 @@ async def egress(space_id: str) -> dict[str, Any]:
     if space_id not in cloudspace.LIVE:
         raise HTTPException(status_code=409, detail="workspace is not running")
     result = await cloudspace.egress_ip(space_id)
+    if result.get("ip"):
+        db_path, _ = _paths()
+        cloudspace.record_egress(db_path, space_id, str(result["ip"]))
+        result["network"] = (cloudspace.get_space(db_path, space_id) or {}).get("network") or {}
     network = space.get("network") or {}
     result["expected"] = str(network.get("exit") or "")
     result["relay"] = str(network.get("relay") or "")
