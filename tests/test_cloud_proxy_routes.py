@@ -670,3 +670,91 @@ def test_start_space_with_external_relay_attaches_and_closes_bridge(tmp_path, mo
         assert await can_connect(seen_servers[-1]) is False
 
     asyncio.run(run())
+
+
+def test_relayed_bridge_retries_a_raced_second_handshake(monkeypatch):
+    """A relay that answers CONNECT before dialling makes the second hop race.
+
+    The far proxy then answers 400.  The bridge must rebuild the chain once
+    instead of surfacing that as a dead workspace.
+    """
+    from app.proxy_bridge import LocalProxyBridge, _pipe, parse_proxy_config
+    from app import proxy_bridge
+
+    monkeypatch.setattr(proxy_bridge, "_RELAY_SETTLE_SECONDS", 0.01)
+    attempts = {"second_hop": 0}
+    headers_seen: list[list[str]] = []
+
+    async def run():
+        async def echo_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            try:
+                data = await reader.read(1024)
+                writer.write(b"ECHO:" + data)
+                await writer.drain()
+            finally:
+                writer.close()
+
+        target_server = await asyncio.start_server(echo_handler, "127.0.0.1", 0)
+        target_port = target_server.sockets[0].getsockname()[1]
+
+        async def ext_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            up_w = None
+            try:
+                raw = await reader.readuntil(b"\r\n\r\n")
+                headers_seen.append(raw.decode("latin-1").split("\r\n"))
+                attempts["second_hop"] += 1
+                if attempts["second_hop"] == 1:
+                    writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                    await writer.drain()
+                    return
+                up_r, up_w = await asyncio.open_connection("127.0.0.1", target_port)
+                writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                await writer.drain()
+                await asyncio.gather(_pipe(reader, up_w), _pipe(up_r, writer))
+            finally:
+                if up_w is not None:
+                    up_w.close()
+                writer.close()
+
+        ext_server = await asyncio.start_server(ext_handler, "127.0.0.1", 0)
+        ext_port = ext_server.sockets[0].getsockname()[1]
+
+        async def relay_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+            up_w = None
+            try:
+                await reader.readuntil(b"\r\n\r\n")
+                up_r, up_w = await asyncio.open_connection("127.0.0.1", ext_port)
+                writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                await writer.drain()
+                await asyncio.gather(_pipe(reader, up_w), _pipe(up_r, writer))
+            finally:
+                if up_w is not None:
+                    up_w.close()
+                writer.close()
+
+        relay_server = await asyncio.start_server(relay_handler, "127.0.0.1", 0)
+        relay_port = relay_server.sockets[0].getsockname()[1]
+
+        bridge = LocalProxyBridge(
+            parse_proxy_config(f"http://127.0.0.1:{ext_port}", "extuser", "extpass"),
+            relay=parse_proxy_config(f"http://127.0.0.1:{relay_port}", "relayuser", "relaypass"),
+        )
+        await bridge.start()
+        try:
+            cr, cw = await asyncio.open_connection("127.0.0.1", bridge.port)
+            cw.write(f"CONNECT 127.0.0.1:{target_port} HTTP/1.1\r\nHost: 127.0.0.1:{target_port}\r\n\r\n".encode())
+            await cw.drain()
+            assert b"200 Connection Established" in await cr.readuntil(b"\r\n\r\n")
+            cw.write(b"after-retry")
+            await cw.drain()
+            assert await cr.read(1024) == b"ECHO:after-retry"
+            cw.close()
+        finally:
+            await bridge.close()
+            for srv in (target_server, ext_server, relay_server):
+                srv.close()
+                await srv.wait_closed()
+
+    asyncio.run(run())
+    assert attempts["second_hop"] == 2
+    assert not any(line.lower().startswith("proxy-connection") for line in headers_seen[0])

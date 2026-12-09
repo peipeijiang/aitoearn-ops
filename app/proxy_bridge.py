@@ -201,7 +201,8 @@ async def _http_connect_on_stream(
     if username or password:
         token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
         lines.append(f"Proxy-Authorization: Basic {token}")
-    lines.append("Proxy-Connection: Keep-Alive")
+    # No Proxy-Connection: resi-style gateways answer 400 to that deprecated
+    # header, and RFC 7230 forbids it outright.
     writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
     await writer.drain()
     header_bytes = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
@@ -248,6 +249,10 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
                 writer.write_eof()
         except Exception:
             pass
+
+
+_RELAY_ATTEMPTS = 2
+_RELAY_SETTLE_SECONDS = 1.2
 
 
 class LocalProxyBridge:
@@ -297,11 +302,34 @@ class LocalProxyBridge:
         username = self.proxy.get("username", "")
         password = self.proxy.get("password", "")
         if self.relay is not None:
-            relay_scheme = self.relay["scheme"]
-            relay_host = self.relay["host"]
-            relay_port = int(self.relay["port"])
-            relay_user = self.relay.get("username", "")
-            relay_pass = self.relay.get("password", "")
+            return await self._open_relayed_upstream(target_host, target_port)
+        if scheme == "socks5":
+            return await _open_socks5_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
+        return await _open_http_connect_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
+
+    async def _open_relayed_upstream(
+        self, target_host: str, target_port: int
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Tunnel through the relay, then handshake the second hop on that stream.
+
+        A relay that answers CONNECT before its own dial finishes (mihomo does)
+        makes the second handshake race the upstream: the far proxy sees a
+        request that arrives too early and answers 400.  Rebuilding the chain
+        once after a short settle is cheaper than paying the delay every time.
+        """
+        assert self.relay is not None
+        scheme = self.proxy["scheme"]
+        proxy_host = self.proxy["host"]
+        proxy_port = int(self.proxy["port"])
+        username = self.proxy.get("username", "")
+        password = self.proxy.get("password", "")
+        relay_scheme = self.relay["scheme"]
+        relay_host = self.relay["host"]
+        relay_port = int(self.relay["port"])
+        relay_user = self.relay.get("username", "")
+        relay_pass = self.relay.get("password", "")
+        last_error: Exception | None = None
+        for attempt in range(_RELAY_ATTEMPTS):
             if relay_scheme == "socks5":
                 reader, writer = await _open_socks5_tunnel(
                     relay_host, relay_port, relay_user, relay_pass, proxy_host, proxy_port
@@ -311,18 +339,22 @@ class LocalProxyBridge:
                     relay_host, relay_port, relay_user, relay_pass, proxy_host, proxy_port
                 )
             try:
+                if attempt:
+                    await asyncio.sleep(_RELAY_SETTLE_SECONDS)
                 if scheme == "socks5":
                     await _socks5_handshake_on_stream(reader, writer, username, password, target_host, target_port)
                 else:
                     await _http_connect_on_stream(reader, writer, username, password, target_host, target_port)
                 return reader, writer
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - retried once, then surfaced
+                last_error = exc
                 writer.close()
                 try:
                     await writer.wait_closed()
                 except Exception:
                     pass
-                raise
+        assert last_error is not None
+        raise last_error
         if scheme == "socks5":
             return await _open_socks5_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
         return await _open_http_connect_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
