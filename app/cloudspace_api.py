@@ -277,6 +277,22 @@ def _frame_page(space_id: str, session_id: str, page_id: str) -> Any:
         raise _browser_error(exc) from None
 
 
+@router.get("/{space_id}/dom-diag")
+async def dom_diag(space_id: str) -> dict[str, Any]:
+    try:
+        return await cloudspace.dom_diag(space_id)
+    except LookupError:
+        raise HTTPException(status_code=409, detail="workspace is not running")
+
+
+@router.get("/{space_id}/dom-snapshot")
+async def dom_snapshot(space_id: str) -> dict[str, Any]:
+    try:
+        return await cloudspace.dom_snapshot(space_id)
+    except LookupError:
+        raise HTTPException(status_code=409, detail="workspace is not running")
+
+
 @router.get("/{space_id}/dom-probe")
 async def dom_probe(space_id: str) -> dict[str, Any]:
     _space_or_404(space_id)

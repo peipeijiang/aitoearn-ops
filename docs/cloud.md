@@ -150,3 +150,17 @@ Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38
 - 订阅里的账单行曾作为节点出现（`剩余流量：452.22 GB`、`距离下次重置剩余：26 天`、`套餐到期：2027-07-28`，三条都指向落地机的 anytls）。`read_routes` 现在按 `_PSEUDO_NODE` 名字规则丢弃它们；节点目录从 46 条降到 43 条，剩下的 `勿跑大流量` 是真节点，保留。
 
 验证：`GET /ops/api/cloud-spaces` 里 PROXY-TEST 返回 `exit=sg-fdc.aikunapp.com:6001, exit_name=新加坡1|高速下载|移动优化`；SG-01..05 返回 `exit=aitoearn-auth-proxy:790N, relay=SG-Resi-N`；在 SG-01 对话框点保存后 `proxy.type` 仍是 `pinned`、监听地址未丢。测试 `346 passed, 20 skipped`。
+
+
+## 点赞链路（2026-12 取证）
+
+养号循环里的点赞曾经恒为 0，四个各自独立的原因，缺一条都还是 0：
+
+1. **骨架期被当成已看完**。TikTok 的 `recommend-list-item-container` 在动作栏 hydrate 之前就存在，播放器能播，但作者/文案/点赞都不在 DOM 里。现在 `_FEED_DOM` 对 `kind === "tiktok"` 把 `[data-e2e="like-icon"]`（或 `[data-key-interaction="action_like"]`）的存在作为 `ready` 的必要条件，`items_done` 不再把骨架算作一条。
+2. **冷启动要等 ~55 秒**。新加坡住宅出口下，`body.innerText` 约 40 秒才有内容，点赞控件约 55 秒才挂载。`drive()` 的首条 item 用 `first_budget = max(transitionTimeoutSeconds, 120)` 等待；等不到就如实失败 `feed never rendered an actionable item`，而不是假装成功。
+3. **工作区必须用真 Chrome**。Playwright 自带 Chromium 没有 H.264/AAC，`MediaSource.isTypeSupported('video/mp4; codecs="mp4a.40.29"')` 为 false，播放器直接 `addSourceBuffer` 失败；`app/browser_channel.py` 的 `preferred_channel()` 选 `chrome` 通道才正常。
+4. **不能点两次**。`button.click()` 之后再补一次真实鼠标点击会把点赞切成「赞→取消赞」，接口连发两次 `POST /api/commit/item/digg/` 且都 200，`aria-pressed` 最终仍是 `false`。现在只发一次真实指针点击（`mouse.move` + `mouse.click`），并以 `aria-pressed="true"` 作为成功判据（`_confirm_like` 预算 8 秒）。
+
+控件本身不是 `button`，而是 `div[role="button"][data-e2e="like-icon"][data-key-interaction="action_like"]`，`aria-label="Like video …"`，所以我们按 `data-e2e` / 交互名匹配，再退到 `aria-label` 近义文案。
+
+实测（SG-02，`ws_8d15602c88d8a207`，住宅出口 7902）：`maxVideos=3`、点赞概率 100% → `succeeded · items 3 · likes 3`，日志里每条都是 `clicked=True` 后 `reaction=liked`。

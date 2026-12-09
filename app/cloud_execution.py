@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import logging
 import random
 import re
 import time
@@ -13,6 +15,8 @@ from playwright.async_api import Error as BrowserError, Page
 
 from app.automations import WarmingScript
 from app.targeting import ItemSignals, Targeter
+
+logger = logging.getLogger(__name__)
 from app.warming_runner import LoginRequired, is_login_path
 
 
@@ -155,6 +159,12 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
         author_handle: kind === 'tiktok' ? (authorPath.split('/')[1] || visibleText(author)) : '',
         author_name: visibleText(displayName || author),
     };
+    // A shared player mints one blob URL reused by every item, so prefer the
+    // item's own author + caption over the video source as its identity.
+    const itemKey = (permalinkUrl && (permalinkUrl.searchParams.get('story_fbid') || permalinkUrl.pathname)) ||
+        (signals.author_handle || signals.author_name
+            ? `${signals.author_handle || signals.author_name}|${text.slice(0, 80)}`
+            : key);
 
     const photo = first('a[href*="/photo/"] img, a[href*="/photos/"] img, a[href*="photo.php"] img, [data-testid="post_photo"] img');
     const external = links.find(link => {
@@ -164,9 +174,15 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     });
     const media = reel ? 'reel' : video || kind === 'tiktok' ? 'video'
         : photo ? 'photo' : external ? 'link' : text ? 'text' : 'unknown';
-    const rendered = media === 'video' || media === 'reel'
+    // TikTok mounts the shared player long before the item overlay (author,
+    // caption, action bar) hydrates; a skeleton item is playable but cannot be
+    // liked, so readiness for TikTok also requires the action bar.
+    const railControl = all('[data-e2e="like-icon"], [data-key-interaction="action_like"]').find(displayed) ||
+        [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')].find(displayed);
+    const rendered = (media === 'video' || media === 'reel'
         ? video?.readyState >= 2 && video.videoWidth > 0
-        : media === 'photo' ? photo.complete && photo.naturalWidth > 0 : media !== 'unknown';
+        : media === 'photo' ? photo.complete && photo.naturalWidth > 0 : media !== 'unknown') &&
+        (kind !== 'tiktok' || !!railControl);
 
     const likeLabels = ['like', '赞', 'me gusta'];
     const unlikeLabels = ['unlike', 'remove like', '取消赞', 'ya no me gusta', 'quitar me gusta'];
@@ -175,7 +191,12 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     const controls = all('button, [role="button"]').filter(el => displayed(el) && (
         el.matches('[data-e2e="like-button"], [data-e2e="like-icon"]') || el.querySelector('[data-e2e="like-icon"]') ||
         likeLabels.includes(label(el)) || unlikeLabels.includes(label(el))));
-    const button = controls.length === 1 ? controls[0] : null;
+    // The action rail can live outside the item root (TikTok reuses one player
+    // column), so fall back to the single visible like control on the page.
+    const railLikes = [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')]
+        .filter(displayed);
+    const button = controls.length === 1 ? controls[0]
+        : controls.length === 0 && railLikes.length === 1 ? railLikes[0] : null;
     let reaction = 'unknown';
     if (button) {
         const pressed = button.getAttribute('aria-pressed');
@@ -209,13 +230,13 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
             return {clicked: false};
         }
         const rect = button.getBoundingClientRect();
-        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        const hit = document.elementFromPoint(x, y);
         if (!button.contains(hit)) return {clicked: false};
-        button.click();
-        return {clicked: true};
+        return {clicked: true, x, y, pressed: button.getAttribute('aria-pressed')};
     }
 
-    return {key, ready: !!key && !!rendered, media, signals, reaction};
+    return {key: itemKey, ready: !!itemKey && !!rendered, media, signals, reaction};
 }"""
 
 
@@ -289,7 +310,15 @@ class FeedPage:
                 "author_name": item.signals.author_name, "author_handle": item.signals.author_handle,
             },
         })
-        return bool(result.get("clicked"))
+        if not result.get("clicked"):
+            return False
+        x, y = result.get("x"), result.get("y")
+        # Exactly one click: a real pointer click.  Calling button.click() as
+        # well toggles the like twice (the request fires twice) and lands back
+        # on unliked.
+        await self.page.mouse.move(x, y, steps=6)
+        await self.page.mouse.click(x, y)
+        return True
 
 
 async def _describe_stall(feed: FeedPage) -> str:
@@ -330,16 +359,36 @@ async def _dwell(feed: FeedPage, item: Item, until: float) -> Item | None:
         await asyncio.sleep(min(_POLL_SECONDS, remaining))
 
 
-async def _confirm_like(feed: FeedPage, item: Item) -> bool:
-    if not await feed.like(item):
+async def _confirm_like(feed: FeedPage, item: Item, budget: float = 8.0) -> bool:
+    digg: list[str] = []
+
+    def on_response(response: Any) -> None:
+        if "/digg" in response.url:
+            digg.append(f"{response.status} {response.url.split('?')[0]}")
+
+    feed.page.on("response", on_response)
+    try:
+        return await _confirm_like_inner(feed, item, digg, budget)
+    finally:
+        feed.page.remove_listener("response", on_response)
+
+
+async def _confirm_like_inner(feed: FeedPage, item: Item, digg: list[str], budget: float) -> bool:
+    clicked = await feed.like(item)
+    logger.info("like attempt key=%s media=%s clicked=%s reaction=%s",
+                item.key[-40:], item.media, clicked, item.reaction)
+    if not clicked:
         return False
-    while True:
+    ends = time.monotonic() + budget
+    while time.monotonic() < ends:
         current = await feed.read()
         if not current or current.key != item.key:
             return False
+        logger.info("like poll key=%s reaction=%s digg=%s", current.key[-40:], current.reaction, digg[-2:])
         if current.reaction == "liked":
             return True
         await asyncio.sleep(_POLL_SECONDS)
+    return False
 
 
 async def drive(
@@ -367,6 +416,8 @@ async def drive(
     })
     seen: set[str] = set()
     likes = 0
+    # Cold start on a residential exit takes ~1 min before the overlay mounts.
+    first_budget = max(transition, 120.0)
 
     async def visit() -> str:
         nonlocal likes
@@ -389,7 +440,7 @@ async def drive(
 
         while len(seen) < script.max_items and time.monotonic() < deadline:
             try:
-                item = await asyncio.wait_for(load(), timeout=transition)
+                item = await asyncio.wait_for(load(), timeout=first_budget if not seen else transition)
                 advance_from = None
                 item = await _dwell(feed, item, time.monotonic() + rng.uniform(low, high))
                 if item is None:
@@ -397,6 +448,9 @@ async def drive(
             except (asyncio.TimeoutError, BrowserError) as exc:
                 if page.is_closed():
                     return "workspace browser closed"
+                if not seen:
+                    return ("feed never rendered an actionable item"
+                            + await _describe_stall(feed))
                 consecutive_failures += 1
                 if consecutive_failures >= failure_limit:
                     reason = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
@@ -437,6 +491,122 @@ async def drive(
     except RuntimeError as exc:
         error = str(exc)
     return ExecutionResult("failed" if error else "succeeded", error, len(seen), likes)
+
+
+_DOM_SNAPSHOT = """() => {
+  const out = [];
+  const seen = new Set();
+  const LIKE = /like|贊|赞|いいね|좋아요|me gusta|j'aime|gef\u00e4llt|mi piace/i;
+  const walk = (root, depth) => {
+    if (depth > 6) return;
+    for (const el of root.querySelectorAll('*')) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const aria = el.getAttribute && (el.getAttribute('aria-label') || '');
+      const e2e = el.getAttribute && (el.getAttribute('data-e2e') || '');
+      const cls = (el.className || '').toString();
+      const r = el.getBoundingClientRect();
+      const hit = (aria && LIKE.test(aria)) || (e2e && /like/i.test(e2e)) || /(^|[^a-z])like/i.test(cls);
+      if (hit && r.width > 0 && r.height > 0) {
+        const svg = el.querySelector('svg path');
+        out.push({
+          tag: el.tagName, cls: cls.slice(0, 60), aria: aria.slice(0, 60), e2e,
+          text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 20),
+          left: Math.round(r.left), top: Math.round(r.top),
+          w: Math.round(r.width), h: Math.round(r.height),
+          path: svg ? (svg.getAttribute('d') || '').slice(0, 120) : '',
+        });
+      }
+      if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+    }
+  };
+  walk(document, 0);
+  const rail = [...document.querySelectorAll('div, span, a')]
+    .map(el => ({el, r: el.getBoundingClientRect()}))
+    .filter(({r}) => r.width > 20 && r.height > 20 && r.left > innerWidth * 0.78 &&
+        r.top > innerHeight * 0.1 && r.bottom < innerHeight * 0.95)
+    .sort((a, b) => a.r.top - b.r.top)
+    .slice(0, 24)
+    .map(({el, r}) => [el.tagName, (el.className || '').toString().slice(0, 40),
+        el.getAttribute('aria-label'), el.getAttribute('data-e2e'),
+        Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height),
+        (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 14)]);
+  return {
+    candidates: out.slice(0, 40),
+    rail,
+    bodyBytes: (document.body.outerHTML || '').length,
+    html: (document.body.outerHTML || ''),
+  };
+}"""
+
+
+async def dom_diag(surface: Any, seconds: float = 8.0) -> dict[str, Any]:
+    """Reload and report why the feed stayed empty: console, failed requests, WebGL."""
+    page = surface._page
+    events: list[dict[str, Any]] = []
+    page.on("pageerror", lambda exc: events.append({"t": "error", "m": str(exc)[:200]}))
+    page.on("console", lambda msg: events.append({"t": "console", "m": f"{msg.type}: {msg.text[:200]}"}))
+    page.on("requestfailed", lambda req: events.append(
+        {"t": "failed", "m": f"{req.url[:120]} :: {req.failure or ''}"[:220]}))
+    calls: list[dict[str, Any]] = []
+
+    async def _on_response(resp: Any) -> None:
+        url = resp.url
+        if "/api/" not in url and "/node/" not in url:
+            return
+        size = 0
+        with contextlib.suppress(Exception):
+            size = len(await resp.body())
+        calls.append({"status": resp.status, "bytes": size,
+                      "url": url.replace("https://www.tiktok.com", "")[:110]})
+
+    page.on("response", _on_response)
+    await page.reload(wait_until="domcontentloaded", timeout=45000)
+    timeline: list[dict[str, Any]] = []
+    for _ in range(int(seconds // 3)):
+        await asyncio.sleep(3)
+        timeline.append(await page.evaluate("""() => ({
+          roots: document.querySelectorAll('[data-e2e="recommend-list-item-container"]').length,
+          videos: document.querySelectorAll('video').length,
+          rail: document.querySelectorAll('[data-e2e="like-icon"]').length,
+          text: (document.body.innerText || '').replace(/\\s+/g, ' ').length,
+        })"""))
+    env = await page.evaluate("""() => {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      return {
+        ua: navigator.userAgent,
+        webdriver: navigator.webdriver,
+        webgl: !!gl,
+        renderer: gl ? (gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL || gl.RENDERER) || '') : '',
+        roots: document.querySelectorAll('[data-e2e="recommend-list-item-container"], [data-e2e="feed-video"]').length,
+        videos: document.querySelectorAll('video').length,
+        canvases: document.querySelectorAll('canvas').length,
+        body: (document.body.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      };
+    }""")
+    probe: dict[str, Any] = {}
+    urls = [c["url"] for c in calls if "eligibility" in c["url"]][:1]
+    if urls:
+        with contextlib.suppress(Exception):
+            probe = await page.evaluate("""async (u) => {
+              const r = await fetch(u, {credentials: 'include'});
+              const t = await r.text();
+              return {status: r.status, body: t.slice(0, 600)};
+            }""", "https://www.tiktok.com" + urls[0])
+    return {"url": page.url, "env": env, "timeline": timeline,
+            "events": events[-8:], "calls": calls[:20], "probe": probe}
+
+
+async def dom_snapshot(surface: Any, dest: Path) -> dict[str, Any]:
+    """Save the tab's DOM and list every like-looking node, shadow roots included."""
+    page = surface._page
+    data = await page.evaluate(_DOM_SNAPSHOT) or {}
+    html = data.pop("html", "") or ""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(html, encoding="utf-8")
+    return {"url": page.url, "path": str(dest), "bytes": len(html),
+            "candidates": data.get("candidates", []), "rail": data.get("rail", [])}
 
 
 async def feed_probe(surface: Any) -> dict[str, Any]:

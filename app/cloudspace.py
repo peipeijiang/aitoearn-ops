@@ -833,6 +833,27 @@ async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
     return {"space_id": space_id, "status": "stopped"}
 
 
+async def dom_diag(space_id: str) -> dict[str, Any]:
+    from app.cloud_execution import dom_diag as _diag
+
+    surface = LIVE.get(space_id)
+    if surface is None:
+        raise LookupError(space_id)
+    return await _diag(surface)
+
+
+async def dom_snapshot(space_id: str) -> dict[str, Any]:
+    from app.cloud_execution import dom_snapshot as _snapshot
+
+    surface = LIVE.get(space_id)
+    if surface is None:
+        raise LookupError(space_id)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    data_dir = Path(surface.profile_dir).parent.parent
+    dest = data_dir / "dom-snapshots" / f"{space_id}-{stamp}.html"
+    return await _snapshot(surface, dest)
+
+
 async def dom_probe(space_id: str) -> dict[str, Any]:
     surface = LIVE.get(space_id)
     if surface is None:
