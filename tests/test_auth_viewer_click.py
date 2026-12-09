@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from playwright.async_api import async_playwright
 
 from app.auth_viewer import ViewerBrowser
@@ -47,6 +48,46 @@ def test_consent_wording_and_continue_are_handled():
             await page.set_content(CONSENT)
             hit = await viewer.input({'type': 'click', 'x': 512, 'y': 40})
             assert 'h1' in hit['hit'] or 'main' in hit['hit'], hit
+            await browser.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ('html', 'state'),
+    [
+        pytest.param('<p>2-step verification</p><button>Authorize</button>', 'authorize', id='stale-verification'),
+        pytest.param(
+            '<h1>AiToEarn wants to access your account</h1>'
+            '<input autocomplete="one-time-code"><button>Authorize</button>',
+            'needs_human',
+            id='active-verification-code',
+        ),
+        pytest.param(
+            '<h1>AiToEarn wants to access your account</h1>'
+            '<div id="captcha-verify-image">Challenge</div><button>Authorize</button>',
+            'needs_human',
+            id='active-captcha',
+        ),
+        pytest.param(
+            '<input name="username"><input type="password" style="height:25px">'
+            '<div role="alert">Internal server error. Please try again later. Request ID: private-details</div>',
+            'provider_error',
+            id='provider-error-after-submit',
+        ),
+    ],
+)
+def test_authorization_state_from_visible_controls(html, state):
+    async def scenario():
+        async with async_playwright() as p:
+            launch = {} if Path(p.chromium.executable_path).exists() else {'channel': 'chrome'}
+            browser = await p.chromium.launch(headless=True, **launch)
+            page = await browser.new_page()
+            await page.set_content(html)
+            result = await _browser_for(page).inspect_auth_state(check_code_challenge=True)
+            assert result['state'] == state
+            if state == 'provider_error':
+                assert result['reason'] == 'TikTok 登录服务返回错误，请打开画面查看，稍后重试'
             await browser.close()
 
     asyncio.run(scenario())

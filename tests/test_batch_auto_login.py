@@ -846,6 +846,7 @@ def test_stagger_spaces_batch_starts_instead_of_firing_all_slots(tmp_path, monke
 
 def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch):
     started = []
+    provider_reason = 'TikTok 登录服务返回错误，请打开画面查看，稍后重试'
 
     class Browser:
         async def start(self, url, proxy=None):
@@ -853,6 +854,8 @@ def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch)
 
         async def attempt_auto_login(self, login, password, **kwargs):
             started.append(login)
+            if len(started) == 1:
+                return {'state': 'provider_error', 'reason': provider_reason}
             return {'state': 'needs_human', 'reason': '检测到验证码'}
 
         async def screenshot(self):
@@ -919,5 +922,6 @@ def test_parked_auto_task_returns_its_slot_after_the_hold(tmp_path, monkeypatch)
         listing = client.get('/api/authorization-tasks').json()['items']
         parked = {i['id']: i for i in listing}[first]
         assert parked['status'] == 'waiting'
-        assert '保留' in (parked['attention_reason'] or '')
+        assert parked['attention_reason'] == provider_reason
         assert parked['outcome']['label'] == '待你处理'
+        assert '保留' in parked['outcome']['sentence']
