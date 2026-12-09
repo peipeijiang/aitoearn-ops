@@ -176,3 +176,15 @@ def test_reels_tracks_new_id_when_the_player_reuses_the_same_element():
     result, reactions, _ = asyncio.run(run_feed(MODES[2], html))
     assert (result.status, result.items, result.likes) == ("succeeded", 2, 2)
     assert reactions == ["first", "second"]
+
+
+def test_dwell_sampling_stays_in_range_and_keeps_a_long_tail():
+    from app.cloud_execution import _sample_dwell
+
+    rng = random.Random(7)
+    values = [_sample_dwell(rng, 8, 20) for _ in range(4000)]
+    assert all(8 <= value <= 20 for value in values)
+    short = sum(value < 11.6 for value in values) / len(values)
+    long = sum(value > 16.4 for value in values) / len(values)
+    assert 0.58 < short < 0.72, short
+    assert 0.03 < long < 0.14, long

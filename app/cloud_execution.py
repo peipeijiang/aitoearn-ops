@@ -76,6 +76,7 @@ class Item:
     media: str
     signals: ItemSignals
     reaction: Literal["liked", "unliked", "unknown"]
+    likeable: bool = True
 
 
 _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) => {
@@ -177,12 +178,18 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     // TikTok mounts the shared player long before the item overlay (author,
     // caption, action bar) hydrates; a skeleton item is playable but cannot be
     // liked, so readiness for TikTok also requires the action bar.
+    const railNodes = [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')];
+    // Some layouts keep the rail mounted but collapsed until hover, so presence
+    // is enough to allow a like attempt; the click itself still hit-tests.
     const railControl = all('[data-e2e="like-icon"], [data-key-interaction="action_like"]').find(displayed) ||
-        [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')].find(displayed);
-    const rendered = (media === 'video' || media === 'reel'
+        railNodes.find(displayed) || railNodes[0];
+    const playable = media === 'video' || media === 'reel'
         ? video?.readyState >= 2 && video.videoWidth > 0
-        : media === 'photo' ? photo.complete && photo.naturalWidth > 0 : media !== 'unknown') &&
-        (kind !== 'tiktok' || !!railControl);
+        : media === 'photo' ? photo.complete && photo.naturalWidth > 0 : media !== 'unknown';
+    // Ads, LIVE cards and the first skeleton frame render no like rail. Waiting
+    // for one stalled entire runs, so readiness needs a playable item with an
+    // identity; a missing rail only means this item cannot be liked.
+    const rendered = playable && !!itemKey;
 
     const likeLabels = ['like', '赞', 'me gusta'];
     const unlikeLabels = ['unlike', 'remove like', '取消赞', 'ya no me gusta', 'quitar me gusta'];
@@ -195,8 +202,19 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     // column), so fall back to the single visible like control on the page.
     const railLikes = [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')]
         .filter(displayed);
+    // The like icon is a child of the pressable button; aria-pressed lives on
+    // an ancestor, so walk up before reading the reaction.
+    const pressable = el => {
+        let node = el;
+        for (let i = 0; i < 4 && node; i += 1, node = node.parentElement) {
+            if (node.matches('button, [role="button"], [aria-pressed]')) return node;
+        }
+        return el;
+    };
+    const railButton = railControl ? pressable(railControl) : null;
     const button = controls.length === 1 ? controls[0]
-        : controls.length === 0 && railLikes.length === 1 ? railLikes[0] : null;
+        : controls.length === 0 && railLikes.length === 1 ? pressable(railLikes[0])
+        : controls.length === 0 ? railButton : null;
     let reaction = 'unknown';
     if (button) {
         const pressed = button.getAttribute('aria-pressed');
@@ -236,7 +254,7 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
         return {clicked: true, x, y, pressed: button.getAttribute('aria-pressed')};
     }
 
-    return {key: itemKey, ready: !!itemKey && !!rendered, media, signals, reaction};
+    return {key: itemKey, ready: !!itemKey && !!rendered, likeable: !!itemKey && !!rendered && (kind !== 'tiktok' || !!railControl), media, signals, reaction};
 }"""
 
 
@@ -297,7 +315,8 @@ class FeedPage:
         raw = await self.evaluate("read")
         if not raw:
             return None
-        return Item(raw["key"], raw["ready"], raw["media"], ItemSignals.from_mapping(raw["signals"]), raw["reaction"])
+        return Item(raw["key"], raw["ready"], raw["media"], ItemSignals.from_mapping(raw["signals"]),
+                    raw["reaction"], bool(raw.get("likeable", raw["ready"])))
 
     async def advance(self, current: Item | None) -> None:
         if current is not None and (await self.evaluate("advance", current.key)).get("advance") == "keyboard":
@@ -329,34 +348,65 @@ async def _describe_stall(feed: FeedPage) -> str:
         return ""
     if current is None:
         return " (no feed item visible)"
-    return f" (last item media={current.media}, ready={current.ready})"
+    return f" (last item media={current.media}, ready={current.ready}, likeable={current.likeable})"
 
 
-async def _wait_for_item(feed: FeedPage, seen: set[str]) -> Item:
+async def _wait_for_item(feed: FeedPage, seen: set[str], *, repeat_after: float = 3.0) -> Item:
+    """Wait for an unseen ready item, but never wedge on a repeat.
+
+    Ads and LIVE cards can come back with the same key and a feed that keeps
+    them on screen would otherwise burn the transition budget twice and fail
+    the run; after `repeat_after` seconds the same ready item is handed back so
+    the caller can scroll past it.
+    """
+    started = time.monotonic()
+    last_key = ""
     while True:
         current = await feed.read()
-        if current and current.ready and current.key not in seen:
-            return current
+        if current and current.ready:
+            if current.key not in seen:
+                return current
+            if current.key != last_key:
+                last_key, started = current.key, time.monotonic()
+            elif time.monotonic() - started >= repeat_after:
+                return current
         await asyncio.sleep(_POLL_SECONDS)
 
 
-async def _dwell(feed: FeedPage, item: Item, until: float) -> Item | None:
+async def _dwell(feed: FeedPage, item: Item, until: float) -> tuple[Item | None, bool]:
     """Watch one item for the dwell window.
 
     A video that buffers for a moment is not the feed advancing, so readiness
     is allowed to drop and come back; only a different key ends the dwell.
+    TikTok also autoplays into the next video when one ends, which is the feed
+    moving on rather than a dead page, so the caller is told which happened.
     """
     latest = item
     while True:
         current = await feed.read()
         if not current or current.key != item.key:
-            return None
+            return latest, True
         if current.ready:
             latest = current
         remaining = until - time.monotonic()
         if remaining <= 0:
-            return latest if latest.ready else None
+            # A buffer stall at the end of a watch is not a dead feed: the item
+            # was read, so hand it back and let the next load advance.
+            return latest, False
         await asyncio.sleep(min(_POLL_SECONDS, remaining))
+
+
+def _sample_dwell(rng: random.Random, low: float, high: float) -> float:
+    """Pick a watch time the way a person scrolls: mostly short, rarely long."""
+    span = max(0.0, high - low)
+    roll = rng.random()
+    if roll < 0.65:
+        share = rng.uniform(0.0, 0.3)
+    elif roll < 0.92:
+        share = rng.uniform(0.3, 0.7)
+    else:
+        share = rng.uniform(0.7, 1.0)
+    return low + span * share
 
 
 async def _confirm_like(feed: FeedPage, item: Item, budget: float = 8.0) -> bool:
@@ -442,9 +492,17 @@ async def drive(
             try:
                 item = await asyncio.wait_for(load(), timeout=first_budget if not seen else transition)
                 advance_from = None
-                item = await _dwell(feed, item, time.monotonic() + rng.uniform(low, high))
+                dwell = _sample_dwell(rng, low, high)
+                item, autoplayed = await _dwell(feed, item, time.monotonic() + dwell)
                 if item is None:
                     raise asyncio.TimeoutError
+                if autoplayed:
+                    # The feed advanced by itself: count what was watched and
+                    # pick up the item already on screen instead of scrolling.
+                    seen.add(item.key)
+                    advance_from = None
+                    logger.info("autoplay key=%s media=%s", item.key[-40:], item.media)
+                    continue
             except (asyncio.TimeoutError, BrowserError) as exc:
                 if page.is_closed():
                     return "workspace browser closed"
@@ -461,11 +519,17 @@ async def drive(
                 continue
 
             consecutive_failures = 0
+            if item.key in seen:
+                await feed.advance(item)
+                advance_from = None
+                logger.info("repeat key=%s media=%s advanced", item.key[-40:], item.media)
+                continue
             advance_from = item
             seen.add(item.key)
-            if likes >= script.max_likes or item.reaction != "unliked" or (
-                allowlist is not None and item.media not in allowlist
-            ):
+            logger.info("watched key=%s media=%s likeable=%s dwell=%.1fs",
+                        item.key[-40:], item.media, item.likeable, dwell)
+            if (likes >= script.max_likes or item.reaction != "unliked" or not item.likeable or (
+                allowlist is not None and item.media not in allowlist)):
                 continue
             verdict = targeter.judge(item.signals)
             if verdict.excluded or not script.decide_like(targeted=verdict.targeted, rng=rng):
