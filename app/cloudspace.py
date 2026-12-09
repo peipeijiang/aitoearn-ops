@@ -1271,6 +1271,8 @@ def space_stats(path: Path, *, window: str = "7d", platform: str | None = None) 
             row["exit"] = network["exit"]
         row["relay"] = network.get("relay", "")
         row["relay_mode"] = network.get("relay_mode", "none")
+        row["exit_kind"] = network.get("exit_kind", "none")
+        row["exit_label"] = network.get("exit_label", "")
         row["today"] = {
             "runs": int(today_aggregate["runs"]) if today_aggregate else 0,
             "seconds": int(today_aggregate["seconds"]) if today_aggregate else 0,

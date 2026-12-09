@@ -153,18 +153,33 @@ function relayLabel(network) {
   return network?.relay_mode === "default" ? "默认中转" : "直连";
 }
 
+function netExitText(network, proxy) {
+  const net = network && typeof network === "object" ? network : {};
+  const label = String(net.exit_label || "").trim();
+  const raw = typeof net.exit === "string" ? net.exit
+    : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
+  if (net.exit_kind === "pinned") return label || "批量登录绑定";
+  if (raw) return net.exit_kind === "system" ? label ? "系统代理 · " + label : exitLabel(raw) : exitLabel(raw);
+  if (label) return label;
+  return networkLabel(proxy);
+}
+
+function netTail(space, network) {
+  const net = network && typeof network === "object" ? network : {};
+  if (net.relay_mode === "pinned") return '<span class="net-chip relay">来源 <b>批量登录绑定</b></span>';
+  return '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(net)) + "</b></span>";
+}
+
 function networkChips(space) {
   const network = space?.network;
   if (!network || typeof network !== "object") {
     return '<span class="net-chip">网络 <b>' + escapeHtml(networkLabel(space?.proxy)) + "</b></span>";
   }
-  const raw = typeof network.exit === "string" ? network.exit
-    : network.exit ? [network.exit.host, network.exit.port].filter(Boolean).join(":") : "";
   const name = String(network.exit_name || "").trim();
   const title = name ? ' title="' + escapeHtml("节点 " + name) + '"' : "";
-  const exit = raw ? '<span class="net-chip exit"' + title + ">出口 <b>" + escapeHtml(exitLabel(raw)) + "</b></span>" : "";
-  const node = name ? '<span class="net-chip node">节点 <b>' + escapeHtml(name) + "</b></span>" : "";
-  return exit + node + '<span class="net-chip relay">中转 <b>' + escapeHtml(relayLabel(network)) + "</b></span>";
+  const exit = '<span class="net-chip exit"' + title + ">出口 <b>" + escapeHtml(netExitText(network, space?.proxy)) + "</b></span>";
+  const node = name && network.exit_kind !== "system" ? '<span class="net-chip node">节点 <b>' + escapeHtml(name) + "</b></span>" : "";
+  return exit + node + netTail(space, network);
 }
 
 const lifecycleAction = (space) => ({ running: "stop", stopped: "start", failed: "start" })[space?.status];
@@ -214,12 +229,7 @@ function renderSpaceCard(space) {
   const login = space.logged_in_at || space.last_login_at;
   const stat = statFor(space);
   const net = space.network || {};
-  const rawExit = typeof net.exit === "string" ? net.exit
-    : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
-  let exit = rawExit ? exitLabel(rawExit) : networkLabel(space.proxy);
-  if (rawExit && !/[.:]\d/.test(rawExit.replace(/:\d+$/, "")) && !rawExit.includes(".")) {
-    exit = "系统代理 · " + String(net.relay_label || "默认中转").replace(/^默认 · /, "");
-  }
+  const exit = netExitText(net, space.proxy);
   const account = handle ? (handle.startsWith("@") ? handle : "@" + handle) : "未登录";
   const tags = [loginChip(space), '<span class="tag">' + escapeHtml(platformLabel(space.platform)) + "</span>"];
   if (stat) tags.push('<span class="tag">今日 ' + (Number(stat.today?.runs) || 0) + " 次 · "
@@ -230,7 +240,8 @@ function renderSpaceCard(space) {
     + '<div class="meta"><span>登录</span><span class="login-at"></span>'
     + '<span>容器</span><span class="mono container"></span></div>'
     + '<div class="net"><span class="tag blue">出口 <b>' + escapeHtml(exit || "—") + "</b></span>"
-    + '<span class="tag slate">中转 ' + escapeHtml(relayLabel(net)) + "</span></div>"
+    + (net.relay_mode === "pinned" ? '<span class="tag slate">来源 批量登录绑定</span>'
+      : '<span class="tag slate">中转 ' + escapeHtml(relayLabel(net)) + "</span>") + "</div>"
     + '<div class="tags">' + tags.join("") + "</div>"
     + sparkBars(stat)
     + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
@@ -370,9 +381,11 @@ function statTiles(payload) {
 }
 
 function exitText(row) {
+  const label = String(row?.exit_label || "").trim();
   const exit = String(row?.exit || "").trim();
-  if (!exit) return "直连";
-  if (!exit.includes(".") && !exit.includes("[")) return "系统代理";
+  if (row?.exit_kind === "pinned") return label || "批量登录绑定";
+  if (!exit) return label || "直连";
+  if (!exit.includes(".") && !exit.includes("[")) return label || "系统代理";
   return exitLabel(exit);
 }
 

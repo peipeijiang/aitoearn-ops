@@ -358,13 +358,45 @@ def _route_host_port(ref: Any) -> str:
     return f"{host_fmt}:{port}"
 
 
+def _is_public_host(host_port: str) -> bool:
+    """True when `host:port` names a routable host we are willing to print."""
+    host = host_port.rsplit(":", 1)[0].strip("[]").strip()
+    if not host or "." not in host:
+        return False
+    if host.startswith(("10.", "127.", "192.168.", "169.254.", "0.")):
+        return False
+    if host.startswith("172."):
+        try:
+            if 16 <= int(host.split(".")[1]) <= 31:
+                return False
+        except (IndexError, ValueError):
+            return False
+    return True
+
+
 def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
-    """Describe a workspace network for its card: exit host:port plus a relay label."""
+    """Describe a workspace network for its card: where traffic leaves, how it gets there.
+
+    `exit_kind` says which of the four models applies (direct / system / external /
+    pinned) so the page never has to guess from a host string, and `exit_label` is
+    the operator-facing name. A pinned workspace dials an internal bridge; its
+    public exit is only known after a probe, so the label is the pin itself.
+    """
     data = proxy if isinstance(proxy, dict) else {}
     kind = data.get("type", "external" if data.get("server") else "none")
     if kind == "none" or not data:
-        return {"relay": "直连", "relay_mode": "none"}
+        return {"relay": "直连", "relay_mode": "none", "exit_kind": "direct",
+                "exit_label": "容器直出"}
     summary: dict[str, Any] = {}
+    if kind == "pinned":
+        pin = str((data.get("relay") or {}).get("name") or "").strip()
+        label = pin or "外部代理"
+        summary.update({"relay": label, "relay_mode": "pinned", "exit_kind": "pinned",
+                        "exit_label": label})
+        server = _host_port(data.get("server"))
+        if server and _is_public_host(server):
+            summary["exit"] = server
+        return summary
     exit_server = (_route_host_port(data.get("id")) or _configured_host_port(data.get("id"))) \
         if kind == "proxy" else _host_port(data.get("server"))
     if exit_server:
@@ -385,6 +417,9 @@ def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
     else:
         summary["relay"] = f"默认 · {_default_relay_name()}"
         summary["relay_mode"] = "default"
+    summary.setdefault("exit_kind", "system" if kind == "proxy" else "external")
+    if "exit_label" not in summary:
+        summary["exit_label"] = summary.get("exit_name") or exit_server or ""
     return summary
 
 
