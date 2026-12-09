@@ -40,6 +40,18 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
+const API_ROOT = API.replace(/cloud-spaces\/?$/, "");
+
+async function rootApi(path = "", method = "GET", body) {
+  const response = await fetch(API_ROOT + path, {
+    method, credentials: "same-origin", cache: "no-store",
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.detail ? String(payload.detail) : response.status + " " + response.statusText);
+  return payload;
+}
+
 async function api(path = "", method = "GET", body) {
   const response = await fetch(API + path, {
     method, credentials: "same-origin", cache: "no-store",
@@ -579,7 +591,7 @@ function renderProxySummary() {
   const test = $("#test-system-proxy");
   const pending = selected && draft.pendingTests?.has(selected.id);
   test.disabled = !selected?.testable || pending;
-  test.textContent = pending ? "测试中…" : "测试节点";
+  test.textContent = pending ? "测速中…" : "测速";
   const result = selected && draft.testResults?.get(selected.id);
   const feedback = $("#workspace-proxy-test-result");
   feedback.dataset.failed = Boolean(result?.failed);
@@ -587,11 +599,12 @@ function renderProxySummary() {
   const host = $("#system-proxy-summary");
   host.hidden = !selected;
   if (!selected) return;
-  $("#system-proxy-chosen").textContent = selected.name;
   const latency = proxyLatency(selected);
+  $("#system-proxy-chosen").textContent = selected.name + (latency.status ? " · " + latency.label : "");
   const pill = $("#system-proxy-latency");
   pill.textContent = latency.label;
   pill.dataset.status = latency.status;
+  pill.hidden = !latency.status;
 }
 
 function renderProxyNodes(selectedId = "", keepLabel = "") {
@@ -609,7 +622,8 @@ function renderProxyNodes(selectedId = "", keepLabel = "") {
 
 function renderSubscriptionList(profiles = []) {
   const host = $("#subscription-list");
-  const items = profiles.filter((profile) => profile && profile.id && profile.kind !== "batch");
+  const list = Array.isArray(profiles) ? profiles : (profiles?.items || []);
+  const items = list.filter((profile) => profile && profile.id && profile.kind !== "batch");
   host.replaceChildren(...items.map((profile) => {
     const row = document.createElement("li");
     const name = document.createElement("span");
@@ -646,8 +660,8 @@ async function refreshSubscription(profileId, button) {
   button.disabled = true;
   button.textContent = "同步中…";
   try {
-    const result = await api("/proxy-profiles/" + encodeURIComponent(profileId) + "/sync", "POST");
-    renderSubscriptionList(result.profiles || []);
+    const result = await rootApi("/proxy-profiles/" + encodeURIComponent(profileId) + "/sync", "POST");
+    renderSubscriptionList(result.profiles || result.items || []);
     await updateProxyFields();
   } catch (error) {
     notice($("#workspace-proxy-note"), error.message || "同步失败。");
@@ -661,8 +675,8 @@ async function deleteSubscription(profileId, button) {
   if (!window.confirm("删除这份订阅？使用它的工作区会失去这个出口。")) return;
   button.disabled = true;
   try {
-    const result = await api("/proxy-profiles/" + encodeURIComponent(profileId), "DELETE");
-    renderSubscriptionList(result.profiles || []);
+    const result = await rootApi("/proxy-profiles/" + encodeURIComponent(profileId), "DELETE");
+    renderSubscriptionList(result.profiles || result.items || []);
     await updateProxyFields();
   } catch (error) {
     notice($("#workspace-proxy-note"), error.message || "删除失败。");
@@ -671,28 +685,39 @@ async function deleteSubscription(profileId, button) {
   }
 }
 
+function sourceKind() {
+  const active = $("#source-kind [aria-pressed=true]");
+  return active?.dataset.kind === "yaml" ? "yaml" : "url";
+}
+
 async function saveSubscription() {
   const box = $("#subscription-form");
   const error = $("#subscription-error");
   const submit = $("#subscription-save");
-  const url = box.querySelector('[name="sub_url"]').value.trim();
+  const kind = sourceKind();
   const name = box.querySelector('[name="sub_name"]').value.trim();
+  const url = box.querySelector('[name="sub_url"]').value.trim();
+  const yaml = box.querySelector('[name="sub_yaml"]').value.trim();
   notice(error);
-  if (!url) { notice(error, "请填写订阅链接。"); return; }
+  if (kind === "url" && !url) { notice(error, "请填写订阅链接。"); return; }
+  if (kind === "yaml" && !yaml) { notice(error, "请粘贴 clash 配置。"); return; }
   submit.disabled = true;
   submit.textContent = "保存中…";
   try {
-    const result = await api("/proxy-profiles/subscription", "POST", { name, url, route_mode: "all_proxy" });
-    renderSubscriptionList(result.profiles || []);
+    const path = kind === "yaml" ? "/proxy-profiles/yaml" : "/proxy-profiles/subscription";
+    const body = kind === "yaml" ? { name: name || "手动节点", yaml } : { name, url, route_mode: "all_proxy" };
+    const result = await rootApi(path, "POST", body);
+    renderSubscriptionList(result.profiles || result.items || []);
     box.querySelector('[name="sub_name"]').value = "";
     box.querySelector('[name="sub_url"]').value = "";
+    box.querySelector('[name="sub_yaml"]').value = "";
     box.hidden = true;
     await updateProxyFields();
   } catch (failure) {
-    notice(error, failure.message || "订阅保存失败，请检查链接是否可访问。");
+    notice(error, failure.message || (kind === "yaml" ? "YAML 解析失败，请检查格式。" : "订阅保存失败，请检查链接是否可访问。"));
   } finally {
     submit.disabled = false;
-    submit.textContent = "保存订阅";
+    submit.textContent = "保存来源";
   }
 }
 
@@ -899,6 +924,13 @@ function workspacePayload() {
   }
   return payload;
 }
+
+$("#source-kind").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-kind]");
+  if (!button) return;
+  for (const item of $("#source-kind").children) item.setAttribute("aria-pressed", String(item === button));
+  for (const field of document.querySelectorAll("[data-kind-field]")) field.hidden = field.dataset.kindField !== sourceKind();
+});
 
 $("#subscription-toggle").addEventListener("click", () => {
   const box = $("#subscription-form");

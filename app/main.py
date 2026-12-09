@@ -862,7 +862,13 @@ OPERATOR_IDLE_TAKEOVER_SECONDS = 600.0
 def require_operator_session(request: Request) -> str:
     token = request.cookies.get(OPERATOR_COOKIE, "")
     if not token or token not in operator_sessions:
-        raise HTTPException(status_code=403, detail="操作会话已失效，请重新建立会话")
+        # The cloud pages sign in with the device cookie instead of a viewer
+        # session; same operator, so the proxy catalog is theirs to read too.
+        try:
+            cloud_access.require_cloud_operator(request)
+        except HTTPException:
+            raise HTTPException(status_code=403, detail="操作会话已失效，请重新建立会话") from None
+        return "cloud:" + cloud_access.operator_name()
     operator_seen[token] = time.monotonic()
     return token
 
