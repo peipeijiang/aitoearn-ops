@@ -201,11 +201,27 @@ def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None
         return {"type": "none"}
     if kind == "pinned":
         # A pinned listener is created by Ops when a batch login provisions this
-        # workspace. It is not editable, but saving the dialog must not erase it.
+        # workspace. Saving the dialog must not erase it, and naming its relay
+        # explicitly lets an operator attach it back after switching away.
         previous = previous or {}
-        if previous.get("type") != "pinned":
-            raise ValueError("This fixed exit is created by Ops and cannot be chosen here")
-        return dict(previous)
+        if previous.get("type") == "pinned":
+            return dict(previous)
+        relay = data.get("relay")
+        if isinstance(relay, dict):
+            name = str(relay.get("name") or "").strip()
+            server = str(relay.get("server") or "").strip()
+            host, _, port = server.partition(":")
+            if name.startswith("SG-Resi-") and host == "aitoearn-auth-proxy" and port.isdigit():
+                entry: dict[str, Any] = {"type": "pinned", "server": server,
+                                         "relay": {"name": name, "server": server}}
+                user = os.environ.get("OPS_AUTH_PROXY_USERNAME")
+                password = os.environ.get("OPS_AUTH_PROXY_PASSWORD")
+                if user:
+                    entry["username"] = user
+                if password:
+                    entry["password"] = password
+                return entry
+        raise ValueError("This fixed exit is created by Ops and cannot be chosen here")
     if kind == "proxy":
         ref = data.get("id")
         if not isinstance(ref, str):
