@@ -109,12 +109,62 @@ def _matches_domain(host: str, domain_pattern: str) -> bool:
     return False
 
 
-def needs_local_bridge(proxy: dict[str, str] | None) -> bool:
+def needs_local_bridge(proxy: dict[str, Any] | None) -> bool:
     if not proxy:
         return False
+    if proxy.get("relay"):
+        return True
     if proxy.get("domain_pattern"):
         return True
-    return proxy["scheme"] == "socks5" and bool(proxy.get("username") or proxy.get("password"))
+    return proxy.get("scheme") == "socks5" and bool(proxy.get("username") or proxy.get("password"))
+
+
+async def _socks5_handshake_on_stream(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    username: str,
+    password: str,
+    target_host: str,
+    target_port: int,
+) -> None:
+    use_auth = bool(username or password)
+    methods = bytes([0x05, 0x02, 0x00, 0x02]) if use_auth else bytes([0x05, 0x01, 0x00])
+    writer.write(methods)
+    await writer.drain()
+    ver, method = await asyncio.wait_for(reader.readexactly(2), timeout=10)
+    if ver != 0x05 or method == 0xFF:
+        raise OSError("SOCKS5 代理拒绝握手或认证方式不受支持")
+    if method == 0x02:
+        u_bytes = username.encode("utf-8")[:255]
+        p_bytes = password.encode("utf-8")[:255]
+        writer.write(bytes([0x01, len(u_bytes)]) + u_bytes + bytes([len(p_bytes)]) + p_bytes)
+        await writer.drain()
+        auth_ver, auth_status = await asyncio.wait_for(reader.readexactly(2), timeout=10)
+        if auth_ver != 0x01 or auth_status != 0x00:
+            raise OSError("SOCKS5 代理用户名或密码认证失败")
+    try:
+        ip_obj = ipaddress.ip_address(target_host)
+        if ip_obj.version == 4:
+            addr_part = bytes([0x01]) + ip_obj.packed
+        else:
+            addr_part = bytes([0x04]) + ip_obj.packed
+    except ValueError:
+        host_bytes = target_host.encode("idna")[:255]
+        addr_part = bytes([0x03, len(host_bytes)]) + host_bytes
+    req = bytes([0x05, 0x01, 0x00]) + addr_part + struct.pack("!H", target_port)
+    writer.write(req)
+    await writer.drain()
+    head = await asyncio.wait_for(reader.readexactly(4), timeout=15)
+    if head[0] != 0x05 or head[1] != 0x00:
+        raise OSError(f"SOCKS5 连接目标失败（状态码 {head[1]}）")
+    atyp = head[3]
+    if atyp == 0x01:
+        await asyncio.wait_for(reader.readexactly(6), timeout=10)
+    elif atyp == 0x04:
+        await asyncio.wait_for(reader.readexactly(18), timeout=10)
+    elif atyp == 0x03:
+        length = (await asyncio.wait_for(reader.readexactly(1), timeout=10))[0]
+        await asyncio.wait_for(reader.readexactly(length + 2), timeout=10)
 
 
 async def _open_socks5_tunnel(
@@ -127,44 +177,7 @@ async def _open_socks5_tunnel(
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     reader, writer = await asyncio.wait_for(asyncio.open_connection(proxy_host, proxy_port), timeout=15)
     try:
-        use_auth = bool(username or password)
-        methods = bytes([0x05, 0x02, 0x00, 0x02]) if use_auth else bytes([0x05, 0x01, 0x00])
-        writer.write(methods)
-        await writer.drain()
-        ver, method = await asyncio.wait_for(reader.readexactly(2), timeout=10)
-        if ver != 0x05 or method == 0xFF:
-            raise OSError("SOCKS5 代理拒绝握手或认证方式不受支持")
-        if method == 0x02:
-            u_bytes = username.encode("utf-8")[:255]
-            p_bytes = password.encode("utf-8")[:255]
-            writer.write(bytes([0x01, len(u_bytes)]) + u_bytes + bytes([len(p_bytes)]) + p_bytes)
-            await writer.drain()
-            auth_ver, auth_status = await asyncio.wait_for(reader.readexactly(2), timeout=10)
-            if auth_ver != 0x01 or auth_status != 0x00:
-                raise OSError("SOCKS5 代理用户名或密码认证失败")
-        try:
-            ip_obj = ipaddress.ip_address(target_host)
-            if ip_obj.version == 4:
-                addr_part = bytes([0x01]) + ip_obj.packed
-            else:
-                addr_part = bytes([0x04]) + ip_obj.packed
-        except ValueError:
-            host_bytes = target_host.encode("idna")[:255]
-            addr_part = bytes([0x03, len(host_bytes)]) + host_bytes
-        req = bytes([0x05, 0x01, 0x00]) + addr_part + struct.pack("!H", target_port)
-        writer.write(req)
-        await writer.drain()
-        head = await asyncio.wait_for(reader.readexactly(4), timeout=15)
-        if head[0] != 0x05 or head[1] != 0x00:
-            raise OSError(f"SOCKS5 连接目标失败（状态码 {head[1]}）")
-        atyp = head[3]
-        if atyp == 0x01:
-            await asyncio.wait_for(reader.readexactly(6), timeout=10)
-        elif atyp == 0x04:
-            await asyncio.wait_for(reader.readexactly(18), timeout=10)
-        elif atyp == 0x03:
-            length = (await asyncio.wait_for(reader.readexactly(1), timeout=10))[0]
-            await asyncio.wait_for(reader.readexactly(length + 2), timeout=10)
+        await _socks5_handshake_on_stream(reader, writer, username, password, target_host, target_port)
         return reader, writer
     except Exception:
         writer.close()
@@ -173,6 +186,29 @@ async def _open_socks5_tunnel(
         except Exception:
             pass
         raise
+
+
+async def _http_connect_on_stream(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    username: str,
+    password: str,
+    target_host: str,
+    target_port: int,
+) -> None:
+    target = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
+    lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
+    if username or password:
+        token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+        lines.append(f"Proxy-Authorization: Basic {token}")
+    lines.append("Proxy-Connection: Keep-Alive")
+    writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
+    await writer.drain()
+    header_bytes = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
+    status_line = header_bytes.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+    parts = status_line.split()
+    if len(parts) < 2 or not parts[1].startswith("2"):
+        raise OSError(f"HTTP 代理连接失败：{status_line}")
 
 
 async def _open_http_connect_tunnel(
@@ -185,19 +221,7 @@ async def _open_http_connect_tunnel(
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     reader, writer = await asyncio.wait_for(asyncio.open_connection(proxy_host, proxy_port), timeout=15)
     try:
-        target = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
-        lines = [f"CONNECT {target} HTTP/1.1", f"Host: {target}"]
-        if username or password:
-            token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-            lines.append(f"Proxy-Authorization: Basic {token}")
-        lines.append("Proxy-Connection: Keep-Alive")
-        writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("latin-1"))
-        await writer.drain()
-        header_bytes = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=15)
-        status_line = header_bytes.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
-        parts = status_line.split()
-        if len(parts) < 2 or not parts[1].startswith("2"):
-            raise OSError(f"HTTP 代理连接失败：{status_line}")
+        await _http_connect_on_stream(reader, writer, username, password, target_host, target_port)
         return reader, writer
     except Exception:
         writer.close()
@@ -227,10 +251,13 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 
 
 class LocalProxyBridge:
-    """Ephemeral localhost HTTP proxy bridging to authenticated SOCKS5 or domain-scoped proxies."""
+    """Ephemeral localhost HTTP proxy bridging to authenticated SOCKS5, domain-scoped, or relayed proxies."""
 
-    def __init__(self, proxy: dict[str, str]):
+    def __init__(self, proxy: dict[str, Any], relay: dict[str, Any] | None = None):
         self.proxy = dict(proxy)
+        if relay is None and isinstance(self.proxy.get("relay"), dict):
+            relay = self.proxy["relay"]
+        self.relay: dict[str, Any] | None = dict(relay) if relay is not None else None
         self._server: asyncio.AbstractServer | None = None
         self._active_tasks: set[asyncio.Task[Any]] = set()
         self.port: int = 0
@@ -258,6 +285,8 @@ class LocalProxyBridge:
             task.cancel()
         self._active_tasks.clear()
         self.proxy.clear()
+        if self.relay is not None:
+            self.relay.clear()
 
     async def _open_upstream(self, target_host: str, target_port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         if not _matches_domain(target_host, self.proxy.get("domain_pattern", "")):
@@ -267,6 +296,33 @@ class LocalProxyBridge:
         proxy_port = int(self.proxy["port"])
         username = self.proxy.get("username", "")
         password = self.proxy.get("password", "")
+        if self.relay is not None:
+            relay_scheme = self.relay["scheme"]
+            relay_host = self.relay["host"]
+            relay_port = int(self.relay["port"])
+            relay_user = self.relay.get("username", "")
+            relay_pass = self.relay.get("password", "")
+            if relay_scheme == "socks5":
+                reader, writer = await _open_socks5_tunnel(
+                    relay_host, relay_port, relay_user, relay_pass, proxy_host, proxy_port
+                )
+            else:
+                reader, writer = await _open_http_connect_tunnel(
+                    relay_host, relay_port, relay_user, relay_pass, proxy_host, proxy_port
+                )
+            try:
+                if scheme == "socks5":
+                    await _socks5_handshake_on_stream(reader, writer, username, password, target_host, target_port)
+                else:
+                    await _http_connect_on_stream(reader, writer, username, password, target_host, target_port)
+                return reader, writer
+            except Exception:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:
+                    pass
+                raise
         if scheme == "socks5":
             return await _open_socks5_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)
         return await _open_http_connect_tunnel(proxy_host, proxy_port, username, password, target_host, target_port)

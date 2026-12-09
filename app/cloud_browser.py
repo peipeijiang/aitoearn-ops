@@ -16,20 +16,52 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Error as PlaywrightError
 
-from app.cloud_network import is_batch_route
-from app.cloud_proxy_routes import PinnedRoute, get_route
+from app.cloud_network import has_external_relay, is_batch_route
+from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError, get_route
+from app.proxy_bridge import LocalProxyBridge, parse_proxy_config
 
 logger = logging.getLogger(__name__)
 
 
-async def attach_pinned_proxy(space: dict[str, Any], surface: Any) -> PinnedRoute | None:
+async def attach_pinned_proxy(space: dict[str, Any], surface: Any) -> PinnedRoute | LocalProxyBridge | None:
     network = space.get("proxy") or {}
     route_id = network.get("id")
-    if network.get("type") != "proxy" or not is_batch_route(route_id):
-        return None
-    pinned = PinnedRoute(await asyncio.to_thread(get_route, route_id))
-    surface.proxy = await pinned.start()
-    return pinned
+    if network.get("type") == "proxy" and is_batch_route(route_id):
+        pinned = PinnedRoute(await asyncio.to_thread(get_route, route_id))
+        surface.proxy = await pinned.start()
+        return pinned
+    if has_external_relay(network):
+        relay_raw = network["relay"]
+        try:
+            external_cfg = parse_proxy_config(
+                network.get("server", ""),
+                network.get("username", ""),
+                network.get("password", ""),
+            )
+            relay_cfg = parse_proxy_config(
+                relay_raw.get("server", ""),
+                relay_raw.get("username", ""),
+                relay_raw.get("password", ""),
+            )
+        except ValueError:
+            external_cfg = relay_cfg = None
+        if external_cfg is None or relay_cfg is None:
+            raise ProxyRouteError(
+                "proxy_unavailable",
+                "This workspace proxy is unavailable. Check its network settings.",
+            )
+        bridge = LocalProxyBridge(external_cfg, relay=relay_cfg)
+        try:
+            local_url = await bridge.start()
+        except OSError:
+            await bridge.close()
+            raise ProxyRouteError(
+                "proxy_start_failed",
+                "Cloud could not start the relay proxy bridge.",
+            ) from None
+        surface.proxy = {"server": local_url}
+        return bridge
+    return None
 
 
 class SessionUnavailable(RuntimeError):

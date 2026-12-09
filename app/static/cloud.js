@@ -1,4 +1,4 @@
-window.__cloudBuild = "20261209c";
+window.__cloudBuild = "20261209d";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -111,7 +111,9 @@ function setCloudLink(link, href) {
 
 function networkLabel(proxy) {
   if (proxy?.type === "proxy") return proxy.name || "系统代理";
-  if (proxy?.type === "external" || proxy?.server) return "外部代理";
+  if (proxy?.type === "external" || proxy?.server) {
+    return proxy?.relay?.server ? "外部代理 · 已启用中转" : "外部代理";
+  }
   return "默认网络";
 }
 
@@ -387,7 +389,8 @@ function openWorkspace(space = null, mode = null) {
   const existing = space?.proxy;
   const type = existing?.type || (existing?.server ? "external" : "none");
   state.workspaceDialog = {
-    space, mode, keepExternal: type === "external", selectedProxyId: existing?.id,
+    space, mode, keepExternal: type === "external", hadRelay: type === "external" && Boolean(existing?.relay?.server),
+    selectedProxyId: existing?.id,
     testResults: new Map(), pendingTests: new Set(),
   };
   fields.name.value = space?.name || "";
@@ -406,13 +409,15 @@ function openWorkspace(space = null, mode = null) {
   fields.username.value = type === "external" ? existing?.username || "" : "";
   fields.password.value = "";
   fields.password.placeholder = type === "external" && existing?.has_password ? "已保存，留空表示不修改" : "";
+  fields.relay_server.value = type === "external" ? existing?.relay?.server || "" : "";
+  fields.relay_username.value = type === "external" ? existing?.relay?.username || "" : "";
+  fields.relay_password.value = "";
+  fields.relay_password.placeholder = type === "external" && existing?.relay?.has_password ? "已保存，留空表示不修改" : "";
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
   $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和网络出口。";
   $("#external-proxy-note").textContent = type === "external"
-    ? (existing?.chain
-      ? "当前链路：" + existing.chain + "（" + existing.route + "，本机监听 " + existing.port + "）→ TikTok"
-      : "留空保留当前外部代理。要更换代理或认证，请重新填写地址和所需凭据。")
+    ? "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。"
     : "";
   $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
   notice($(".form-error", workspaceForm));
@@ -433,8 +438,12 @@ function workspacePayload() {
     if (fields.proxy_id.disabled || !fields.proxy_id.value) throw new Error("请选择可用的代理节点。");
     payload.proxy = { type, id: fields.proxy_id.value };
   }
-  if (type === "external" && (fields.server.value.trim() || !draft.keepExternal || fields.username.value || fields.password.value)) {
-    const server = fields.server.value.trim();
+  const server = fields.server.value.trim();
+  const relayServer = fields.relay_server.value.trim();
+  const relayUsername = fields.relay_username.value;
+  const relayPassword = fields.relay_password.value;
+  const relayTouched = Boolean(relayServer || relayUsername || relayPassword || (draft.hadRelay && !relayServer));
+  if (type === "external" && (server || !draft.keepExternal || fields.username.value || fields.password.value || relayTouched)) {
     const port = server.match(/^http:\/\/(?:\[[0-9a-f:.]+\]|[^/?#@:\s]+):(\d{1,5})\/?$/i)?.[1];
     let hostname;
     try { hostname = new URL(server).hostname; } catch {}
@@ -444,6 +453,22 @@ function workspacePayload() {
     payload.proxy = { type, server };
     if (fields.username.value) payload.proxy.username = fields.username.value;
     if (fields.password.value) payload.proxy.password = fields.password.value;
+    if (relayServer) {
+      const relayPort = relayServer.match(/^(?:https?|socks5h?):\/\/(?:\[[0-9a-f:.]+\]|[^/?#@:\s]+):(\d{1,5})\/?$/i)?.[1];
+      let relayHost;
+      try { relayHost = new URL(relayServer).hostname; } catch {}
+      if (!relayPort || Number(relayPort) < 1 || Number(relayPort) > 65535 || !relayHost || relayServer.includes("\\")) {
+        throw new Error("中转代理地址无效，请输入 http:// 或 socks5:// 开头并带端口的地址。");
+      }
+      payload.proxy.relay = { server: relayServer };
+      if (relayUsername) payload.proxy.relay.username = relayUsername;
+      if (relayPassword) payload.proxy.relay.password = relayPassword;
+    } else {
+      if (relayUsername || relayPassword) {
+        throw new Error("填写中转认证前请先填写中转代理地址。");
+      }
+      payload.proxy.relay = null;
+    }
   }
   return payload;
 }
@@ -1387,6 +1412,7 @@ for (const preset of $$("[data-minutes]", workspaceForm)) {
 }
 $("#workspace-dialog").addEventListener("close", () => {
   workspaceForm.elements.password.value = "";
+  workspaceForm.elements.relay_password.value = "";
 });
 for (const form of [$("#run-form"), scheduleForm]) {
   form.addEventListener("invalid", (event) => {

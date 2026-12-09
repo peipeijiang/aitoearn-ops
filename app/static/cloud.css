@@ -120,6 +120,7 @@
 .system-proxy-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 9px; }
 .system-proxy-head h3 { font-size: 14px; margin: 0 0 3px; }
 .system-proxy-head p { margin: 0; }
+.relay-proxy-section { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
 .system-proxy-head button, #test-system-proxy { flex: none; white-space: nowrap; }
 #workspace-proxy-note, #workspace-proxy-test-result { margin: 8px 0 0; overflow-wrap: anywhere; }
 #workspace-proxy-test-result[data-failed="true"] { color: var(--red); }

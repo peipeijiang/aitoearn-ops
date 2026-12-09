@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app import cloud_browser, cloud_execution
-from app.cloud_network import browser_proxy, is_batch_route
+from app.cloud_network import browser_proxy, has_external_relay, is_batch_route
 from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError
 from app.automations import WarmingScript, platform_of
 from app.browser_profile import build_profile
@@ -464,7 +464,7 @@ def fire_schedule(path: Path, schedule_id: str, *, due_at: datetime | None = Non
 # browser lifecycle
 # --------------------------------------------------------------------------
 LIVE: dict[str, Any] = {}
-_PINNED_PROXIES: dict[str, PinnedRoute] = {}
+_PINNED_PROXIES: dict[str, Any] = {}
 _LOCKS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _EXECUTIONS: dict[str, asyncio.Task] = {}
 _CANCEL_REQUESTED: set[asyncio.Task] = set()
@@ -484,10 +484,10 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
 
     profile = data_dir / "cloud_spaces" / space["id"]
     network = space.get("proxy") or {}
-    # A batch node's Playwright options are assigned after its private listener is ready.
-    batch = network.get("type") == "proxy" and is_batch_route(network.get("id"))
+    # A batch node or external+relay chain gets its Playwright proxy after its private listener is ready.
+    deferred = (network.get("type") == "proxy" and is_batch_route(network.get("id"))) or has_external_relay(network)
     try:
-        proxy = browser_proxy(network) if not batch else None
+        proxy = browser_proxy(network) if not deferred else None
     except ValueError:
         raise ProxyRouteError(
             "proxy_unavailable", "This workspace proxy is unavailable. Check its network settings.",
@@ -559,7 +559,7 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
             if isinstance(exc, ProxyRouteError):
                 set_space_status(path, space_id, "failed", error=str(exc))
                 raise
-            if pinned_proxy is not None:
+            if isinstance(pinned_proxy, (PinnedRoute, cloud_browser.PinnedRoute)):
                 message = "Browser did not start with this node. Test the node or select another one."
                 set_space_status(path, space_id, "failed", error=message)
                 raise ProxyRouteError("proxy_browser_failed", message) from None

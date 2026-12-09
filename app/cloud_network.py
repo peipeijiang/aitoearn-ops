@@ -150,22 +150,45 @@ async def test_system_proxy(proxy_id: str) -> dict[str, Any]:
                 await binding.close()
 
 
-def _external(data: dict[str, Any]) -> dict[str, str]:
+def _endpoint(data: dict[str, Any], *, allow_socks5: bool = False) -> dict[str, str]:
     server = data.get("server")
     if not isinstance(server, str) or len(server) > 300:
         raise ValueError("Enter an HTTP proxy host and port")
-    url = urlsplit(server if "://" in server else f"http://{server}")
-    if (url.scheme != "http" or not url.hostname or not url.port or url.path not in ("", "/")
-            or url.query or url.fragment or url.username is not None or "\\" in server
-            or any(c.isspace() for c in server)):
+    if "\\" in server or any(c.isspace() for c in server):
         raise ValueError("Enter an HTTP proxy host and port without embedded credentials")
-    network = {"server": f"http://{url.netloc}"}
+    try:
+        url = urlsplit(server if "://" in server else f"http://{server}")
+        port = url.port
+    except ValueError:
+        raise ValueError("Enter an HTTP proxy host and port without embedded credentials") from None
+    scheme = (url.scheme or "").lower()
+    if allow_socks5 and scheme == "socks5h":
+        scheme = "socks5"
+    allowed_schemes = {"http", "https", "socks5"} if allow_socks5 else {"http"}
+    if (scheme not in allowed_schemes or not url.hostname or not port
+            or not (1 <= port <= 65535) or url.path not in ("", "/")
+            or url.query or url.fragment or url.username is not None):
+        raise ValueError("Enter an HTTP proxy host and port without embedded credentials")
+    host_fmt = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+    network = {"server": f"{scheme}://{host_fmt}:{port}"}
     for field in ("username", "password"):
         if value := data.get(field):
             if not isinstance(value, str) or len(value) > 300:
                 raise ValueError("Invalid proxy credentials")
             network[field] = value
     return network
+
+
+def _external(data: dict[str, Any]) -> dict[str, str]:
+    return _endpoint(data, allow_socks5=False)
+
+
+def has_external_relay(data: dict[str, Any] | None) -> bool:
+    if not isinstance(data, dict):
+        return False
+    kind = data.get("type", "external" if data.get("server") else "none")
+    relay = data.get("relay")
+    return kind == "external" and isinstance(relay, dict) and bool(relay.get("server"))
 
 
 def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -190,12 +213,49 @@ def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None
         return {"type": "proxy", "id": ref}
     if kind != "external":
         raise ValueError("Unknown network type")
-    result = _external(data)
+    result: dict[str, Any] = _endpoint(data, allow_socks5=False)
     previous = previous or {}
     if result["server"] == previous.get("server") and data.get("password") is None:
         if result.get("username") == previous.get("username") and previous.get("password"):
             result["password"] = previous["password"]
+    relay_raw = data.get("relay")
+    if relay_raw is None or (isinstance(relay_raw, dict) and not str(relay_raw.get("server") or "").strip()):
+        pass
+    elif isinstance(relay_raw, dict):
+        relay = _endpoint(relay_raw, allow_socks5=True)
+        prev_relay = previous.get("relay") if isinstance(previous.get("relay"), dict) else {}
+        if relay["server"] == prev_relay.get("server") and relay_raw.get("password") is None:
+            if relay.get("username") == prev_relay.get("username") and prev_relay.get("password"):
+                relay["password"] = prev_relay["password"]
+        result["relay"] = relay
+    else:
+        raise ValueError("Invalid relay proxy configuration")
     return {"type": "external", **result}
+
+
+def _public_endpoint(data: dict[str, Any], *, default_scheme: str = "http") -> dict[str, Any]:
+    raw = str(data.get("server", "") or "")
+    server = ""
+    if raw:
+        try:
+            parsed = urlsplit(raw if "://" in raw else f"{default_scheme}://{raw}")
+            scheme = (parsed.scheme or default_scheme).lower()
+            if scheme == "socks5h":
+                scheme = "socks5"
+            hostport = parsed.netloc.rsplit("@", 1)[-1]
+            server = f"{scheme}://{hostport}" if hostport else ""
+        except ValueError:
+            server = ""
+    username = data.get("username") if isinstance(data.get("username"), str) else ""
+    has_password = bool(data.get("password"))
+    endpoint: dict[str, Any] = {
+        "server": server,
+        "has_auth": bool(username or has_password),
+        "has_password": has_password,
+    }
+    if username:
+        endpoint["username"] = username
+    return endpoint
 
 
 def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
@@ -210,13 +270,12 @@ def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
                 name = str(config.get("name") or name)
             except ValueError:
                 pass
-        network = {"type": kind, "id": ref, "name": name}
+        network: dict[str, Any] = {"type": kind, "id": ref, "name": name}
     elif kind == "external":
-        try:
-            server = urlsplit(str(data.get("server", ""))).netloc.rsplit("@", 1)[-1]
-        except ValueError:
-            server = ""
-        network = {"type": kind, "server": f"http://{server}" if server else "", "has_auth": bool(data.get("username") or data.get("password"))}
+        network = {"type": kind, **_public_endpoint(data)}
+        relay = data.get("relay")
+        if isinstance(relay, dict) and relay.get("server"):
+            network["relay"] = _public_endpoint(relay)
     else:
         network = {"type": "none"}
     return {key: value for key, value in {**space, "proxy": network}.items() if key not in {"home_url", "archived_at"}}

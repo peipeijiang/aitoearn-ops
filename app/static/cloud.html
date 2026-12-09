@@ -6,7 +6,7 @@
 <base href="__OPS_BASE__/" />
 <title>云工作区 · AiToEarn Ops</title>
 <link rel="stylesheet" href="static/styles.css" />
-<link rel="stylesheet" href="static/cloud.css?v=20261209c" />
+<link rel="stylesheet" href="static/cloud.css?v=20261209d" />
 </head>
 <body class="cloud-body">
 <header class="cloud-header" hidden>
@@ -161,6 +161,13 @@
         <label class="field">代理用户名（可选）<input name="username" type="text" maxlength="300" autocomplete="off" /></label>
         <label class="field">代理密码（可选）<input name="password" type="password" maxlength="300" autocomplete="new-password" /></label>
       </div>
+      <div class="relay-proxy-section">
+        <label class="field">中转代理地址（可选）<input name="relay_server" type="text" placeholder="http://172.18.0.10:7890 或 socks5://..." maxlength="300" autocomplete="off" /><small>可选，留空表示不启用中转，直接连接外部代理。支持 http:// 与 socks5://。</small></label>
+        <div class="field-row">
+          <label class="field">中转用户名（可选）<input name="relay_username" type="text" maxlength="300" autocomplete="off" /></label>
+          <label class="field">中转密码（可选）<input name="relay_password" type="password" maxlength="300" autocomplete="new-password" /></label>
+        </div>
+      </div>
       <p id="external-proxy-note" class="muted"></p>
     </div>
     <p class="form-error" role="alert" hidden></p>
@@ -212,6 +219,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=20261209c" type="module"></script>
+<script src="static/cloud.js?v=20261209d" type="module"></script>
 </body>
 </html>
