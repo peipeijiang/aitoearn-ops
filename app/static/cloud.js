@@ -28,7 +28,7 @@ const state = {
   spaces: null, space: null, session: null, scripts: [], mode: null, pane: "run",
   history: { page: 1, items: [], total: 0 }, busyExecution: null,
   stream: null, workspaceDialog: null, schedule: null, confirm: null,
-  stats: { window: "7d", platform: "", payload: null, error: "" },
+  stats: { window: "7d", platform: "", search: "", payload: null, error: "" },
 };
 const workspaceForm = $("#workspace-form");
 const scheduleForm = $("#schedule-form");
@@ -183,50 +183,77 @@ function loginChip(space) {
   return '<span class="login-chip" title="' + escapeHtml("这个工作区还没打开过浏览器，无法判断登录状态") + '">未检测</span>';
 }
 
+function statFor(space) {
+  const handle = String(space.account_handle || space.handle || "").trim().replace(/^@+/, "");
+  const rows = Array.isArray(state.stats.payload?.rows) ? state.stats.payload.rows : [];
+  if (!handle) return null;
+  return rows.find((row) => String(row.account_handle || "").replace(/^@+/, "") === handle) || null;
+}
+
+function statusPill(space) {
+  const map = { running: ["run", "运行中"], failed: ["bad", "启动失败"], stopped: ["", "已停止"] };
+  const [tone, label] = map[space?.status] || ["warn", "待验证"];
+  return '<span class="pill ' + tone + '"><i></i>' + escapeHtml(label) + "</span>";
+}
+
 function renderSpaceCard(space) {
   const card = document.createElement("article");
-  card.className = "space-card";
+  card.className = "card";
   const handle = String(space.account_handle || space.handle || "").trim();
   const login = space.logged_in_at || space.last_login_at;
-  const meta = [["平台", platformLabel(space.platform)], ["会话", minutes(space)]];
-  if (login) meta.push(["登录", dateLabel(login)]);
-  card.innerHTML = '<div class="space-card-head"><div><span class="space-card-name"></span><span class="space-card-id"></span></div>'
-    + '<div class="space-card-badges">' + pill(space.status, space.status === "failed" ? "启动失败" : undefined)
-    + loginChip(space) + "</div></div>"
-    + '<div class="space-account"></div>'
-    + '<dl class="space-meta">' + meta.map(([label, value]) => "<dt>" + escapeHtml(label) + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + "</dl>"
-    + '<div class="net-chips">' + networkChips(space) + "</div>"
-    + '<div class="space-card-foot"><span class="space-grow"></span><div class="actions"></div></div>';
-  $(".space-card-name", card).textContent = space.name;
-  $(".space-card-id", card).textContent = shortId(space.id);
-  const accountSlot = $(".space-account", card);
-  if (handle) accountSlot.textContent = handle.startsWith("@") ? handle : "@" + handle;
-  else {
-    accountSlot.textContent = "未绑定账号";
-    accountSlot.classList.add("muted");
+  const stat = statFor(space);
+  const net = space.network || {};
+  const rawExit = typeof net.exit === "string" ? net.exit
+    : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
+  let exit = rawExit ? exitLabel(rawExit) : networkLabel(space.proxy);
+  if (rawExit && !/[.:]\d/.test(rawExit.replace(/:\d+$/, "")) && !rawExit.includes(".")) {
+    exit = "系统代理 · " + String(net.relay_label || "默认中转").replace(/^默认 · /, "");
   }
+  const account = handle ? (handle.startsWith("@") ? handle : "@" + handle) : "未登录";
+  const tags = [loginChip(space), '<span class="tag">' + escapeHtml(platformLabel(space.platform)) + "</span>"];
+  if (stat) tags.push('<span class="tag">今日 ' + (Number(stat.today?.runs) || 0) + " 次 · "
+    + escapeHtml(secondsLabel(stat.today?.seconds)) + "</span>");
+  card.innerHTML = '<div class="card-head"><div><div class="name"></div><div class="id"></div></div>'
+    + statusPill(space) + "</div>"
+    + '<div class="account' + (handle ? "" : " none") + '"></div>'
+    + '<div class="meta"><span>登录</span><span class="login-at"></span>'
+    + '<span>容器</span><span class="mono container"></span></div>'
+    + '<div class="net"><span class="tag blue">出口 <b>' + escapeHtml(exit || "—") + "</b></span>"
+    + '<span class="tag slate">中转 ' + escapeHtml(relayLabel(net)) + "</span></div>"
+    + '<div class="tags">' + tags.join("") + "</div>"
+    + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
+  $(".name", card).textContent = space.name;
+  $(".id", card).textContent = shortId(space.id);
+  $(".account", card).textContent = account;
+  $(".login-at", card).textContent = login ? dateLabel(login) : "—";
+  $(".container", card).textContent = minutes(space) + " · " + (space.status === "running" ? "运行中" : "卷保留");
   const controls = $(".actions", card);
   const enter = document.createElement("a");
   setCloudLink(enter, spaceHref(space.id));
-  enter.textContent = space.status === "running" ? "进入" : "打开";
-  enter.className = space.status === "running" ? "primary-button" : "ghost-button";
+  enter.textContent = space.status === "running" ? "进入" : "养号";
+  enter.className = "btn primary card-cta";
   enter.dataset.focusKey = space.id + ":enter";
-  controls.append(enter);
+  const stage = document.createElement("a");
+  setCloudLink(stage, spaceHref(space.id) + "#stage");
+  stage.textContent = "画面";
+  stage.className = "link card-link";
+  stage.dataset.focusKey = space.id + ":stage";
+  controls.append(enter, stage);
   const action = lifecycleAction(space);
   if (action) {
     const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
       await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
       await loadList();
-    }, action === "start" ? "启动失败。请检查工作区所选网络后重试。" : undefined), "ghost-button");
+    }, action === "start" ? "启动失败。请检查工作区所选网络后重试。" : undefined), "link");
     control.dataset.focusKey = space.id + ":lifecycle";
     controls.append(control);
   }
   if (editable(space)) {
-    const edit = button("编辑", () => openWorkspace(space));
+    const edit = button("网络", () => openWorkspace(space), "link");
     const remove = button("删除", () => confirmAction("删除工作区", "删除「" + space.name + "」后，工作区及其保存的登录状态将无法从列表使用，关联排程会停止。", async () => {
       await api("/" + encodeURIComponent(space.id), "DELETE");
       await loadList();
-    }));
+    }), "link");
     edit.dataset.focusKey = space.id + ":edit";
     remove.dataset.focusKey = space.id + ":delete";
     controls.append(edit, remove);
@@ -240,7 +267,8 @@ function renderList() {
   if (host.dataset.signature === signature) return;
   const focusKey = host.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
   host.dataset.signature = signature;
-  $("#space-count").textContent = state.spaces.length + " 个工作区";
+  const count = $("#space-count");
+  if (count) count.textContent = state.spaces.length + " 个工作区";
   if (!state.spaces.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
@@ -249,8 +277,9 @@ function renderList() {
     host.replaceChildren(empty);
     return;
   }
-  host.innerHTML = '<div class="space-grid"></div>';
-  const grid = $(".space-grid", host);
+  host.replaceChildren();
+  host.classList.add("grid");
+  const grid = host;
   // Stable reading order: by platform, then name, so a new workspace never
   // jumps ahead of the ones an operator already recognises.
   const ordered = [...state.spaces].sort((a, b) =>
@@ -268,7 +297,8 @@ function loadList() {
   }).catch((error) => {
     const host = $("#space-list");
     delete host.dataset.signature;
-    $("#space-count").textContent = "";
+    const countNode = $("#space-count");
+    if (countNode) countNode.textContent = "";
     const empty = document.createElement("div");
     empty.className = "empty";
     empty.textContent = "工作区列表加载失败。" + error.message;
@@ -310,66 +340,73 @@ function sparkline(daily) {
 function statTiles(payload) {
   const totals = payload?.totals;
   const rows = Array.isArray(payload?.rows) ? payload.rows : [];
-  // "今日" tiles must come from the today buckets: totals covers the chosen
-  // window, so a 7-day payload would have printed the week inside a tile
-  // labelled 今日 (measured before the fix: 7 次 / 2h 18m for a day with 2 runs).
+  const todayAccounts = rows.filter((row) => (Number(row?.today?.runs) || 0) > 0).length;
   const todayRuns = rows.reduce((sum, row) => sum + (Number(row?.today?.runs) || 0), 0);
   const todaySeconds = rows.reduce((sum, row) => sum + (Number(row?.today?.seconds) || 0), 0);
-  const windowSeconds = rows.reduce((sum, row) => sum + (Number(row?.window?.seconds) || 0), 0);
-  const specs = [
-    ["今日号数", totals ? Number(totals.accounts) || 0 : "—", "个号"],
-    ["今日次数", payload ? todayRuns : "—", "次"],
-    ["今日时长", payload ? secondsLabel(todaySeconds) : "—", ""],
-    ["窗口时长", payload ? secondsLabel(totals ? totals.seconds : windowSeconds) : "—", statWindows[state.stats.window]],
-  ];
+  const weekSeconds = rows.reduce((sum, row) => sum + (Number(row?.window?.seconds) || 0), 0);
+  const weekAccounts = new Set(rows.filter((row) => (Number(row?.window?.runs) || 0) > 0)
+    .map((row) => String(row.account_handle || row.name || ""))).size;
+  const specs = payload ? [
+    ["今日养号", todayAccounts, "个号"],
+    ["今日次数", todayRuns, "次"],
+    ["今日时长", secondsLabel(todaySeconds), ""],
+    ["7 日时长", secondsLabel(totals ? totals.seconds : weekSeconds), weekAccounts + " 个号"],
+  ] : [["今日养号", "—", ""], ["今日次数", "—", ""], ["今日时长", "—", ""], ["7 日时长", "—", ""]];
   $("#stat-tiles").innerHTML = specs.map(([label, value, unit]) =>
-    '<div class="stat-tile"><div class="k">' + escapeHtml(label) + '</div><div class="v">' + escapeHtml(String(value))
+    '<div class="tile"><div class="k">' + escapeHtml(label) + '</div><div class="v">' + escapeHtml(String(value))
     + (unit ? ' <small>' + escapeHtml(unit) + "</small>" : "") + "</div></div>").join("");
+}
+
+function exitText(row) {
+  const exit = String(row?.exit || "").trim();
+  if (!exit) return "直连";
+  if (!exit.includes(".") && !exit.includes("[")) return "系统代理";
+  return exitLabel(exit);
 }
 
 function statsTable(rows) {
   const stats = state.stats;
   const showWindow = stats.window !== "today";
   const windowName = statWindows[stats.window] || stats.window;
-  const head = [
-    ["账号", ""], ["平台", ""], ["出口", ""], ["今日次数", "num"], ["今日时长", "num"],
-    ...(showWindow ? [[windowName + "次数", "num"], [windowName + "时长", "num"]] : []),
-    ["最近一次", ""], ["近 7 天", ""],
-  ].map(([label, kind]) => '<th scope="col"' + (kind ? ' class="' + kind + '"' : "") + ">" + escapeHtml(label) + "</th>").join("");
+  const head = ["账号", "平台", "出口", "今日次数", "今日时长",
+    ...(showWindow ? [windowName + "次数", windowName + "时长"] : []), "最近一次", "近 7 天"];
+  const header = '<div class="tr">' + head.map((label, index) =>
+    "<span" + (index > 2 && index < head.length - 2 ? ' class="num"' : "") + ">" + escapeHtml(label) + "</span>").join("") + "</div>";
   const body = rows.map((row) => {
     const handle = String(row.account_handle || "").trim().replace(/^@+/, "");
     const name = String(row.name || "").trim();
     const account = handle ? "@" + handle : name || "—";
-    const exit = exitLabel(row.exit);
+    const empty = !(Number(row.today?.runs) || 0) && !(Number(row.window?.runs) || 0);
     const cells = [
-      '<td><b class="stats-account">' + escapeHtml(account) + "</b>"
-        + (handle && name ? '<span class="stats-space">' + escapeHtml(name) + "</span>" : "") + "</td>",
-      "<td>" + escapeHtml(platformLabel(row.platform)) + "</td>",
-      '<td class="stats-exit"' + (row.relay ? ' title="' + escapeHtml("中转 " + row.relay) + '"' : "") + ">"
-        + escapeHtml(exit || "—") + "</td>",
-      '<td class="num">' + (Number(row.today?.runs) || 0) + "</td>",
-      '<td class="num">' + escapeHtml(secondsLabel(row.today?.seconds)) + "</td>",
+      "<span><b>" + escapeHtml(account) + "</b></span>",
+      "<span>" + escapeHtml(platformLabel(row.platform)) + "</span>",
+      '<span class="mono">' + escapeHtml(exitText(row) || "直连") + "</span>",
+      '<span class="num">' + (Number(row.today?.runs) || 0) + "</span>",
+      '<span class="num">' + escapeHtml(secondsLabel(row.today?.seconds)) + "</span>",
       ...(showWindow ? [
-        '<td class="num">' + (Number(row.window?.runs) || 0) + "</td>",
-        '<td class="num">' + escapeHtml(secondsLabel(row.window?.seconds)) + "</td>",
+        '<span class="num">' + (Number(row.window?.runs) || 0) + "</span>",
+        '<span class="num">' + escapeHtml(secondsLabel(row.window?.seconds)) + "</span>",
       ] : []),
-      '<td class="stats-last" title="' + escapeHtml(dateLabel(row.last_run_at)) + '">'
-        + escapeHtml(row.last_run_at ? timeLabel(row.last_run_at) : "—") + "</td>",
-      "<td>" + sparkline(row.daily) + "</td>",
+      "<span>" + escapeHtml(row.last_run_at ? timeLabel(row.last_run_at) : "—") + "</span>",
+      "<span>" + sparkline(row.daily) + "</span>",
     ];
-    return "<tr>" + cells.join("") + "</tr>";
+    return '<div class="tr' + (empty ? " dim" : "") + '">' + cells.join("") + "</div>";
   }).join("");
-  return '<div class="table-scroll"><table class="stats-table"><thead><tr>' + head
-    + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+  return header + body;
 }
 
 function renderStats() {
   const stats = state.stats;
   const payload = stats.payload;
-  const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+  const needle = String(stats.search || "").toLowerCase();
+  const rows = (Array.isArray(payload?.rows) ? payload.rows : []).filter((row) => !needle
+    || String(row.account_handle || "").toLowerCase().includes(needle)
+    || String(row.name || "").toLowerCase().includes(needle));
   statTiles(payload);
-  $("#stats-count").textContent = payload ? rows.length + " 行" : "";
-  $("#stats-updated").textContent = payload?.generated_at ? "更新于 " + timeLabel(payload.generated_at) : "";
+  const count = $("#stats-count");
+  if (count) count.textContent = payload ? rows.length + " 行" : "";
+  const updated = $("#stats-updated");
+  if (updated) updated.textContent = payload?.generated_at ? "更新于 " + timeLabel(payload.generated_at) : "";
   const host = $("#stats-table");
   const note = $("#stats-note");
   if (stats.error) {
@@ -412,56 +449,42 @@ async function loadStats() {
 }
 
 function displayOverview() {
-  const view = query.get("view") === "automation" ? "automation" : query.get("view") === "data" ? "data" : "browser";
-  const automation = view === "automation";
+  // The v3 layout stacks all three screens on one page (data, cards, batch
+  // sheet): the operator reads state, then acts, without switching tabs.
   $("#overview").hidden = false;
-  $("#browser-overview").hidden = view !== "browser";
-  $("#automation-overview").hidden = !automation;
-  $("#data-overview").hidden = view !== "data";
-  setCloudLink($("#browser-view"), overviewHref());
-  setCloudLink($("#automation-view"), overviewHref(true));
-  setCloudLink($("#data-view"), cloudHref(overviewPath, { view: "data" }));
-  $(automation ? "#automation-view" : view === "data" ? "#data-view" : "#browser-view").setAttribute("aria-current", "page");
-  try { $("#guide").hidden = localStorage.getItem("ops-cloud-guide-hidden") === "1"; }
-  catch { $("#guide").hidden = false; }
-  $("#dismiss-guide").onclick = () => {
-    $("#guide").hidden = true;
-    $("#new-workspace").focus();
-    try { localStorage.setItem("ops-cloud-guide-hidden", "1"); } catch {}
-  };
-  for (const mode of modes) {
-    const card = button("", (control) => withButton(control, $("#app-error"), () => chooseMode(mode)), "surface mode-card");
-    card.innerHTML = '<span class="mode-icon" aria-hidden="true">' + mode.icon + '</span><strong>' + mode.name + '</strong><span class="muted">' + mode.description + '</span><span class="mode-cta">选择工作区 →</span>';
-    $("#mode-cards").append(card);
+  for (const id of ["#browser-overview", "#automation-overview", "#data-overview", "#guide"]) {
+    const node = $(id);
+    if (node) node.hidden = true;
   }
-  if (view === "data") {
-    for (const control of $$("[data-window]", $("#data-overview"))) {
-      control.setAttribute("aria-pressed", String(control.dataset.window === state.stats.window));
-      control.onclick = () => {
-        if (control.dataset.window === state.stats.window) return;
-        state.stats.window = control.dataset.window;
-        state.stats.payload = null;
-        for (const item of $$("[data-window]", $("#data-overview"))) item.setAttribute("aria-pressed", String(item === control));
-        loadStats();
-      };
-    }
-    for (const chip of $$("[data-platform]", $("#data-overview"))) {
-      chip.setAttribute("aria-pressed", String((chip.dataset.platform || "") === state.stats.platform));
-      chip.onclick = () => {
-        if (chip.dataset.platform === state.stats.platform) return;
-        state.stats.platform = chip.dataset.platform;
-        state.stats.payload = null;
-        for (const item of $$("[data-platform]", $("#data-overview"))) item.setAttribute("aria-pressed", String(item === chip));
-        loadStats();
-      };
-    }
-    loadStats();
-    return;
+  const windows = $$("#overview [data-window]");
+  for (const control of windows) {
+    control.classList.toggle("on", control.dataset.window === state.stats.window);
+    control.onclick = () => {
+      if (control.dataset.window === state.stats.window) return;
+      state.stats.window = control.dataset.window;
+      state.stats.payload = null;
+      loadStats();
+    };
   }
+  for (const chip of $$("#overview [data-platform]")) {
+    chip.classList.toggle("on", (chip.dataset.platform || "") === state.stats.platform);
+    chip.onclick = () => {
+      if (chip.dataset.platform === state.stats.platform) return;
+      state.stats.platform = chip.dataset.platform;
+      state.stats.payload = null;
+      loadStats();
+    };
+  }
+  const search = $("#stats-search");
+  if (search) {
+    search.value = state.stats.search || "";
+    search.oninput = () => {
+      state.stats.search = search.value.trim();
+      renderStats();
+    };
+  }
+  loadStats();
   loadList().catch(() => {});
-  setInterval(() => {
-    if (view === "browser" && !document.hidden && state.spaces?.some((space) => !editable(space))) loadList().catch(() => {});
-  }, 6000);
 }
 
 async function chooseMode(mode) {
@@ -953,10 +976,16 @@ function openBatch() {
   notice($("#batch-note"));
   $("#batch-paste-box").hidden = true;
   updateBatchCounts();
-  $("#batch-dialog").showModal();
+  const screen = $("#batch-screen");
+  screen.hidden = false;
+  screen.scrollIntoView({ behavior: "smooth", block: "start" });
   const first = batch.rows.find((row) => !batchRowFilled(row)) || batch.rows[0];
   first?.fields.account.focus({ preventScroll: true });
 }
+
+$("#batch-close").onclick = () => {
+  $("#batch-screen").hidden = true;
+};
 
 async function submitBatch() {
   const summary = updateBatchCounts();
@@ -1035,7 +1064,7 @@ $("#batch-paste-apply").addEventListener("click", () => {
   input.value = "";
   $("#batch-paste-box").hidden = true;
 });
-$("#batch-dialog").addEventListener("paste", (event) => {
+$("#batch-screen").addEventListener("paste", (event) => {
   const text = event.clipboardData?.getData("text/plain") || "";
   if (!/[\t\n]/.test(text)) return;
   event.preventDefault();

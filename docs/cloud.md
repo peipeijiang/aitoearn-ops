@@ -164,3 +164,17 @@ Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38
 控件本身不是 `button`，而是 `div[role="button"][data-e2e="like-icon"][data-key-interaction="action_like"]`，`aria-label="Like video …"`，所以我们按 `data-e2e` / 交互名匹配，再退到 `aria-label` 近义文案。
 
 实测（SG-02，`ws_8d15602c88d8a207`，住宅出口 7902）：`maxVideos=3`、点赞概率 100% → `succeeded · items 3 · likes 3`，日志里每条都是 `clicked=True` 后 `reaction=liked`。
+
+## 云工作区页面对齐设计稿（2026-12）
+
+`/cloud-space` 按 `docs/design/cloud-workspaces-v3.html` 重排为三段堆叠：
+
+1. **数据** — 四块指标（今日养号/今日次数/今日时长/7 日时长）、窗口与平台切换、搜索、`.table.stats` 网格行（`.num` 右对齐、`近 7 天` sparkline、零行 `.dim`）、口径注释。
+2. **工作区卡片** — `.grid` 三列：名称 + 状态胶囊、账号、`登录/容器` 两行 meta、`出口 / 中转` 标签行、登录态 + 平台 + 今日次数标签、底部 `养号(主) / 画面 / 启动|停止 / 网络 / 删除`。
+3. **批量登录** — 由模态框改为页内 `.table.sheet`，保留原表格 DOM 与校验逻辑；`批量登录` 按钮滚动到位，`收起` 复位。
+
+样式落在 `app/static/cloud-v3.css`（设计稿 CSS 加 `.cw` 前缀 + 少量产品胶水），`cloud.css` 继续负责空间详情页。设计 token 放在 `:root`（`--bg/--card/--line/--ink/--blue/--green/--radius` 等）。
+
+几何校验：设计稿与实现同 1440 宽对比，`h1`、`.tiles`、`.tile` 完全一致；`.card` 高度差 ≤3px（tags/actions 行高）；卡片 x 差异来自数据排序（Facebook 工作区排首位），不是样式。
+
+数据口径：`/api/cloud-spaces/stats` 的 `rows[].exit` 是运行出口，若为内部中转地址（如 `aitoearn-auth-proxy:7901`）在界面上显示为 `系统代理`，真实出口 IP 需看运行期探测。
