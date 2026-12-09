@@ -29,6 +29,16 @@ def operator_name() -> str:
     return os.getenv("OPS_CLOUD_USERNAME", "operator")
 
 
+def passwordless_accounts() -> tuple[str, ...]:
+    """Accounts that may enter with a username alone, without a pairing code."""
+    raw = os.getenv("OPS_CLOUD_PASSWORDLESS_ACCOUNTS", "")
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+def passwordless_login(username: str) -> bool:
+    return username.strip() in passwordless_accounts()
+
+
 def _equal(left: str, right: str) -> bool:
     return secrets.compare_digest(left.encode(), right.encode())
 
@@ -137,8 +147,9 @@ def device_login(request: Request, username: str, code: str) -> dict[str, tuple[
     cookies = {}
     device = request.cookies.get(DEVICE_COOKIE, "")
     if not _valid_cookie(DEVICE_COOKIE, device):
-        if not _consume_pairing_code(code.strip()):
-            raise HTTPException(401, "请授权此浏览器，或检查授权码是否已使用或过期。")
+        if not (not code.strip() and passwordless_login(username)):
+            if not _consume_pairing_code(code.strip()):
+                raise HTTPException(401, "请授权此浏览器，或检查授权码是否已使用或过期。")
         device = _issue_cookie(DEVICE_COOKIE, DEVICE_TTL)
         cookies[DEVICE_COOKIE] = (device, DEVICE_TTL)
     cookies[SESSION_COOKIE] = (_issue_cookie(SESSION_COOKIE, SESSION_TTL, device=device), SESSION_TTL)

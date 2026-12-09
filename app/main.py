@@ -1497,8 +1497,13 @@ async def cloud_page(request: Request, space_id: str = "") -> HTMLResponse:
         if exc.status_code != 401 or not cloud_access.device_login_enabled():
             raise
         trusted = cloud_access.device_is_trusted(request)
+        account = cloud_access.operator_name()
+        passwordless = cloud_access.passwordless_login(account)
         html = (STATIC_DIR / "cloud-login.html").read_text(encoding="utf-8")
-        html = html.replace("__PAIRING_HIDDEN__", "hidden" if trusted else "")
+        html = html.replace("__PAIRING_HIDDEN__", "hidden" if (trusted or passwordless) else "")
+        html = html.replace("__LOGIN_HINT__",
+                            "输入账号即可进入，无需密码。" if passwordless else "请输入部署账号。")
+        html = html.replace("__USERNAME_VALUE__", account if passwordless else "")
         return HTMLResponse(html.replace("__OPS_BASE__", _cloud_base(request)), headers=CLOUD_PAGE_HEADERS)
     html = (STATIC_DIR / "cloud.html").read_text(encoding="utf-8").replace("__OPS_BASE__", _cloud_base(request))
     return HTMLResponse(html, headers=CLOUD_PAGE_HEADERS)

@@ -63,3 +63,19 @@ def test_legacy_basic_challenge(client, monkeypatch):
     monkeypatch.setenv("OPS_CLOUD_PASSWORD", "legacy")
     assert client.get("/cloud-space").headers["www-authenticate"].startswith("Basic ")
     assert client.get("/cloud-space", auth=("gxwang9", "legacy")).status_code == 200
+
+
+def test_passwordless_account_enters_with_username_only(client, monkeypatch):
+    monkeypatch.setenv("OPS_CLOUD_PASSWORDLESS_ACCOUNTS", "gxwang9")
+    page = client.get("/cloud-space").text
+    assert 'id="pairing-fields" hidden>' in page
+    assert 'value="gxwang9"' in page
+    assert login(client).status_code == 204
+    assert client.get(CATALOG).status_code == 200
+
+
+def test_passwordless_does_not_open_other_accounts(client, monkeypatch):
+    monkeypatch.setenv("OPS_CLOUD_PASSWORDLESS_ACCOUNTS", "gxwang9")
+    assert login(client, username="someone-else").status_code == 401
+    code = cloud_access.issue_pairing_code()
+    assert login(client, username="someone-else", code=code).status_code == 401

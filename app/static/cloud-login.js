@@ -12,7 +12,7 @@ form.addEventListener("submit", async (event) => {
     const response = await fetch(new URL("api/cloud-login", document.baseURI), {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: form.elements.username.value, code: form.elements.code.value }),
+      body: JSON.stringify({ username: form.elements.username.value, code: (form.elements.code.value || "").trim() }),
     });
     if (response.ok) {
       location.reload();

@@ -14,7 +14,7 @@
   <section class="surface cloud-login" aria-labelledby="login-title">
     <h1 id="login-title">登录云工作区</h1>
     <form id="cloud-login">
-      <label class="field">用户名<input name="username" autocomplete="username" maxlength="80" required autofocus /></label>
+      <label class="field">用户名<input name="username" autocomplete="username" maxlength="80" required autofocus value="__USERNAME_VALUE__" /><small id="login-hint">__LOGIN_HINT__</small></label>
       <div id="pairing-fields" __PAIRING_HIDDEN__>
         <label class="field">设备授权码<input name="code" autocomplete="one-time-code" maxlength="100" spellcheck="false" /><small>首次在当前浏览器登录时，请向部署管理员获取一次性授权码。</small></label>
       </div>
