@@ -323,7 +323,7 @@ def test_network_summary_labels_custom_relay_and_direct_workspace(db):
         **SG_EXIT,
         "relay": {"server": "http://172.18.0.10:7890", "username": "relay-user", "password": "relay-pass"},
     })
-    assert custom["network"] == {"exit": "203.166.135.206:443", "relay": "172.18.0.10:7890",
+    assert custom["network"] == {"exit": "203.166.135.206:443", "relay": "自定义中转",
                                  "relay_mode": "custom"}
     assert "relay-pass" not in json.dumps(custom["network"], ensure_ascii=False)
 
@@ -420,7 +420,7 @@ def test_stats_totals_seconds_abnormal_and_daily(seeded):
     assert sg01["window"] == {"runs": 4, "seconds": 5340}
     assert sg01["daily"] == [0, 0, 0, 1, 1, 0, 2]
     assert sg01["last_run_at"] == seeded["today_late"].isoformat(timespec="seconds")
-    assert sg01["exit"] == "203.166.135.206:443" and sg01["relay"] == "172.18.0.10:7890"
+    assert sg01["exit"] == "203.166.135.206:443" and sg01["relay"] == "自定义中转"
     assert sg01["relay_mode"] == "custom"
 
     assert fb01["today"] == {"runs": 0, "seconds": 0}

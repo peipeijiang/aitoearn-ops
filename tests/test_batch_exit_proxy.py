@@ -97,7 +97,7 @@ def test_batch_row_carries_exit_relay_and_protocol(batch):
     assert second["server"] == "socks5://198.51.100.9:1080"
     assert second["relay"]["server"] == "http://172.18.0.10:7890"
     assert network_summary({**second, "type": "external"}) == {
-        "exit": "198.51.100.9:1080", "relay": "172.18.0.10:7890", "relay_mode": "custom"}
+        "exit": "198.51.100.9:1080", "relay": "自定义中转", "relay_mode": "custom"}
 
     saved = main._credential_vault().get(items[1]["item"]["id"])
     assert saved["explicit_proxy"]["relay"]["server"] == "http://172.18.0.10:7890"
@@ -130,7 +130,7 @@ def test_bad_exit_row_reports_its_index_and_keeps_neighbours(batch):
 
 def test_relay_without_exit_is_reported_per_row(batch):
     response = batch.post(BATCH_URL, json={"entries": [
-        {"login": "relay@example.com", "password": "P1!", "relay": "172.18.0.10:7890"},
+        {"login": "relay@example.com", "password": "P1!", "relay": "自定义中转"},
     ]})
     assert response.status_code == 400
     detail = response.json()["detail"]

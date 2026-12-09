@@ -345,7 +345,10 @@ def network_summary(proxy: dict[str, Any] | None) -> dict[str, Any]:
         summary["relay"] = "直连"
         summary["relay_mode"] = "direct"
     elif isinstance(relay, dict) and relay.get("server"):
-        label = str(relay.get("name") or "").strip() or _host_port(relay.get("server")) or "中转"
+        # Never print the relay's real address: an unnamed relay is usually the
+        # local bridge (e.g. 172.18.0.10:7901) and that number means nothing to
+        # an operator while telling anyone with the page where the bridge lives.
+        label = str(relay.get("name") or "").strip() or "自定义中转"
         summary["relay"] = label
         summary["relay_mode"] = "custom"
     else:
