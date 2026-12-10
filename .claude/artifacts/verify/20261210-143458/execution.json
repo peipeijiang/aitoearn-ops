@@ -1,0 +1,30 @@
+{
+  "id": "ex_6beaf045c70415c0",
+  "space_id": "ws_8d15602c88d8a207",
+  "script_id": "tiktok-web-warmup",
+  "trigger": "manual",
+  "status": "succeeded",
+  "scheduled_at": "2026-12-10T06:35:35+00:00",
+  "started_at": "2026-12-10T06:35:35+00:00",
+  "finished_at": "2026-12-10T06:37:59+00:00",
+  "items_done": 8,
+  "likes_done": 1,
+  "error": "",
+  "schedule_id": null,
+  "params": {
+    "feed": "for-you",
+    "maxDurationSeconds": 600,
+    "maxVideos": 8,
+    "maxLikes": 3,
+    "watchDurationSeconds": {
+      "min": 8,
+      "max": 28
+    },
+    "targetRules": [],
+    "excludedKeywords": [],
+    "targetLikeProbabilityPercent": 30,
+    "nonTargetLikeProbabilityPercent": 6,
+    "transitionTimeoutSeconds": 45,
+    "maxConsecutiveLoadFailures": 3
+  }
+}
