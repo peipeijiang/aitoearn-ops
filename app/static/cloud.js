@@ -1908,7 +1908,11 @@ function renderHistory() {
     host.replaceChildren(...visible.map((row) => {
       const card = document.createElement("article");
       card.className = "record";
-      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(scriptName(row.script_id)) + '</strong>' + pill(row.status) + '</div><p class="muted">' + escapeHtml([row.trigger === "schedule" ? "排程" : "手动", dateLabel(row.started_at || row.scheduled_at || row.created_at)].join(" · ")) + '</p>';
+      // Counts are the snapshot _finish wrote from the stored rows, so the card
+      // needs nothing beyond the list response.
+      const watched = Number(row.items_done) || 0;
+      const liked = Number(row.likes_done) || 0;
+      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(scriptName(row.script_id)) + '</strong>' + pill(row.status) + '</div><p class="muted">' + escapeHtml([row.trigger === "schedule" ? "排程" : "手动", dateLabel(row.started_at || row.scheduled_at || row.created_at)].join(" · ")) + '</p><p class="chips record-counts"><span class="chip">浏览 ' + watched + ' 条</span><span class="chip">点赞 ' + liked + ' 个</span></p>';
       const open = button("查看详情", () => showExecution(row.id));
       open.dataset.execution = row.id;
       card.append(open);
@@ -1921,6 +1925,75 @@ function renderHistory() {
   $("#history-page").textContent = "第 " + page + " 页";
   $("#previous-page").disabled = page <= 1;
   $("#next-page").disabled = page * 20 >= total;
+}
+
+// One label per stored skip reason; 未命中 covers both the allowlist gate and a
+// like-probability miss, which read the same to whoever is watching the run.
+const itemResults = {
+  not_likeable: "动作栏未就绪",
+  max_likes_reached: "已达上限",
+  already_liked: "已赞过",
+  excluded: "被排除",
+  not_allowlisted: "未命中",
+  dice_miss: "未命中",
+  not_confirmed: "未确认",
+};
+
+function appendExecutionItems(host, row) {
+  const items = Array.isArray(row.items) ? row.items : [];
+  if (!items.length) return;
+  const seconds = (value) => (Number(value) || 0) / 1000;
+  const stats = row.stats || null;
+  const average = stats
+    ? seconds(stats.avg_dwell_ms).toFixed(1)
+    : (items.reduce((sum, item) => sum + seconds(item.dwell_ms), 0) / items.length).toFixed(1);
+  const missed = stats
+    ? Number(stats.missed) || 0
+    : items.filter((item) => item.likeable && !item.liked).length;
+  const line = document.createElement("p");
+  line.className = "execution-stats";
+  line.textContent = "平均停留 " + average + " s · 可点赞未命中 " + missed;
+  const wrap = document.createElement("div");
+  wrap.className = "execution-table-wrap";
+  const table = document.createElement("table");
+  table.className = "execution-items";
+  const head = document.createElement("tr");
+  for (const label of ["序号", "作者 · 文案", "停留", "结果"]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    head.append(cell);
+  }
+  table.append(head);
+  for (const item of items) {
+    const tr = document.createElement("tr");
+    const seq = document.createElement("td");
+    seq.className = "seq";
+    seq.textContent = String(item.seq ?? "");
+    const subject = document.createElement("td");
+    if (item.author) {
+      const author = document.createElement("span");
+      author.className = "author";
+      author.textContent = item.author;
+      subject.append(author);
+    }
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = item.text || "（无文案）";
+    subject.append(text);
+    const dwell = document.createElement("td");
+    dwell.className = "dwell";
+    dwell.textContent = seconds(item.dwell_ms).toFixed(1) + " s";
+    const result = document.createElement("td");
+    const reason = item.liked ? "liked" : String(item.skipped_reason || "");
+    result.className = "result";
+    result.dataset.result = reason || "unrecorded";
+    result.textContent = item.liked ? "已点赞" : itemResults[reason] || "未确认";
+    tr.append(seq, subject, dwell, result);
+    table.append(tr);
+  }
+  wrap.append(table);
+  host.append(line, wrap);
 }
 
 async function showExecution(id) {
@@ -1938,6 +2011,7 @@ async function showExecution(id) {
       ["浏览数量", row.items_done], ["点赞数量", row.likes_done], ["错误", row.error],
     ];
     host.innerHTML = '<dl class="execution-summary">' + data.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + '</dl>';
+    appendExecutionItems(host, row);
     for (const [label, value] of [["运行参数", row.params ?? row.input], ["结果", row.result]]) {
       if (value == null) continue;
       const heading = document.createElement("h3");

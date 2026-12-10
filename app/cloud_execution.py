@@ -8,7 +8,7 @@ import random
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol, Sequence
 from urllib.parse import urlsplit
 
 from playwright.async_api import Error as BrowserError, Page
@@ -77,6 +77,48 @@ class Item:
     signals: ItemSignals
     reaction: Literal["liked", "unliked", "unknown"]
     likeable: bool = True
+
+
+# Why one watched item was not liked.  ``None`` always means the like landed, so
+# every stored row with ``liked=0`` carries exactly one of these values.
+SKIP_REASONS = (
+    "not_likeable",      # no like rail mounted (skeleton, ad, LIVE card, no overlay)
+    "max_likes_reached", # the run's own cap, including maxLikes=0 (browse only)
+    "already_liked",     # the control already reads as liked, or has no readable state
+    "not_allowlisted",   # likeContentTypes does not cover this media type
+    "excluded",          # an excluded keyword vetoed the item
+    "dice_miss",         # the like-probability roll said no
+    "not_confirmed",     # the click never became a confirmed like
+)
+
+
+def skip_reason(
+    *, item_likeable: bool, reaction: str, likes: int, max_likes: int,
+    allowlist: Sequence[str] | None = None, media: str = "",
+    excluded: bool = False, dice: bool = True, confirmed: bool = True,
+) -> str | None:
+    """The gate that stopped a like, in the order the driver checks them.
+
+    Pure on purpose: the reason table is the part worth testing, and it can be
+    tested without a browser.  A gate the driver has not reached yet keeps its
+    permissive default (``excluded=False``, ``dice=True``, ``confirmed=True``),
+    so asking about an earlier gate never pretends the later ones passed.
+    """
+    if not item_likeable:
+        return "not_likeable"
+    if likes >= max_likes:
+        return "max_likes_reached"
+    if reaction != "unliked":
+        return "already_liked"
+    if allowlist is not None and media not in allowlist:
+        return "not_allowlisted"
+    if excluded:
+        return "excluded"
+    if not dice:
+        return "dice_miss"
+    if not confirmed:
+        return "not_confirmed"
+    return None
 
 
 _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) => {
@@ -467,9 +509,15 @@ async def _confirm_like_inner(feed: FeedPage, item: Item, digg: list[str], budge
 
 async def drive(
     script: WarmingScript, surface: ExecutionSurface, *, deadline: float, rng: random.Random,
-    home_url: str | None = None,
+    home_url: str | None = None, record: Callable[[dict[str, Any]], None] | None = None,
 ) -> ExecutionResult:
-    """Drive an open tab until the absolute monotonic deadline or script limits."""
+    """Drive an open tab until the absolute monotonic deadline or script limits.
+
+    ``record`` is handed one row per watched item the moment that item's outcome
+    is known, so a run that is stopped or fails mid-way still keeps everything it
+    already looked at.  The caller stores the rows; ``items_done``/``likes_done``
+    are then counted from them instead of from this function's return value.
+    """
     page = surface._page
     if page is None:
         return ExecutionResult("failed", "workspace browser is not open", 0, 0)
@@ -490,8 +538,35 @@ async def drive(
     })
     seen: set[str] = set()
     likes = 0
+    rows = 0
     # Cold start on a residential exit takes ~1 min before the overlay mounts.
     first_budget = max(transition, 120.0)
+
+    def reason_of(item: Item, **gates: Any) -> str | None:
+        return skip_reason(
+            item_likeable=item.likeable, reaction=item.reaction, likes=likes,
+            max_likes=script.max_likes, allowlist=allowlist, media=item.media, **gates,
+        )
+
+    def remember(item: Item, dwell_ms: int, reason: str | None) -> None:
+        """Hand one finished item to the caller's store, as it finishes."""
+        nonlocal rows
+        if record is None:
+            return
+        rows += 1
+        try:
+            record({
+                "seq": rows,
+                "item_key": item.key,
+                "author": item.signals.author_handle or item.signals.author_name,
+                "text": item.signals.text,
+                "dwell_ms": dwell_ms,
+                "likeable": item.likeable,
+                "liked": reason is None,
+                "skipped_reason": reason,
+            })
+        except Exception:  # noqa: BLE001 - a lost row must not end the run
+            logger.warning("could not record watched item %s", item.key[-40:], exc_info=True)
 
     async def visit() -> str:
         nonlocal likes
@@ -524,15 +599,19 @@ async def drive(
                 item = await asyncio.wait_for(load(), timeout=first_budget if not seen else transition)
                 advance_from = None
                 dwell = _sample_dwell(rng, low, high)
-                item, autoplayed = await _dwell(feed, item, time.monotonic() + dwell)
+                watching = time.monotonic()
+                item, autoplayed = await _dwell(feed, item, watching + dwell)
+                watched_ms = int((time.monotonic() - watching) * 1000)
                 if item is None:
                     raise asyncio.TimeoutError
                 if autoplayed:
                     # The feed advanced by itself: count what was watched and
                     # pick up the item already on screen instead of scrolling.
+                    # No like was attempted, so the row says that plainly.
                     seen.add(item.key)
                     advance_from = None
                     logger.info("autoplay key=%s media=%s", item.key[-40:], item.media)
+                    remember(item, watched_ms, "not_confirmed" if item.likeable else "not_likeable")
                     continue
             except (asyncio.TimeoutError, BrowserError) as exc:
                 if page.is_closed():
@@ -559,17 +638,27 @@ async def drive(
             seen.add(item.key)
             logger.info("watched key=%s media=%s likeable=%s dwell=%.1fs",
                         item.key[-40:], item.media, item.likeable, dwell)
-            if (likes >= script.max_likes or item.reaction != "unliked" or not item.likeable or (
-                allowlist is not None and item.media not in allowlist)):
-                continue
-            verdict = targeter.judge(item.signals)
-            if verdict.excluded or not script.decide_like(targeted=verdict.targeted, rng=rng):
-                continue
-            try:
-                if await asyncio.wait_for(_confirm_like(feed, item), timeout=transition):
-                    likes += 1
-            except asyncio.TimeoutError:
-                pass
+            # Each gate is asked in the order it is checked, and only the gates
+            # actually reached are evaluated: judge() and decide_like() stay
+            # behind the cheap checks so the RNG sees the same calls it always did.
+            reason = reason_of(item)
+            if reason is None:
+                verdict = targeter.judge(item.signals)
+                decided = not verdict.excluded and script.decide_like(targeted=verdict.targeted, rng=rng)
+                reason = reason_of(item, excluded=verdict.excluded, dice=decided)
+                if reason is None:
+                    confirmed = False
+                    try:
+                        confirmed = await asyncio.wait_for(_confirm_like(feed, item), timeout=transition)
+                    except asyncio.TimeoutError:
+                        confirmed = False
+                    if confirmed:
+                        likes += 1
+                    # Every earlier gate already passed, so the outcome is all that
+                    # is left to explain. The chain must not be re-asked here: the
+                    # confirmed like just consumed the last slot of the cap.
+                    reason = None if confirmed else "not_confirmed"
+            remember(item, watched_ms, reason)
         return ""
 
     error = ""

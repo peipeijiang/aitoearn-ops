@@ -429,7 +429,14 @@ def list_space_executions(space_id: str, page: int = Query(1, ge=1), pageSize: i
 
 @router.get("/{space_id}/rpa/executions/{execution_id}")
 def execution_detail(space_id: str, execution_id: str) -> dict[str, Any]:
-    return _execution_or_404(space_id, execution_id)
+    """One run plus what it actually watched, row by row.
+
+    ``items`` and ``stats`` both come from ``cloud_execution_items``; the list
+    endpoints stay lean and never load them.
+    """
+    execution = _execution_or_404(space_id, execution_id)
+    items = cloudspace.list_execution_items(_paths()[0], execution_id)
+    return {**execution, "items": items, "stats": cloudspace.execution_item_stats(items)}
 
 
 @router.post("/{space_id}/rpa/executions/{execution_id}/stop")

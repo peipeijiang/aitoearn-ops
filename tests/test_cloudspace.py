@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import time
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +18,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import cloud_container, cloudspace, cloudspace_api, warming_runner
+from app.automations import WarmingScript
+from app.cloud_execution import drive, skip_reason
 from app.cloud_network import normalize_proxy, public_workspace
 from app.cloud_proxy_routes import ProxyRouteError
 from app.credential_vault import CredentialVault
@@ -77,6 +81,215 @@ def test_executions_are_listed_per_space_and_block_concurrency(db):
 
     listed = cloudspace.list_executions(db["db"], space_id=space["id"])
     assert listed["total"] == 1 and listed["items"][0]["id"] == execution["id"]
+
+
+# --------------------------------------------------------------------------
+# per-item records
+# --------------------------------------------------------------------------
+def test_skip_reason_follows_the_gate_order():
+    base = {"item_likeable": True, "reaction": "unliked", "likes": 0, "max_likes": 5}
+    assert skip_reason(**base) is None
+    assert skip_reason(**{**base, "item_likeable": False}) == "not_likeable"
+    assert skip_reason(**{**base, "likes": 5}) == "max_likes_reached"
+    assert skip_reason(**{**base, "reaction": "liked"}) == "already_liked"
+    assert skip_reason(**{**base, "reaction": "unknown"}) == "already_liked"
+    assert skip_reason(**base, allowlist=["video"], media="text") == "not_allowlisted"
+    assert skip_reason(**base, allowlist=["video"], media="video") is None
+    assert skip_reason(**base, excluded=True) == "excluded"
+    assert skip_reason(**base, dice=False) == "dice_miss"
+    assert skip_reason(**base, confirmed=False) == "not_confirmed"
+
+
+class _FakeMouse:
+    def __init__(self) -> None:
+        self.clicks: list[tuple[float, float]] = []
+
+    async def move(self, x: float, y: float, steps: int = 1) -> None:
+        return None
+
+    async def click(self, x: float, y: float) -> None:
+        self.clicks.append((x, y))
+
+
+class _FakeKeyboard:
+    async def press(self, key: str) -> None:
+        return None
+
+
+class _FakeLocator:
+    async def count(self) -> int:
+        return 0
+
+
+class _FakePage:
+    """Exactly the page surface ``FeedPage`` touches, backed by a card list."""
+
+    def __init__(self, cards: list[dict], *, confirm: bool = True) -> None:
+        self.cards = [dict(card) for card in cards]
+        self.index = 0
+        self.confirm = confirm
+        self.url = "https://fixture.test/feed"
+        self.mouse = _FakeMouse()
+        self.keyboard = _FakeKeyboard()
+
+    def is_closed(self) -> bool:
+        return False
+
+    def on(self, event: str, handler) -> None:
+        return None
+
+    def remove_listener(self, event: str, handler) -> None:
+        return None
+
+    async def goto(self, url: str, wait_until: str | None = None) -> None:
+        self.url = url
+
+    def locator(self, selector: str) -> _FakeLocator:
+        return _FakeLocator()
+
+    async def evaluate(self, script: str, payload: dict | None = None) -> dict | None:
+        payload = payload or {}
+        operation = payload.get("operation")
+        if operation == "read":
+            return dict(self.cards[self.index]) if self.index < len(self.cards) else None
+        if operation == "advance":
+            self.index = min(self.index + 1, len(self.cards))
+            return {"advance": "scroll"}
+        if operation == "like":
+            card = self.cards[self.index]
+            if card["reaction"] != "unliked" or not card.get("clickable", True):
+                return {"clicked": False}
+            if self.confirm:
+                card["reaction"] = "liked"
+            return {"clicked": True, "x": 12, "y": 24}
+        return {}
+
+
+class _FakeSurface:
+    def __init__(self, page: _FakePage) -> None:
+        self._page = page
+
+    async def _assert_logged_in(self) -> None:
+        return None
+
+
+def _card(key, *, text="", author="roaster", media="video", reaction="unliked", likeable=True,
+          clickable=True):
+    return {
+        "key": key, "ready": True, "media": media, "reaction": reaction, "likeable": likeable,
+        "clickable": clickable,
+        "signals": {"text": text, "hashtags": [], "author_handle": author, "author_name": author},
+    }
+
+
+def _fake_run(script_id, params, cards, *, confirm=True):
+    script = WarmingScript.build(script_id, params)
+    surface = _FakeSurface(_FakePage(cards, confirm=confirm))
+    rows: list[dict] = []
+    result = asyncio.run(drive(
+        script, surface, deadline=time.monotonic() + 30, rng=random.Random(7),
+        home_url="https://fixture.test/feed", record=rows.append,
+    ))
+    return result, rows
+
+
+def test_drive_records_one_row_per_item_with_its_own_reason():
+    result, rows = _fake_run("facebook-web-home-warmup", {
+        "maxItems": 6, "maxLikes": 1, "dwellDurationSeconds": {"min": 1, "max": 1},
+        "likeContentTypes": ["video"],
+        "targetRules": [{"name": "Coffee", "matchMode": "all", "keywords": ["coffee"]}],
+        "excludedKeywords": ["casino"],
+        "targetLikeProbabilityPercent": 100, "nonTargetLikeProbabilityPercent": 0,
+    }, [
+        _card("text-post", text="plain note", media="text"),
+        _card("excluded-card", text="Casino coffee tasting"),
+        _card("off-target", text="bread baking"),
+        _card("target", text="coffee tasting", author="@roaster"),
+        _card("over-cap", text="coffee again"),
+        _card("no-rail", text="coffee no rail", likeable=False),
+    ])
+    assert result.status == "succeeded"
+    assert [row["seq"] for row in rows] == [1, 2, 3, 4, 5, 6]
+    assert [row["item_key"] for row in rows] == [
+        "text-post", "excluded-card", "off-target", "target", "over-cap", "no-rail"]
+    assert [row["skipped_reason"] for row in rows] == [
+        "not_allowlisted", "excluded", "dice_miss", None, "max_likes_reached", "not_likeable"]
+    assert [row["liked"] for row in rows] == [False, False, False, True, False, False]
+    assert rows[3]["author"] == "@roaster" and rows[3]["text"] == "coffee tasting"
+    assert all(row["dwell_ms"] >= 900 for row in rows)
+    assert (result.items, result.likes) == (len(rows), 1)
+
+
+def test_drive_records_already_liked_and_unconfirmed_rows():
+    result, rows = _fake_run("tiktok-web-warmup", {
+        "maxVideos": 3, "maxLikes": 5, "watchDurationSeconds": {"min": 1, "max": 1},
+        "nonTargetLikeProbabilityPercent": 100,
+    }, [
+        # A control that already reads as liked is never clicked again, and a
+        # like the driver could not click is recorded as unconfirmed.
+        _card("already", text="seen before", reaction="liked"),
+        _card("unconfirmed", text="click did nothing", clickable=False),
+        _card("no-rail", text="no rail here", likeable=False),
+    ])
+    assert result.status == "succeeded"
+    assert [row["skipped_reason"] for row in rows] == ["already_liked", "not_confirmed", "not_likeable"]
+    assert [row["liked"] for row in rows] == [False, False, False]
+    assert result.likes == 0
+
+
+def test_execution_detail_returns_items_and_stats(api):
+    client = api["client"]
+    path = api["db"]["db"]
+    space = client.post("/api/cloud-spaces", json={"name": "dd"}).json()
+    execution = cloudspace.create_execution(
+        path, space_id=space["id"], script_id="tiktok-web-warmup", params={})
+    rows = [
+        {"seq": 1, "item_key": "v1", "author": "@one", "text": "a" * 260, "dwell_ms": 4200,
+         "likeable": True, "liked": True, "skipped_reason": None},
+        {"seq": 2, "item_key": "v2", "author": "@two", "text": "second", "dwell_ms": 2600,
+         "likeable": True, "liked": False, "skipped_reason": "dice_miss"},
+        {"seq": 3, "item_key": "v3", "author": "", "text": "third", "dwell_ms": 1000,
+         "likeable": False, "liked": False, "skipped_reason": "not_likeable"},
+    ]
+    for row in rows:
+        cloudspace.record_execution_item(path, execution["id"], row)
+
+    detail = client.get(
+        f"/api/cloud-spaces/{space['id']}/rpa/executions/{execution['id']}").json()
+    assert [item["seq"] for item in detail["items"]] == [1, 2, 3]
+    assert detail["items"][0]["text"] == "a" * 200
+    assert detail["items"][0]["skipped_reason"] is None
+    assert detail["items"][1]["skipped_reason"] == "dice_miss"
+    assert detail["items"][2]["likeable"] is False
+    assert detail["stats"] == {"watched": 3, "liked": 1, "avg_dwell_ms": 2600, "missed": 1}
+
+    listed = client.get(f"/api/cloud-spaces/{space['id']}/rpa/executions").json()
+    assert "items" not in listed["items"][0] and "stats" not in listed["items"][0]
+
+
+def test_finish_counts_rows_instead_of_reported_totals(db):
+    path = db["db"]
+    space = cloudspace.create_space(path, name="dd")
+    execution = cloudspace.create_execution(
+        path, space_id=space["id"], script_id="tiktok-web-warmup", params={})
+    for seq, liked, likeable in [(1, True, True), (2, False, True), (3, False, False), (4, False, True)]:
+        cloudspace.record_execution_item(path, execution["id"], {
+            "seq": seq, "item_key": f"v{seq}", "text": "x", "dwell_ms": 1000,
+            "likeable": likeable, "liked": liked,
+            "skipped_reason": None if liked else "dice_miss",
+        })
+
+    cloudspace._finish(path, execution["id"], "stopped")
+
+    row = cloudspace.get_execution(path, execution["id"])
+    assert (row["status"], row["items_done"], row["likes_done"]) == ("stopped", 4, 1)
+    assert row["items_done"] == len(cloudspace.list_execution_items(path, execution["id"]))
+    with connect(path) as conn:
+        counted = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(liked), 0) FROM cloud_execution_items WHERE execution_id=?",
+            (execution["id"],),
+        ).fetchone()
+    assert (row["items_done"], row["likes_done"]) == (counted[0], counted[1])
 
 
 # --------------------------------------------------------------------------

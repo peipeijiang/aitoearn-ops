@@ -85,6 +85,22 @@ CREATE INDEX IF NOT EXISTS idx_cloud_exec_space
     ON cloud_executions(space_id, scheduled_at DESC);
 CREATE INDEX IF NOT EXISTS idx_cloud_exec_status ON cloud_executions(status);
 
+CREATE TABLE IF NOT EXISTS cloud_execution_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    execution_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    item_key TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    dwell_ms INTEGER NOT NULL,
+    likeable INTEGER NOT NULL,
+    liked INTEGER NOT NULL,
+    skipped_reason TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_exec_item_seq
+    ON cloud_execution_items(execution_id, seq);
+
 CREATE TABLE IF NOT EXISTS cloud_schedules (
     id TEXT PRIMARY KEY,
     space_id TEXT NOT NULL REFERENCES cloud_spaces(id) ON DELETE CASCADE,
@@ -935,12 +951,94 @@ async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> b
     return await surface.page.screenshot(type="jpeg", quality=70, full_page=full_page, timeout=5000)
 
 
-def _finish(path: Path, execution_id: str, status: str, error: str = "", items: int = 0, likes: int = 0) -> None:
+ITEM_TEXT_LIMIT = 200
+
+
+def record_execution_item(path: Path, execution_id: str, row: dict[str, Any]) -> None:
+    """Store one watched item the moment its outcome is known.
+
+    Rows are written one at a time rather than batched at the end of a run, so a
+    run that is stopped, cancelled or crashes still keeps everything it already
+    watched.  ``text`` is clipped here, which makes this the one place that
+    guarantees the column width.
+    """
+    liked = 1 if row.get("liked") else 0
+    reason = "" if liked else str(row.get("skipped_reason") or "")
     with connect(path) as conn:
+        conn.execute(
+            "INSERT INTO cloud_execution_items "
+            "(execution_id, seq, item_key, author, text, dwell_ms, likeable, liked, skipped_reason) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                execution_id,
+                int(row.get("seq") or 0),
+                str(row.get("item_key") or "")[:500],
+                str(row.get("author") or "")[:120],
+                str(row.get("text") or "")[:ITEM_TEXT_LIMIT],
+                max(0, int(row.get("dwell_ms") or 0)),
+                1 if row.get("likeable") else 0,
+                liked,
+                reason or None,
+            ),
+        )
+
+
+def list_execution_items(path: Path, execution_id: str) -> list[dict[str, Any]]:
+    """Every watched item of one run, in the order it was watched."""
+    with connect(path) as conn:
+        rows = conn.execute(
+            "SELECT seq, author, text, dwell_ms, likeable, liked, skipped_reason "
+            "FROM cloud_execution_items WHERE execution_id=? ORDER BY seq",
+            (execution_id,),
+        ).fetchall()
+    return [
+        {
+            "seq": int(row["seq"]),
+            "author": row["author"] or "",
+            "text": row["text"] or "",
+            "dwell_ms": int(row["dwell_ms"]),
+            "likeable": bool(row["likeable"]),
+            "liked": bool(row["liked"]),
+            "skipped_reason": row["skipped_reason"],
+        }
+        for row in rows
+    ]
+
+
+def execution_item_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Watched / liked / average dwell / missed, all counted from the rows."""
+    watched = len(items)
+    dwell = sum(int(item["dwell_ms"]) for item in items)
+    return {
+        "watched": watched,
+        "liked": sum(1 for item in items if item["liked"]),
+        "avg_dwell_ms": int(round(dwell / watched)) if watched else 0,
+        "missed": sum(1 for item in items if item["likeable"] and not item["liked"]),
+    }
+
+
+def _execution_item_counts(conn: Any, execution_id: str) -> tuple[int, int]:
+    row = conn.execute(
+        "SELECT COUNT(*) AS watched, COALESCE(SUM(liked), 0) AS liked "
+        "FROM cloud_execution_items WHERE execution_id=?",
+        (execution_id,),
+    ).fetchone()
+    return int(row["watched"]), int(row["liked"])
+
+
+def _finish(path: Path, execution_id: str, status: str, error: str = "") -> None:
+    """Close a run and count what it did straight from ``cloud_execution_items``.
+
+    The rows are the truth: ``items_done`` is how many were recorded and
+    ``likes_done`` how many of those carry ``liked=1``, so the columns can never
+    drift from the table.  Counting happens in the same connection as the update.
+    """
+    with connect(path) as conn:
+        watched, liked = _execution_item_counts(conn, execution_id)
         conn.execute(
             "UPDATE cloud_executions SET status=?, finished_at=?, items_done=?, likes_done=?, error=? "
             "WHERE id=? AND status IN ('queued', 'running')",
-            (status, utc_now(), items, likes, error, execution_id),
+            (status, utc_now(), watched, liked, error, execution_id),
         )
 
 
@@ -978,7 +1076,7 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
         return get_execution(path, execution_id)["status"]
 
     space_id = execution["space_id"]
-    status, error, items, likes = "failed", "Execution interrupted", 0, 0
+    status, error = "failed", "Execution interrupted"
     owned_surface = None
     try:
         script = WarmingScript.build(execution["script_id"], execution["params"])
@@ -999,8 +1097,9 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
             result = await cloud_execution.drive(
                 script, surface, deadline=time.monotonic() + script.max_duration_seconds,
                 rng=rng or random.Random(),
+                record=lambda row: record_execution_item(path, execution_id, row),
             )
-        status, error, items, likes = result.status, result.error, result.items, result.likes
+        status, error = result.status, result.error
     except asyncio.CancelledError:
         status, error = "stopped", ""
         raise
@@ -1014,7 +1113,7 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
                     if LIVE.get(space_id) is owned_surface and space_id not in _MANUAL:
                         await _close_space(path, space_id)
         finally:
-            _finish(path, execution_id, status, error, items, likes)
+            _finish(path, execution_id, status, error)
     return status
 
 

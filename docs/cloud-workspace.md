@@ -145,6 +145,55 @@ listeners:
 
 证据（SG-02，2026-12-10）：3 条 / 400 秒 / 停留 60–75 秒 → `items_done=3`、`likes_done=2`；同一工作区 5 条 / 360 秒 / 8–20 秒停留 → `items_done=5`、`likes_done=0`。差别只在有没有走到动作栏。
 
+## 9.2 每次 run 的逐条记录
+
+一次养号 run 的「看了什么、为什么没赞」存在 `cloud_execution_items`，一次浏览一行，**看一条写一条**（`drive()` 的 `record` 回调），所以 run 被停止、取消或中途失败时，已经看过的行仍然在库里。
+
+| 列 | 类型 | 含义 |
+| --- | --- | --- |
+| `id` | INTEGER PK | 自增主键 |
+| `execution_id` | TEXT | 对应的 `cloud_executions.id` |
+| `seq` | INTEGER | 本次 run 内的序号，从 1 开始 |
+| `item_key` | TEXT | 信息流条目的稳定 key（去重用） |
+| `author` | TEXT | 作者 handle，缺失时取显示名 |
+| `text` | TEXT | 文案，截断到 200 字 |
+| `dwell_ms` | INTEGER | 实际停留毫秒 |
+| `likeable` | INTEGER | 动作栏是否就绪（0/1） |
+| `liked` | INTEGER | 是否确认点赞（0/1） |
+| `skipped_reason` | TEXT | 未点赞原因；`liked=1` 时为 NULL |
+
+索引 `idx_cloud_exec_item_seq` 建在 `(execution_id, seq)` 上（唯一）。
+
+`skipped_reason` 只有这 7 个取值，按 `drive()` 的判断顺序：
+
+| 取值 | 含义 |
+| --- | --- |
+| `not_likeable` | 动作栏没挂载（骨架屏、广告、LIVE 卡片） |
+| `max_likes_reached` | 已达本次 `maxLikes` 上限（`maxLikes=0` 时每条都是它） |
+| `already_liked` | 控件已经是已赞状态，或读不到可赞状态 |
+| `not_allowlisted` | `likeContentTypes` 不覆盖该条目类型 |
+| `excluded` | 命中 `excludedKeywords` 被排除 |
+| `dice_miss` | 点赞概率没过 |
+| `not_confirmed` | 点击了但没确认成功，或控件点不动；自动播放跳走也算这一条 |
+
+**行是唯一事实源**：`cloud_executions.items_done` / `likes_done` 在 `_finish` 时按行数写（`items_done = COUNT(*)`，`likes_done = SUM(liked)`），不另设计数列；平均停留和未命中数在读取时从行算。
+
+接口 `GET /api/cloud-spaces/{space_id}/rpa/executions/{execution_id}` 在原有字段上多两项，列表接口不带：
+
+```json
+{
+  "items": [
+    {"seq": 1, "author": "@roaster", "text": "coffee tasting", "dwell_ms": 18400,
+     "likeable": true, "liked": true, "skipped_reason": null},
+    {"seq": 2, "author": "@other", "text": "bread baking", "dwell_ms": 9100,
+     "likeable": true, "liked": false, "skipped_reason": "dice_miss"}
+  ],
+  "stats": {"watched": 2, "liked": 1, "avg_dwell_ms": 13750, "missed": 1}
+}
+```
+
+`watched` 是行数，`missed` 是 `likeable=1` 且 `liked=0` 的行数。历史卡片直接用 `items_done` / `likes_done` 显示「浏览 N 条 · 点赞 M 个」，详情弹窗展开逐条明细。
+
 ## 10. 分阶段
 
 | 阶段 | 内容 | 验收 | 风险 |
