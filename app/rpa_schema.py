@@ -57,6 +57,30 @@ def defaults(script_id: str) -> dict[str, Any]:
     return _fill({}, input_schema(script_id))
 
 
+# Our farming pacing, not the vendor's demo numbers. Kept out of the preset so
+# the preset stays a faithful mirror of the vendor schema; the Cloud form and
+# any submission that omits a field start from these instead.
+CLOUD_DEFAULTS: dict[str, dict[str, Any]] = {
+    "tiktok-web-warmup": {
+        "maxDurationSeconds": 900,
+        "maxVideos": 15,
+        "maxLikes": 3,
+        "watchDurationSeconds": {"min": 8, "max": 28},
+        "targetLikeProbabilityPercent": 30,
+        "nonTargetLikeProbabilityPercent": 6,
+        "transitionTimeoutSeconds": 45,
+        "maxConsecutiveLoadFailures": 3,
+    },
+}
+
+
+def cloud_defaults(script_id: str) -> dict[str, Any]:
+    """The defaults an operator sees in the Cloud form: vendor schema + our pacing."""
+    merged = defaults(script_id)
+    merged.update(CLOUD_DEFAULTS.get(script_id, {}))
+    return merged
+
+
 def validate(script_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return the payload with defaults filled in, or raise ``SchemaError``."""
     if payload is not None and not isinstance(payload, dict):
@@ -66,7 +90,8 @@ def validate(script_id: str, payload: dict[str, Any] | None = None) -> dict[str,
 
 def validate_cloud_input(script_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Apply the Cloud form's cross-field checks on new submissions."""
-    params = validate(script_id, payload)
+    params = {**cloud_defaults(script_id), **(payload or {})}
+    params = validate(script_id, params)
     range_key = "watchDurationSeconds" if "feed" in params else "dwellDurationSeconds"
     item_key = "maxVideos" if "feed" in params else "maxItems"
     dwell = params[range_key]

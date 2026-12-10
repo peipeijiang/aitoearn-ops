@@ -181,7 +181,7 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
     const railNodes = [...document.querySelectorAll('[data-e2e="like-icon"], [data-key-interaction="action_like"]')];
     // Some layouts keep the rail mounted but collapsed until hover, so presence
     // is enough to allow a like attempt; the click itself still hit-tests.
-    const railControl = all('[data-e2e="like-icon"], [data-key-interaction="action_like"]').find(displayed) ||
+    const railFallback = all('[data-e2e="like-icon"], [data-key-interaction="action_like"]').find(displayed) ||
         railNodes.find(displayed) || railNodes[0];
     const playable = media === 'video' || media === 'reel'
         ? video?.readyState >= 2 && video.videoWidth > 0
@@ -211,6 +211,9 @@ _FEED_DOM = r"""({kind, roots, operation, expected, verification, loginWall}) =>
         }
         return el;
     };
+    // Older layouts (and the smoke fixture) mark the button with an aria-label
+    // instead of a data-e2e hook; a single visible Like button is the rail.
+    const railControl = railFallback || controls[0] || null;
     const railButton = railControl ? pressable(railControl) : null;
     const button = controls.length === 1 ? controls[0]
         : controls.length === 0 && railLikes.length === 1 ? pressable(railLikes[0])
@@ -396,6 +399,27 @@ async def _dwell(feed: FeedPage, item: Item, until: float) -> tuple[Item | None,
         await asyncio.sleep(min(_POLL_SECONDS, remaining))
 
 
+async def _prime_actions(feed: FeedPage, budget: float) -> float | None:
+    """Linger on the first video until the action rail hydrates.
+
+    On a cold start through a residential exit the like control mounts about a
+    minute in. A session whose every dwell is 8-28s would never reach it, so
+    every like decision would be "this item cannot be liked". Waiting once, on
+    the first video, is what makes a human-paced session able to like at all.
+    Matching what the rail needs is cheaper than stretching every watch.
+    """
+    started = time.monotonic()
+    while time.monotonic() - started < budget:
+        try:
+            current = await feed.read()
+        except BrowserError:
+            return None
+        if current and current.likeable:
+            return time.monotonic() - started
+        await asyncio.sleep(_POLL_SECONDS)
+    return None
+
+
 def _sample_dwell(rng: random.Random, low: float, high: float) -> float:
     """Pick a watch time the way a person scrolls: mostly short, rarely long."""
     span = max(0.0, high - low)
@@ -480,6 +504,13 @@ async def drive(
             if not opened:
                 await feed.open()
                 opened = True
+                # Only worth priming when the session is long enough to spend a
+                # minute on the first video; short proofs would starve instead.
+                remaining = deadline - time.monotonic()
+                if script.max_likes and remaining > 120:
+                    primed = await _prime_actions(feed, min(70.0, first_budget, remaining - 60))
+                    logger.info("action rail ready after %s",
+                                "never" if primed is None else f"{primed:.1f}s")
             if consecutive_failures:
                 current = await feed.read()
                 if current and (not current.ready or current.key in seen):

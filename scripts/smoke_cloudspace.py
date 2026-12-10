@@ -56,10 +56,14 @@ def feed_html(kind: str, cards: list[Card], *, extra: str = "") -> str:
             label = "Unlike" if card.reaction == "liked" else "Like"
             pressed = str(card.reaction == "liked").lower()
             confirm = str(card.confirm).lower()
-            reaction = f'<button aria-label="{label}" aria-pressed="{pressed}" data-confirm="{confirm}">{label}</button>'
+            reaction = (f'<button aria-label="{label}" aria-pressed="{pressed}" data-e2e="like-icon" '
+                        f'data-confirm="{confirm}">{label}</button>')
+        permalink = (f'<a href="/@{card.author.lower()}/video/{card.id}">open</a>' if kind == "tiktok"
+                     else f'<a href="/permalink/{card.id}">open</a>')
         articles.append(f'''
         <article id="{card.id}" {attributes}>
             {author}
+            {permalink}
             <p {caption}>{escape(card.text)} <a href="/{tag_path}/{card.tag}">#{escape(card.tag)}</a></p>
             {media}
             {reaction}

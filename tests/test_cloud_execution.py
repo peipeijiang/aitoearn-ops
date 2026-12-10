@@ -188,3 +188,31 @@ def test_dwell_sampling_stays_in_range_and_keeps_a_long_tail():
     long = sum(value > 16.4 for value in values) / len(values)
     assert 0.58 < short < 0.72, short
     assert 0.03 < long < 0.14, long
+
+
+def test_prime_actions_waits_only_until_the_rail_mounts():
+    from app.cloud_execution import _prime_actions
+
+    class Feed:
+        def __init__(self, mounts_at):
+            self.reads = 0
+            self.mounts_at = mounts_at
+
+        async def read(self):
+            self.reads += 1
+            return type("Item", (), {"likeable": self.reads >= self.mounts_at})()
+
+    feed = Feed(mounts_at=3)
+    waited = asyncio.run(_prime_actions(feed, 3.0))
+    assert feed.reads == 3
+    assert 0 <= waited < 3.0
+
+
+def test_prime_actions_gives_up_instead_of_wedging_the_run():
+    from app.cloud_execution import _prime_actions
+
+    class Feed:
+        async def read(self):
+            return type("Item", (), {"likeable": False})()
+
+    assert asyncio.run(_prime_actions(Feed(), 0.2)) is None

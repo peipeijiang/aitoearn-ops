@@ -1,0 +1,189 @@
+<!doctype html>
+<!-- PROTOTYPE — throwaway. Answers one question: which tiktok-web-warmup params
+     describe a realistic session, given that the like control only mounts ~55s in?
+     Not wired to the app, no persistence. Delete when the presets land in docs. -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>PROTOTYPE · 养号参数模拟</title>
+<style>
+  :root { --ink:#1c1b19; --mut:#6b675e; --line:#e3ded2; --bg:#faf8f3; --acc:#2f6b4f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"PingFang SC",sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:18px 22px 10px; border-bottom:1px solid var(--line); }
+  header h1 { margin:0 0 4px; font-size:17px; }
+  header p { margin:0; color:var(--mut); font-size:12.5px; }
+  main { display:grid; grid-template-columns: 320px 1fr; gap:18px; padding:18px 22px 40px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .panel h2 { margin:0 0 10px; font-size:13px; letter-spacing:.04em; text-transform:uppercase; color:var(--mut); }
+  label.row { display:grid; grid-template-columns: 1fr 92px; gap:8px; align-items:center; margin:7px 0; font-size:13px; }
+  input[type=number] { width:100%; padding:5px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { font:inherit; padding:7px 12px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button:hover { border-color:#b9b2a2; }
+  .presets { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .presets button { font-size:12.5px; padding:5px 10px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); font-size:12.5px; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--mut); font-weight:500; }
+  .note { font-size:12px; color:var(--mut); margin:10px 0 0; }
+  .bad { color:#a33b2a; }
+  .good { color:var(--acc); }
+  details { margin-top:12px; }
+  summary { cursor:pointer; color:var(--mut); font-size:12.5px; }
+  pre { background:#f4f1e9; border-radius:8px; padding:10px; overflow:auto; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>养号参数模拟（PROTOTYPE）</h1>
+  <p>只回答一件事：在「点赞控件约 55 秒才挂载、动作栏出现前无法点赞」这个实测前提下，哪组参数才撑得起一次像人的会话。</p>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>参数</h2>
+    <div class="presets">
+      <button data-preset="current">现状</button>
+      <button data-preset="session">现实会话</button>
+      <button data-preset="deep">深度养号</button>
+    </div>
+    <label class="row">maxDurationSeconds <input id="duration" type="number" value="180" min="30" step="30" /></label>
+    <label class="row">maxVideos <input id="maxvideos" type="number" value="20" min="1" /></label>
+    <label class="row">maxLikes <input id="maxlikes" type="number" value="5" min="0" /></label>
+    <div class="pair">
+      <label class="row">停留 min <input id="wmin" type="number" value="8" min="1" /></label>
+      <label class="row">停留 max <input id="wmax" type="number" value="20" min="1" /></label>
+    </div>
+    <div class="pair">
+      <label class="row">目标赞 % <input id="ptarget" type="number" value="35" min="0" max="100" /></label>
+      <label class="row">非目标 % <input id="pnon" type="number" value="5" min="0" max="100" /></label>
+    </div>
+    <label class="row">transitionTimeout <input id="timeout" type="number" value="20" min="5" /></label>
+    <label class="row">maxConsecutiveFailures <input id="fails" type="number" value="2" min="1" /></label>
+    <label class="row">点赞挂载 ~秒 <input id="mount" type="number" value="55" min="0" step="5" /></label>
+    <p><button class="primary" id="run">跑 500 次会话</button></p>
+    <p class="note">挂载延迟按 ±12s 抖动；每次切换视频 1.5–4s 渲染开销；每条 6% 概率加载失败，失败消耗一个 transitionTimeout，连续失败达上限即整轮失败。</p>
+    <details><summary>当前参数 JSON</summary><pre id="json"></pre></details>
+  </section>
+
+  <section class="panel">
+    <h2>结果（500 次会话）</h2>
+    <table>
+      <thead><tr><th>指标</th><th>均值</th><th>P10</th><th>P90</th></tr></thead>
+      <tbody id="stats"></tbody>
+    </table>
+    <p class="note" id="verdict"></p>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function readParams() {
+  return {
+    maxDurationSeconds: +$("duration").value,
+    maxVideos: +$("maxvideos").value,
+    maxLikes: +$("maxlikes").value,
+    watchMin: +$("wmin").value,
+    watchMax: +$("wmax").value,
+    pTarget: +$("ptarget").value / 100,
+    pNon: +$("pnon").value / 100,
+    transitionTimeoutSeconds: +$("timeout").value,
+    maxConsecutiveLoadFailures: +$("fails").value,
+    likeMountSeconds: +$("mount").value,
+    targeted: false,          // no targetRules in the JSON under test -> every item is non-target
+  };
+}
+
+function session(p) {
+  let t = 0, items = 0, likes = 0, fails = 0, aborted = false, sawBar = 0;
+  const mount = Math.max(0, p.likeMountSeconds + rnd(-12, 12));
+  while (t < p.maxDurationSeconds && items < p.maxVideos) {
+    if (Math.random() < 0.06) {
+      fails += 1;
+      t += p.transitionTimeoutSeconds;
+      if (fails >= p.maxConsecutiveLoadFailures) { aborted = true; break; }
+      continue;
+    }
+    fails = 0;
+    const watch = rnd(p.watchMin, p.watchMax);
+    t += watch + rnd(1.5, 4);
+    items += 1;
+    if (watch >= mount) {
+      sawBar += 1;
+      const prob = p.targeted ? p.pTarget : p.pNon;
+      if (likes < p.maxLikes && Math.random() < prob) likes += 1;
+    }
+  }
+  return { t, items, likes, aborted, sawBar };
+}
+
+function pct(xs, q) {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+}
+const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+function run() {
+  const p = readParams();
+  const rows = Array.from({ length: 500 }, () => session(p));
+  const secs = rows.map((r) => r.t), items = rows.map((r) => r.items), likes = rows.map((r) => r.likes);
+  const aborts = rows.filter((r) => r.aborted).length;
+  const zeroLikes = rows.filter((r) => r.likes === 0).length;
+  const capHit = rows.filter((r) => r.items >= p.maxVideos && r.t < p.maxDurationSeconds).length;
+  const rowsOut = [
+    ["会话时长（秒）", avg(secs), pct(secs, .1), pct(secs, .9)],
+    ["浏览条数", avg(items), pct(items, .1), pct(items, .9)],
+    ["点赞数", avg(likes), pct(likes, .1), pct(likes, .9)],
+  ];
+  const fmt = (v) => (v >= 100 ? Math.round(v) : v.toFixed(1));
+  $("stats").innerHTML = rowsOut.map(([k, a, lo, hi]) =>
+    `<tr><td>${k}</td><td>${fmt(a)}</td><td>${fmt(lo)}</td><td>${fmt(hi)}</td></tr>`).join("");
+
+  const zeroShare = (zeroLikes / rows.length * 100).toFixed(0);
+  const verdict = [];
+  verdict.push(zeroLikes === rows.length
+    ? `<span class="bad">500 次会话一次赞都没点上</span>：每条停留都短于点赞控件挂载时间（约 ${p.likeMountSeconds}s），循环根本走不到能点赞的窗口。`
+    : `零赞会话占 ${zeroShare}%。`);
+  verdict.push(capHit > rows.length * 0.5
+    ? `maxVideos=${p.maxVideos} 从不生效（时长先到），它只是个装饰。`
+    : `maxVideos=${p.maxVideos} 在 ${(capHit / rows.length * 100).toFixed(0)}% 的会话里先到，说明条数才是这组的真实上限。`);
+  if (p.pTarget !== p.pNon && !p.targeted)
+    verdict.push(`targetRules 为空，所有内容都按非目标计，${(p.pTarget * 100).toFixed(0)}% 那个设置在这份 JSON 里永远用不到。`);
+  if (aborts) verdict.push(`${(aborts / rows.length * 100).toFixed(0)}% 的会话被连续加载失败打断。`);
+  $("verdict").innerHTML = verdict.join(" ");
+  $("json").textContent = JSON.stringify({
+    feed: "for-you",
+    maxDurationSeconds: p.maxDurationSeconds,
+    maxVideos: p.maxVideos,
+    maxLikes: p.maxLikes,
+    watchDurationSeconds: { min: p.watchMin, max: p.watchMax },
+    targetRules: [],
+    excludedKeywords: [],
+    targetLikeProbabilityPercent: Math.round(p.pTarget * 100),
+    nonTargetLikeProbabilityPercent: Math.round(p.pNon * 100),
+    transitionTimeoutSeconds: p.transitionTimeoutSeconds,
+    maxConsecutiveLoadFailures: p.maxConsecutiveLoadFailures,
+  }, null, 2);
+  return { secs: avg(secs), items: avg(items), likes: avg(likes), zeroLikes, aborts, capHit, n: rows.length };
+}
+
+const PRESETS = {
+  current: { duration: 180, maxvideos: 20, maxlikes: 5, wmin: 8, wmax: 20, ptarget: 35, pnon: 5, timeout: 20, fails: 2 },
+  session: { duration: 900, maxvideos: 12, maxlikes: 3, wmin: 45, wmax: 95, ptarget: 25, pnon: 6, timeout: 35, fails: 3 },
+  deep:    { duration: 1800, maxvideos: 25, maxlikes: 5, wmin: 60, wmax: 150, ptarget: 18, pnon: 4, timeout: 40, fails: 3 },
+};
+document.querySelectorAll("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+  Object.entries(PRESETS[b.dataset.preset]).forEach(([k, v]) => { $(k).value = v; });
+  run();
+}));
+$("run").addEventListener("click", run);
+run();
+window.__sim = { run, session, readParams, PRESETS };
+</script>
+</body>
+</html>

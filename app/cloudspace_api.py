@@ -130,7 +130,7 @@ def list_scripts() -> dict[str, Any]:
     return {"scripts": [{
         "script_id": script_id, "version": record.get("version", ""), "name": record.get("name", ""),
         "description": record.get("description", ""), "platform": platform_of(script_id), "runnable": runnable(script_id),
-        "defaults": rpa_schema.defaults(script_id), "input_schema": record.get("inputSchema", {}),
+        "defaults": rpa_schema.cloud_defaults(script_id), "input_schema": record.get("inputSchema", {}),
     } for script_id, record in rpa_schema.scripts().items()]}
 
 

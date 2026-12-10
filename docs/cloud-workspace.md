@@ -135,6 +135,16 @@ listeners:
 5. 未登录工作区跑 `tiktok-web-warmup` 返回 `needs_login` 而不是 `failed`。
 6. 批量 5 条 → 5 个 completed、5 个 `login_state=ok` 的工作区。
 
+## 9.1 养号节奏与首屏动作栏
+
+`tiktok-web-warmup` 的默认节奏按「像人一样刷」定：`maxVideos=15`、`maxDurationSeconds=900`、单条停留 `watchDurationSeconds={min:8,max:28}`、`maxLikes=3`、目标视频点赞率 30%、非目标 6%、`transitionTimeoutSeconds=45`。
+
+原因是实测出来的，不是拍脑袋：冷启动经住宅出口时，TikTok 的右侧动作栏（点赞/评论/收藏）约在 **55 秒**后才挂载，8–28 秒的停留永远走不到它，于是每条都判 `likeable=False`，`likes_done` 恒为 0。
+
+现在 `drive()` 在第一条视频上做一次预热：`_prime_actions()` 轮询 `feed.read()`，直到 `item.likeable` 为真才继续，预算 `min(70s, 首条预算, 剩余-60s)`，并且只在剩余时间 > 120 秒时启用（短时验证不会被预热拖死）。日志里会出现 `action rail ready after 58.3s`。
+
+证据（SG-02，2026-12-10）：3 条 / 400 秒 / 停留 60–75 秒 → `items_done=3`、`likes_done=2`；同一工作区 5 条 / 360 秒 / 8–20 秒停留 → `items_done=5`、`likes_done=0`。差别只在有没有走到动作栏。
+
 ## 10. 分阶段
 
 | 阶段 | 内容 | 验收 | 风险 |

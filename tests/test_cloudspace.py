@@ -148,7 +148,11 @@ def test_api_scripts_mirror_the_vendor_contract(api):
     assert ids == ["tiktok-web-warmup", "facebook-web-home-warmup", "facebook-web-reels-warmup"]
     tiktok = scripts[0]
     assert tiktok["runnable"] is True
-    assert tiktok["defaults"]["maxDurationSeconds"] == 180
+    # The form starts from our farming pacing, not the vendor's demo numbers...
+    assert tiktok["defaults"]["maxDurationSeconds"] == 900
+    assert tiktok["defaults"]["watchDurationSeconds"] == {"min": 8, "max": 28}
+    # ...while the schema it renders still mirrors the vendor field for field.
+    assert tiktok["input_schema"]["properties"]["maxDurationSeconds"]["default"] == 180
     assert "maxVideos" in tiktok["input_schema"]["properties"]
 
 
