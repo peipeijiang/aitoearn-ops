@@ -211,7 +211,7 @@ def run(page, fixture: Fixture, output: Path) -> None:
     expect(confirm).to_be_hidden()
     expect(duration).to_have_value('45')
     expect(settings.locator('#workspace-error')).to_contain_text('模拟启动失败')
-    expect(settings.locator('#workspace-error')).to_be_visible()
+    expect(settings.locator('#workspace-error')).to_be_in_viewport(ratio=1)
     page.screenshot(path=output / '05-restart-failure.png')
 
     settings.get_by_role('button', name='保存并重启', exact=True).click()
