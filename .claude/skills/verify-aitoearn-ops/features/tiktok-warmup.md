@@ -42,6 +42,7 @@ terminal. The helper `scripts/verify_tiktok_warmup.py` does this and writes
 |---|---|---|---|---|
 | 2026-12-10 13:56Z | SG-02 `ws_8d15602c88d8a207` | videos 5, 360s, likes 2, default watch | `succeeded`, `items_done=5`, `likes_done=0` (53s) | `.claude/artifacts/verify/20261210-135602/` |
 | 2026-12-10 13:58Z | SG-02 | videos 3, 400s, likes 2, watch 60–75s, like% 100 | `succeeded`, `items_done=3`, `likes_done=2` (194s) | `.claude/artifacts/verify/20261210-135852/` |
+| 2026-12-10 15:54Z | SG-02 `ws_8d15602c88d8a207` | videos 8, 600s, likes 3, default watch | `succeeded`, `items_done=8`, `likes_done=0`, `stats.missed=8`, avg dwell 12.9s | `.claude/artifacts/verify/20261210-155424/` |
 | 2026-12-10 14:34Z | SG-02 | videos 8, 600s, likes 3, **cloud defaults** (watch 8–28s, like% 30/6) | `succeeded`, `items_done=8`, `likes_done=1` (185s) | `.claude/artifacts/verify/20261210-143458/` |
 
 The third row is the shipped pacing end to end: the run primed the rail once
