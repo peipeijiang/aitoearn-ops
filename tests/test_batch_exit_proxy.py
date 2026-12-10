@@ -98,13 +98,15 @@ def test_batch_row_carries_exit_relay_and_protocol(batch):
     assert second["relay"]["server"] == "http://172.18.0.10:7890"
     assert network_summary({**second, "type": "external"}) == {
         "exit": "198.51.100.9:1080", "relay": "自定义中转", "relay_mode": "custom",
-        "exit_kind": "external", "exit_label": "198.51.100.9:1080"}
+        "exit_kind": "external", "exit_label": "198.51.100.9:1080",
+        "exit_server": "socks5://198.51.100.9:1080", "relay_server": "http://172.18.0.10:7890",
+        "relay_host": "172.18.0.10"}
 
     saved = main._credential_vault().get(items[1]["item"]["id"])
     assert saved["explicit_proxy"]["relay"]["server"] == "http://172.18.0.10:7890"
 
 
-def test_batch_row_without_relay_uses_the_default(batch):
+def test_batch_row_without_relay_has_no_configured_relay(batch):
     response = batch.post(BATCH_URL, json={"entries": [
         {"login": "sg3@example.com", "password": "P3!", "exit": "203.166.135.206:443:u:pw"},
     ]})
@@ -113,8 +115,9 @@ def test_batch_row_without_relay_uses_the_default(batch):
     proxy = main.retryable_auto_credentials[task_id]["explicit_proxy"]
     assert proxy["scheme"] == "socks5" and "relay" not in proxy
     assert network_summary({**proxy, "type": "external"}) == {
-        "exit": "203.166.135.206:443", "relay": "默认 · SG-Relay", "relay_mode": "default",
-        "exit_kind": "external", "exit_label": "203.166.135.206:443"}
+        "exit": "203.166.135.206:443", "relay": "未配置中转", "relay_mode": "none",
+        "exit_kind": "external", "exit_label": "203.166.135.206:443",
+        "exit_server": "socks5://203.166.135.206:443"}
 
 
 def test_bad_exit_row_reports_its_index_and_keeps_neighbours(batch):

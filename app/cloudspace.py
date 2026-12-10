@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -27,10 +29,11 @@ import sqlite3
 import tempfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import time
+from collections import OrderedDict
 from weakref import WeakValueDictionary
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 from app import cloud_browser, cloud_execution
 from app.cloud_network import browser_proxy, has_external_relay, is_batch_route, network_summary
@@ -260,30 +263,38 @@ def update_space(path: Path, space_id: str, changes: dict[str, Any]) -> dict[str
     with connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = _editable_space(conn, space_id)
-        updated = {**current, **changes}
-        if updated["platform"] != current["platform"]:
-            if conn.execute("SELECT 1 FROM cloud_schedules WHERE space_id=? LIMIT 1", (space_id,)).fetchone():
-                raise RuntimeError("Remove this workspace's schedules before changing platform")
-            if "home_url" not in changes:
-                updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
-        pin = updated.get("pin") or current.get("pin")
-        if (updated["proxy"] or {}).get("type") == "pinned":
-            pin = updated["proxy"]
-        conn.execute(
-            "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, pin_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
-            (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}),
-             json.dumps(pin or {}, ensure_ascii=False), json.dumps(updated["viewport"]),
-             updated["home_url"], updated["timeout_seconds"], space_id),
-        )
-    updated["network"] = network_summary(updated["proxy"])
+        _write_space_settings(conn, current, _prepare_space_settings(conn, current, changes))
+    return get_space(path, space_id)  # type: ignore[return-value]
+
+
+def _prepare_space_settings(conn: Any, current: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+    space_id = current["id"]
+    updated = {**current, **changes}
+    if updated["platform"] != current["platform"]:
+        if conn.execute("SELECT 1 FROM cloud_schedules WHERE space_id=? LIMIT 1", (space_id,)).fetchone():
+            raise RuntimeError("Remove this workspace's schedules before changing platform")
+        if "home_url" not in changes:
+            updated["home_url"] = "https://www.facebook.com" if updated["platform"] == "facebook" else "https://www.tiktok.com/foryou"
     return updated
+
+
+def _write_space_settings(conn: Any, current: dict[str, Any], updated: dict[str, Any]) -> None:
+    conn.execute(
+        "UPDATE cloud_spaces SET name=?, platform=?, proxy_json=?, viewport_json=?, home_url=?, timeout_seconds=? WHERE id=?",
+        (updated["name"], updated["platform"], json.dumps(updated["proxy"] or {}),
+         json.dumps(updated["viewport"]),
+         updated["home_url"], updated["timeout_seconds"], updated["id"]),
+    )
+    if current["proxy"] != updated["proxy"]:
+        conn.execute("UPDATE cloud_spaces SET egress_json=? WHERE id=?", ("", updated["id"]))
 
 
 def _editable_space(conn: Any, space_id: str) -> dict[str, Any]:
     row = _row(conn.execute("SELECT * FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,)).fetchone())
     if row is None:
         raise KeyError(space_id)
-    if row["status"] not in ("stopped", "failed") or _has_live_execution(conn, space_id):
+    if (row["status"] not in ("stopped", "failed") or space_id in LIVE
+            or _has_live_execution(conn, space_id)):
         raise RuntimeError("Stop the workspace and its execution first")
     return row
 
@@ -778,54 +789,60 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         space = get_space(path, space_id)
         if space is None:
             raise KeyError(space_id)
-        if space_id in LIVE:
-            if cloud_browser.session_state(space_id) is None:
-                raise RuntimeError("Browser session is closing. Try again shortly.")
-            if manual:
-                _MANUAL.add(space_id)
-            return {"space_id": space_id, "status": "running", "reused": True}
-        set_space_status(path, space_id, "starting")
-        surface = None
-        pinned_proxy = None
-        from app import cloud_container
+        return await _start_locked(path, data_dir, space, headless=headless, manual=manual)
 
-        containerised = cloud_container.enabled()
-        try:
-            surface = await _open_surface(space, data_dir, headless=headless, manual=manual)
-            asyncio.create_task(_remember_egress(path, space_id))
-            if not containerised:
-                pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
-                if pinned_proxy is not None:
-                    _PINNED_PROXIES[space_id] = pinned_proxy
-            await asyncio.wait_for(surface.open_session(), timeout=120 if containerised else 90)
-            LIVE[space_id] = surface
-            cloud_browser.opened(space, surface, lambda: stop_space(path, space_id),
-                                 automation_busy=lambda: has_live_execution(path, space_id))
-            set_space_status(path, space_id, "running")
-        except (Exception, asyncio.CancelledError) as exc:
-            LIVE.pop(space_id, None)
-            await cloud_browser.closed(space_id)
-            if surface is not None:
-                with contextlib.suppress(Exception):
-                    await surface.close()
-            await _close_pinned_proxy(space_id)
-            if isinstance(exc, asyncio.CancelledError):
-                set_space_status(path, space_id, "stopped")
-                raise
-            if isinstance(exc, ProxyRouteError):
-                set_space_status(path, space_id, "failed", error=str(exc))
-                raise
-            if isinstance(pinned_proxy, (PinnedRoute, cloud_browser.PinnedRoute)):
-                message = "Browser did not start with this node. Test the node or select another one."
-                set_space_status(path, space_id, "failed", error=message)
-                raise ProxyRouteError("proxy_browser_failed", message) from None
-            message = "Browser did not start. Check the workspace network and retry."
-            set_space_status(path, space_id, "failed", error=message)
-            logging.getLogger(__name__).warning("Cloud workspace %s startup failed (%s)", space_id, type(exc).__name__)
-            raise RuntimeError(message) from None
+
+async def _start_locked(path: Path, data_dir: Path, space: dict[str, Any], *, headless: bool = True,
+                        manual: bool = True) -> dict[str, Any]:
+    space_id = space["id"]
+    if space_id in LIVE:
+        if cloud_browser.session_state(space_id) is None:
+            raise RuntimeError("Browser session is closing. Try again shortly.")
         if manual:
             _MANUAL.add(space_id)
-        return {"space_id": space_id, "status": "running", "reused": False}
+        return {"space_id": space_id, "status": "running", "reused": True}
+    set_space_status(path, space_id, "starting")
+    surface = None
+    pinned_proxy = None
+    from app import cloud_container
+
+    containerised = cloud_container.enabled()
+    try:
+        surface = await _open_surface(space, data_dir, headless=headless, manual=manual)
+        if not containerised:
+            pinned_proxy = await cloud_browser.attach_pinned_proxy(space, surface)
+            if pinned_proxy is not None:
+                _PINNED_PROXIES[space_id] = pinned_proxy
+        await asyncio.wait_for(surface.open_session(), timeout=120 if containerised else 90)
+        LIVE[space_id] = surface
+        cloud_browser.opened(space, surface, lambda: stop_space(path, space_id, expected_surface=surface),
+                             automation_busy=lambda: has_live_execution(path, space_id))
+        set_space_status(path, space_id, "running")
+        asyncio.create_task(_remember_egress(path, space_id, surface))
+    except (Exception, asyncio.CancelledError) as exc:
+        LIVE.pop(space_id, None)
+        await cloud_browser.closed(space_id)
+        if surface is not None:
+            with contextlib.suppress(Exception):
+                await surface.close()
+        await _close_pinned_proxy(space_id)
+        if isinstance(exc, asyncio.CancelledError):
+            set_space_status(path, space_id, "stopped")
+            raise
+        if isinstance(exc, ProxyRouteError):
+            set_space_status(path, space_id, "failed", error=str(exc))
+            raise
+        if isinstance(pinned_proxy, (PinnedRoute, cloud_browser.PinnedRoute)):
+            message = "Browser did not start with this node. Test the node or select another one."
+            set_space_status(path, space_id, "failed", error=message)
+            raise ProxyRouteError("proxy_browser_failed", message) from None
+        message = "Browser did not start. Check the workspace network and retry."
+        set_space_status(path, space_id, "failed", error=message)
+        logging.getLogger(__name__).warning("Cloud workspace %s startup failed (%s)", space_id, type(exc).__name__)
+        raise RuntimeError(message) from None
+    if manual:
+        _MANUAL.add(space_id)
+    return {"space_id": space_id, "status": "running", "reused": False}
 
 
 async def _close_pinned_proxy(space_id: str) -> None:
@@ -835,44 +852,127 @@ async def _close_pinned_proxy(space_id: str) -> None:
 
 
 async def _close_space(path: Path, space_id: str) -> None:
-    await cloud_browser.closed(space_id)
-    caster = CASTERS.pop(space_id, None)
-    if caster is not None:
-        await caster.stop()
-    _MANUAL.discard(space_id)
-    surface = LIVE.pop(space_id, None)
+    from app import cloud_container
+
     set_space_status(path, space_id, "stopping")
     try:
-        if surface is not None:
-            await surface.close()
-    finally:
+        await cloud_browser.closed(space_id)
+        caster = CASTERS.get(space_id)
+        if caster is not None:
+            await caster.stop()
+            CASTERS.pop(space_id, None)
+        surface = LIVE.get(space_id)
         try:
-            await _close_pinned_proxy(space_id)
+            if surface is not None:
+                await surface.close()
         finally:
-            from app import cloud_container
-
+            await _close_pinned_proxy(space_id)
             if cloud_container.enabled():
-                # The container outlives this process only while the workspace is
-                # open; closing the workspace is the operator asking for it to stop.
-                with contextlib.suppress(Exception):
-                    await asyncio.to_thread(cloud_container.down, space_id)
-            set_space_status(path, space_id, "stopped")
+                await asyncio.to_thread(cloud_container.down, space_id)
+    except Exception:
+        set_space_status(path, space_id, "failed", error="Could not stop the workspace. Retry stopping it.")
+        raise
+    LIVE.pop(space_id, None)
+    _MANUAL.discard(space_id)
+    set_space_status(path, space_id, "stopped")
 
 
-async def stop_space(path: Path, space_id: str) -> dict[str, Any]:
-    async with _space_lock(space_id):
-        with connect(path) as conn:
-            ids = [row[0] for row in conn.execute(
-                "SELECT id FROM cloud_executions WHERE space_id=? AND status IN ('queued', 'running')", (space_id,),
-            )]
-        tasks = [_cancel_execution(path, execution_id) for execution_id in ids]
-        await _close_space(path, space_id)
-    for execution_id, task in zip(ids, tasks):
+async def _stop_locked(path: Path, space_id: str, tasks: list[tuple[str, asyncio.Task]]) -> None:
+    with connect(path) as conn:
+        ids = [row[0] for row in conn.execute(
+            "SELECT id FROM cloud_executions WHERE space_id=? AND status IN ('queued', 'running')", (space_id,),
+        )]
+    for execution_id in ids:
+        task = _cancel_execution(path, execution_id)
         if task is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-            _finish(path, execution_id, "stopped")
+            tasks.append((execution_id, task))
+    await _close_space(path, space_id)
+
+
+async def _join_stopped(path: Path, tasks: list[tuple[str, asyncio.Task]]) -> None:
+    # A canceled execution can take the lifecycle lock in its finalizer.
+    for execution_id, task in tasks:
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.shield(task)
+        _finish(path, execution_id, "stopped")
+
+
+async def stop_space(path: Path, space_id: str, *, expected_surface: Any = None) -> dict[str, Any]:
+    tasks = []
+    try:
+        async with _space_lock(space_id):
+            if expected_surface is not None and LIVE.get(space_id) is not expected_surface:
+                return {"space_id": space_id, "status": "unchanged"}
+            await _stop_locked(path, space_id, tasks)
+    finally:
+        await _join_stopped(path, tasks)
     return {"space_id": space_id, "status": "stopped"}
+
+
+class LaunchConflict(RuntimeError):
+    pass
+
+
+_LaunchKey = tuple[Path, str, str]
+_LAUNCHES: dict[_LaunchKey, tuple[bytes, asyncio.Task]] = {}
+_LAUNCHED: OrderedDict[_LaunchKey, tuple[bytes, dict[str, Any]]] = OrderedDict()
+
+
+async def launch_space(path: Path, data_dir: Path, space_id: str, *, action: Literal["start", "restart"],
+                       request_id: str, changes: dict[str, Any],
+                       validate: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    key = (path, space_id, request_id)
+    fingerprint = hashlib.sha256(json.dumps([action, changes], sort_keys=True).encode()).digest()
+    if saved := _LAUNCHED.get(key):
+        if saved[0] != fingerprint:
+            raise LaunchConflict("Request ID was already used for different settings")
+        return saved[1]
+    if pending := _LAUNCHES.get(key):
+        if pending[0] != fingerprint:
+            raise LaunchConflict("Request ID is in use for different settings")
+        return await asyncio.shield(pending[1])
+
+    async def apply() -> dict[str, Any]:
+        tasks = []
+        try:
+            async with _space_lock(space_id):
+                with connect(path) as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    space = _row(conn.execute(
+                        "SELECT * FROM cloud_spaces WHERE id=? AND archived_at IS NULL", (space_id,),
+                    ).fetchone())
+                    if space is None:
+                        raise KeyError(space_id)
+                    active = (space["status"] not in ("stopped", "failed") or space_id in LIVE
+                              or _has_live_execution(conn, space_id))
+                    if action == "start" and active:
+                        raise LaunchConflict("Workspace state changed. Refresh before starting or restarting.")
+                    validated = validate(space)
+                    try:
+                        updated = _prepare_space_settings(conn, space, validated)
+                    except RuntimeError as exc:
+                        raise LaunchConflict(str(exc)) from None
+                if action == "restart":
+                    await _stop_locked(path, space_id, tasks)
+                if validated:
+                    with connect(path) as conn:
+                        _write_space_settings(conn, space, updated)
+                result = await _start_locked(path, data_dir, updated)
+                return {**result, "expires_at": cloud_browser.session_expires_at(space_id)}
+        finally:
+            await _join_stopped(path, tasks)
+
+    def remember(task: asyncio.Task) -> None:
+        _LAUNCHES.pop(key, None)
+        if not task.cancelled() and task.exception() is None:
+            _LAUNCHED[key] = (fingerprint, task.result())
+            if len(_LAUNCHED) > 256:
+                _LAUNCHED.popitem(last=False)
+
+    task = asyncio.create_task(apply())
+    _LAUNCHES[key] = (fingerprint, task)
+    task.add_done_callback(remember)
+    return await asyncio.shield(task)
 
 
 async def dom_diag(space_id: str) -> dict[str, Any]:
@@ -914,7 +1014,9 @@ EGRESS_PROBE = """async () => {
 
 def record_egress(path: Path, space_id: str, ip: str) -> None:
     """Remember the last measured public exit so a card can name it without a probe."""
-    if not ip:
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
         return
     with connect(path) as conn:
         conn.execute("UPDATE cloud_spaces SET egress_json=? WHERE id=?",
@@ -930,18 +1032,34 @@ async def egress_ip(space_id: str, *, timeout: float = 20.0) -> dict[str, Any]:
         ip = await asyncio.wait_for(surface.page.evaluate(EGRESS_PROBE), timeout=timeout)
     except Exception as exc:  # a blocked egress is an answer, not a crash
         return {"ip": "", "error": f"{type(exc).__name__}: {exc}"[:300]}
-    return {"ip": str(ip or "").strip(), "error": ""}
-
-
-async def _remember_egress(path: Path, space_id: str, *, delay: float = 3.0) -> None:
-    """Measure once the browser is up; a blocked probe leaves the old value alone."""
     try:
-        await asyncio.sleep(delay)
-        measured = await egress_ip(space_id, timeout=15.0)
-        if measured.get("ip"):
-            record_egress(path, space_id, str(measured["ip"]))
-    except Exception:
+        return {"ip": str(ipaddress.ip_address(str(ip).strip())), "error": ""}
+    except ValueError:
+        return {"ip": "", "error": "The egress probe did not return an IP address."}
+
+
+async def _remember_egress(path: Path, space_id: str, surface: Any, *, delay: float = 3.0) -> None:
+    await asyncio.sleep(delay)
+    if LIVE.get(space_id) is not surface:
         return
+    try:
+        await measure_egress(path, space_id, timeout=15.0)
+    except Exception:
+        logging.getLogger(__name__).warning("Cloud workspace %s egress measurement failed", space_id)
+
+
+async def measure_egress(path: Path, space_id: str, *, timeout: float = 20.0) -> dict[str, Any]:
+    surface = LIVE.get(space_id)
+    if surface is None or cloud_browser.session_expires_at(space_id) is None:
+        return {"ip": "", "error": "No ready workspace session to measure."}
+    result = await egress_ip(space_id, timeout=timeout)
+    if LIVE.get(space_id) is not surface or cloud_browser.session_expires_at(space_id) is None:
+        return {"ip": "", "error": "The workspace session changed before the measurement completed."}
+    if result["ip"]:
+        record_egress(path, space_id, result["ip"])
+    else:
+        result["error"] = "Could not measure this browser's egress IP."
+    return result
 
 
 async def screenshot(path: Path, space_id: str, *, full_page: bool = False) -> bytes:

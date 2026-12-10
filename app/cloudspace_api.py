@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import AliasChoices, BaseModel, Field
 from playwright.async_api import Error as BrowserError
@@ -35,6 +35,7 @@ def _paths() -> tuple[Path, Path]:
 def _public(space: dict[str, Any]) -> dict[str, Any]:
     """Workspace payload plus the live session state of its saved profile."""
     data = public_workspace(space)
+    data["expires_at"] = cloud_browser.session_expires_at(space["id"])
     data["login"] = cloudspace.login_state(_paths()[1], space["id"], space["platform"])
     return data
 
@@ -78,6 +79,12 @@ def _changes(body: SpaceIn, previous: dict[str, Any] | None = None) -> dict[str,
         except ValueError:
             raise HTTPException(400, "Invalid or unavailable workspace proxy. Check the network settings.") from None
     return changes
+
+
+class LaunchIn(BaseModel, extra="forbid"):
+    action: Literal["start", "restart"]
+    request_id: str = Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
+    changes: SpaceIn
 
 
 class ExecutionIn(BaseModel):
@@ -242,25 +249,27 @@ def get_workspace(space_id: str) -> dict[str, Any]:
 
 
 @router.patch("/{space_id}")
-def update_workspace(space_id: str, body: SpaceIn) -> dict[str, Any]:
-    previous = _space_or_404(space_id)
-    changes = _changes(body, previous)
-    try:
-        return _public(cloudspace.update_space(_paths()[0], space_id, changes))
-    except KeyError:
-        raise HTTPException(404, "workspace not found") from None
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from None
+async def update_workspace(space_id: str, body: SpaceIn) -> dict[str, Any]:
+    async with cloudspace._space_lock(space_id):
+        previous = _space_or_404(space_id)
+        changes = _changes(body, previous)
+        try:
+            return _public(cloudspace.update_space(_paths()[0], space_id, changes))
+        except KeyError:
+            raise HTTPException(404, "workspace not found") from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
 
 
 @router.delete("/{space_id}")
-def delete_workspace(space_id: str) -> dict[str, str]:
-    try:
-        cloudspace.archive_space(_paths()[0], space_id)
-    except KeyError:
-        raise HTTPException(404, "workspace not found") from None
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from None
+async def delete_workspace(space_id: str) -> dict[str, str]:
+    async with cloudspace._space_lock(space_id):
+        try:
+            cloudspace.archive_space(_paths()[0], space_id)
+        except KeyError:
+            raise HTTPException(404, "workspace not found") from None
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from None
     return {"deleted": space_id}
 
 
@@ -275,6 +284,31 @@ async def start_workspace(space_id: str) -> dict[str, Any]:
         raise _route_error(exc) from None
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from None
+
+
+@router.post("/{space_id}/launch")
+async def launch_workspace(space_id: str, request: Request) -> dict[str, Any]:
+    try:
+        body = LaunchIn.model_validate(await request.json())
+    except ValueError:
+        raise HTTPException(422, "Invalid workspace launch request") from None
+    path, data_dir = _paths()
+    try:
+        return await cloudspace.launch_space(
+            path, data_dir, space_id, action=body.action, request_id=body.request_id,
+            changes=body.changes.model_dump(exclude_unset=True),
+            validate=lambda current: _changes(body.changes, current),
+        )
+    except KeyError:
+        raise HTTPException(404, "workspace not found") from None
+    except cloudspace.LaunchConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ProxyRouteError as exc:
+        raise _route_error(exc) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(502, "Could not launch the workspace. Refresh its state and retry.") from None
 
 
 @router.post("/{space_id}/stop")
@@ -363,18 +397,10 @@ async def dom_probe(space_id: str) -> dict[str, Any]:
 
 @router.get("/{space_id}/egress")
 async def egress(space_id: str) -> dict[str, Any]:
-    space = _space_or_404(space_id)
+    _space_or_404(space_id)
     if space_id not in cloudspace.LIVE:
         raise HTTPException(status_code=409, detail="workspace is not running")
-    result = await cloudspace.egress_ip(space_id)
-    if result.get("ip"):
-        db_path, _ = _paths()
-        cloudspace.record_egress(db_path, space_id, str(result["ip"]))
-        result["network"] = (cloudspace.get_space(db_path, space_id) or {}).get("network") or {}
-    network = space.get("network") or {}
-    result["expected"] = str(network.get("exit") or "")
-    result["relay"] = str(network.get("relay") or "")
-    return result
+    return await cloudspace.measure_egress(_paths()[0], space_id)
 
 
 @router.get("/{space_id}/screenshot")
