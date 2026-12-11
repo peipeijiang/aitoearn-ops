@@ -12,7 +12,15 @@ def verify(output):
     if output:
         output.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        # Reuse the same browser pick as the app: the bundled build is not always
+        # installed, and a real Chrome is what the deployed workspace drives.
+        launch: dict = {}
+        for binary in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                       "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable"):
+            if Path(binary).exists():
+                launch = {"channel": "chrome", "args": ["--no-sandbox"]}
+                break
+        browser = playwright.chromium.launch(**launch)
         options = {"viewport": {"width": 1504, "height": 1024}}
         if output:
             options["record_video_dir"] = str(output)
