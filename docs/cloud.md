@@ -178,3 +178,24 @@ Ops 已切换到 `aitoearn-ops:cloud-5d3c382`。镜像 ID 为 `sha256:3c3a9e3a38
 几何校验：设计稿与实现同 1440 宽对比，`h1`、`.tiles`、`.tile` 完全一致；`.card` 高度差 ≤3px（tags/actions 行高）；卡片 x 差异来自数据排序（Facebook 工作区排首位），不是样式。
 
 数据口径：`/api/cloud-spaces/stats` 的 `rows[].exit` 是运行出口，若为内部中转地址（如 `aitoearn-auth-proxy:7901`）在界面上显示为 `系统代理`，真实出口 IP 需看运行期探测。
+
+## 交付验收（2026-12-11，main `6e0d4de`）
+
+一条命令跑完整个交付面（本机，不碰生产数据）：
+
+```bash
+python3 scripts/accept_cloud_management.py
+```
+
+它起一个临时 uvicorn（`OPS_DATA_DIR` 临时目录、Basic 认证、`OPS_WARMING_ENABLED=0`），建三个工作区（外部代理 / 直连 / Facebook），用真实 Chrome 走 `launch → 会话 → 到期 → stop`，再用 SQLite 种三条执行记录覆盖三种统计来源（`items` / `legacy` / `empty`），最后在浏览器里断言列表与详情一致、密码不回显，并截图 + 录像。
+
+最近一次结果：`ok: true`，`3/1 source=items avg=11900ms`、`5/2 source=legacy`、`0/0 source=empty`，`page_errors: []`、`failed_requests: []`。证据在 `docs/evidence/cloud-management/`（`01-cards.png`、`02-records.png`、`03-detail.png`、`04-settings.png`、`*.webm`、`summary.json`）。
+
+另外两项：
+
+- `python3 devtools/cloud-workspace-lab/verify.py` — 离线工作台四条 PASS（布局、筛选、只读标签、时长校验、重载；取消/部分失败/到期/刷新/重置；向导与合计；1142px / 390px 响应式，零脚本错误或外部请求）。
+- `python3 -m pytest tests -q` — `382 passed, 21 skipped`。
+
+发布：镜像 `sha256:52867ff282ebb78167d4b98d201e077f88d43a1f9d6e3003bd623f04f222e155`；回滚点 `aitoearn-ops:rollback-20261211`（上一版 `sha256:b61567ec…`）。
+
+新增缺陷修复：`app/browser_channel.py` 在 macOS/Windows 工作站找不到 Chrome → 回退到无 H.264 解码器的 Playwright bundled Chromium，工作区启动必失败；`exitText()` 引用已删除的 `relayText`，外部代理行不显示中转。

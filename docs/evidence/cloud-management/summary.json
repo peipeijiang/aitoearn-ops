@@ -1,0 +1,44 @@
+{
+  "evidence": "/private/tmp/aitoearn-cloud-verify/.scratch/cloud-management/acceptance-20261211-142341",
+  "lifecycle": {
+    "expires_in_seconds": 300,
+    "status_after_stop": "stopped",
+    "expires_at_after_stop": null
+  },
+  "reporting": {
+    "items": {
+      "items_done": 3,
+      "likes_done": 1,
+      "source": "items",
+      "avg_dwell_ms": 11900
+    },
+    "legacy": {
+      "items_done": 5,
+      "likes_done": 2,
+      "source": "legacy",
+      "avg_dwell_ms": null
+    },
+    "empty": {
+      "items_done": 0,
+      "likes_done": 0,
+      "source": "empty",
+      "avg_dwell_ms": null
+    }
+  },
+  "spaces": [
+    "ws_5db149b5837a542f",
+    "ws_ccb54607a8511a6a",
+    "ws_f79c1245d0e8978b"
+  ],
+  "browser": {
+    "screenshots": {
+      "records": "02-records.png",
+      "detail": "03-detail.png",
+      "settings": "04-settings.png"
+    },
+    "video": "/private/tmp/aitoearn-cloud-verify/.scratch/cloud-management/acceptance-20261211-142341/b427e31869813ab13fbe345bed5c8d1b.webm",
+    "page_errors": [],
+    "failed_requests": []
+  },
+  "ok": true
+}
