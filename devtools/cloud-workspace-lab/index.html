@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云工作区 · 离线界面测试</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-head">
+      <div>
+        <div class="crumb">Cloud Workspace Lab / Offline</div>
+        <h1>云工作区</h1>
+        <p>合成会话、工作区配置与本地界面测试</p>
+      </div>
+      <div class="header-actions">
+        <span class="environment"><i></i> 离线模拟环境</span>
+        <button id="reset" class="quiet">重置示例</button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="云工作区">
+      <button data-tab="browser" aria-selected="true">浏览器管理</button>
+      <button data-tab="tasks" aria-selected="false">
+        批量维护测试 <span id="batch-count" class="count">1</span>
+      </button>
+    </nav>
+
+    <section id="browser">
+      <div class="metrics" id="metrics"></div>
+      <div class="section-head">
+        <div>
+          <h2>浏览器工作区 <span class="muted" id="space-count"></span></h2>
+          <p>选择工作区后，可集中查看会话配置与模拟操作结果。</p>
+        </div>
+        <button class="primary" id="start-from-browser">＋ 新建维护测试</button>
+      </div>
+      <div class="toolbar">
+        <label class="search">
+          <span>⌕</span>
+          <input id="search" type="search" placeholder="搜索名称或示例账号" aria-label="搜索工作区">
+        </label>
+        <select id="state-filter" aria-label="运行状态">
+          <option value="">全部运行状态</option>
+          <option value="running">运行中</option>
+          <option value="stopped">已停止</option>
+          <option value="starting">启动中</option>
+          <option value="failed">失败</option>
+        </select>
+        <span class="grow"></span>
+        <div class="seg" aria-label="显示方式">
+          <button data-view="card" aria-pressed="true">▦ 卡片</button>
+          <button data-view="list" aria-pressed="false">☰ 列表</button>
+        </div>
+      </div>
+      <div class="selection">
+        <label><input type="checkbox" id="select-all"> 全选当前结果</label>
+        <strong id="selected-count">已选 0 项</strong>
+        <button data-action="start">模拟启动</button>
+        <button data-action="stop">模拟停止</button>
+        <button data-action="restart">模拟重启</button>
+        <button data-action="duration">设置时长</button>
+        <button id="clear" class="quiet">清空选择</button>
+      </div>
+      <div id="spaces" class="cards"></div>
+    </section>
+
+    <section id="tasks" hidden>
+      <div class="section-head">
+        <div>
+          <h2>批次执行记录</h2>
+          <p>本地页面健康检查与界面测试</p>
+        </div>
+        <button class="primary" id="new-batch">＋ 新建批量维护测试</button>
+      </div>
+      <div id="batches" class="batch-layout"></div>
+    </section>
+  </main>
+
+  <dialog id="modal">
+    <div id="modal-content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
