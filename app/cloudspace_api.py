@@ -397,9 +397,9 @@ async def live_stream(space_id: str, session_id: str = "", page_id: str = "") ->
                              media_type="multipart/x-mixed-replace; boundary=frame")
 
 
-def _execution_or_404(space_id: str, execution_id: str) -> dict[str, Any]:
+def _execution_or_404(space_id: str, execution_id: str, *, include_items: bool = False) -> dict[str, Any]:
     _space_or_404(space_id)
-    row = cloudspace.get_execution(_paths()[0], execution_id)
+    row = cloudspace.get_execution(_paths()[0], execution_id, include_items=include_items)
     if row is None or row["space_id"] != space_id:
         raise HTTPException(404, "execution not found")
     return row
@@ -429,14 +429,8 @@ def list_space_executions(space_id: str, page: int = Query(1, ge=1), pageSize: i
 
 @router.get("/{space_id}/rpa/executions/{execution_id}")
 def execution_detail(space_id: str, execution_id: str) -> dict[str, Any]:
-    """One run plus what it actually watched, row by row.
-
-    ``items`` and ``stats`` both come from ``cloud_execution_items``; the list
-    endpoints stay lean and never load them.
-    """
-    execution = _execution_or_404(space_id, execution_id)
-    items = cloudspace.list_execution_items(_paths()[0], execution_id)
-    return {**execution, "items": items, "stats": cloudspace.execution_item_stats(items)}
+    """One snapshot of the execution report and its stored items."""
+    return _execution_or_404(space_id, execution_id, include_items=True)
 
 
 @router.post("/{space_id}/rpa/executions/{execution_id}/stop")

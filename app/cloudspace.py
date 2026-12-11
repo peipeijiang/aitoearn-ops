@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS cloud_execution_items (
     dwell_ms INTEGER NOT NULL,
     likeable INTEGER NOT NULL,
     liked INTEGER NOT NULL,
-    skipped_reason TEXT
+    skipped_reason TEXT,
+    recorded_at TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cloud_exec_item_seq
@@ -128,6 +129,7 @@ def init_cloud_schema(path: Path) -> None:
             ("cloud_spaces", "egress_json", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_spaces", "pin_json", "TEXT NOT NULL DEFAULT ''"),
             ("cloud_executions", "schedule_id", "TEXT"),
+            ("cloud_execution_items", "recorded_at", "TEXT"),
             ("cloud_schedules", "timezone", "TEXT NOT NULL DEFAULT 'UTC'"),
             ("cloud_schedules", "name", "TEXT NOT NULL DEFAULT ''"),
         ):
@@ -339,25 +341,70 @@ def _require_script_platform(conn: Any, space_id: str, script_id: str) -> None:
         raise ValueError("This script requires a workspace for the same platform")
 
 
-def get_execution(path: Path, execution_id: str) -> dict[str, Any] | None:
+# The persisted item rows are the source for reporting, including active runs.
+_EXECUTION_REPORT = """
+SELECT e.*,
+    (SELECT COUNT(*) FROM cloud_execution_items i WHERE i.execution_id=e.id) AS report_count,
+    (SELECT COALESCE(SUM(i.liked), 0) FROM cloud_execution_items i WHERE i.execution_id=e.id) AS report_likes,
+    (SELECT AVG(i.dwell_ms) FROM cloud_execution_items i WHERE i.execution_id=e.id) AS report_dwell,
+    (SELECT COUNT(*) FROM cloud_execution_items i WHERE i.execution_id=e.id AND i.likeable=1 AND i.liked=0) AS report_missed,
+    (SELECT MAX(i.recorded_at) FROM cloud_execution_items i WHERE i.execution_id=e.id) AS report_updated_at
+FROM cloud_executions e
+"""
+
+
+def _execution_report(row: Any) -> dict[str, Any] | None:
+    data = _row(row)
+    if data is None:
+        return None
+    count = data.pop("report_count")
+    likes = data.pop("report_likes")
+    dwell = data.pop("report_dwell")
+    missed = data.pop("report_missed")
+    updated_at = data.pop("report_updated_at")
+    if count:
+        source = "items"
+        data["items_done"], data["likes_done"] = count, likes
+    elif data["items_done"] or data["likes_done"]:
+        source = "legacy"
+    else:
+        source = "empty"
+    data["stats"] = {
+        "watched": data["items_done"],
+        "liked": data["likes_done"],
+        "avg_dwell_ms": int(round(dwell)) if dwell is not None else None,
+        "missed": missed if count else None,
+        "source": source,
+        "updated_at": updated_at,
+    }
+    return data
+
+
+def get_execution(path: Path, execution_id: str, *, include_items: bool = False) -> dict[str, Any] | None:
     with connect(path) as conn:
-        return _row(conn.execute("SELECT * FROM cloud_executions WHERE id = ?", (execution_id,)).fetchone())
+        # Both SELECTs in a detail response must see the same snapshot.
+        conn.execute("BEGIN")
+        report = _execution_report(conn.execute(_EXECUTION_REPORT + " WHERE e.id=?", (execution_id,)).fetchone())
+        if report is not None and include_items:
+            report["items"] = _list_execution_items(conn, execution_id)
+        return report
 
 
 def list_executions(path: Path, *, space_id: str | None = None, page: int = 1, page_size: int = 20, status: str = "") -> dict[str, Any]:
     filters = [("space_id", space_id), ("status", status)]
-    clauses = [f"{column} = ?" for column, value in filters if value]
+    clauses = [f"e.{column} = ?" for column, value in filters if value]
     args = [value for _, value in filters if value]
-    where = "WHERE " + " AND ".join(clauses) if clauses else ""
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
     offset = max(0, (page - 1) * page_size)
     with connect(path) as conn:
-        total = conn.execute(f"SELECT COUNT(*) FROM cloud_executions {where}", args).fetchone()[0]
+        conn.execute("BEGIN")
+        total = conn.execute(f"SELECT COUNT(*) FROM cloud_executions e{where}", args).fetchone()[0]
         rows = conn.execute(
-            f"SELECT * FROM cloud_executions {where} ORDER BY scheduled_at DESC LIMIT ? OFFSET ?",
+            _EXECUTION_REPORT + where + " ORDER BY e.scheduled_at DESC, e.id DESC LIMIT ? OFFSET ?",
             (*args, page_size, offset),
         ).fetchall()
     return {"total": int(total), "page": page, "pageSize": page_size,
-            "items": [item for row in rows if (item := _row(row)) is not None]}
+            "items": [_execution_report(row) for row in rows]}
 
 
 def has_live_execution(path: Path, space_id: str) -> bool:
@@ -967,8 +1014,9 @@ def record_execution_item(path: Path, execution_id: str, row: dict[str, Any]) ->
     with connect(path) as conn:
         conn.execute(
             "INSERT INTO cloud_execution_items "
-            "(execution_id, seq, item_key, author, text, dwell_ms, likeable, liked, skipped_reason) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "(execution_id, seq, item_key, author, text, dwell_ms, likeable, liked, skipped_reason, recorded_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(execution_id, seq) DO NOTHING",
             (
                 execution_id,
                 int(row.get("seq") or 0),
@@ -979,6 +1027,7 @@ def record_execution_item(path: Path, execution_id: str, row: dict[str, Any]) ->
                 1 if row.get("likeable") else 0,
                 liked,
                 reason or None,
+                utc_now(),
             ),
         )
 
@@ -986,11 +1035,15 @@ def record_execution_item(path: Path, execution_id: str, row: dict[str, Any]) ->
 def list_execution_items(path: Path, execution_id: str) -> list[dict[str, Any]]:
     """Every watched item of one run, in the order it was watched."""
     with connect(path) as conn:
-        rows = conn.execute(
-            "SELECT seq, author, text, dwell_ms, likeable, liked, skipped_reason "
-            "FROM cloud_execution_items WHERE execution_id=? ORDER BY seq",
-            (execution_id,),
-        ).fetchall()
+        return _list_execution_items(conn, execution_id)
+
+
+def _list_execution_items(conn: Any, execution_id: str) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        "SELECT seq, author, text, dwell_ms, likeable, liked, skipped_reason, recorded_at "
+        "FROM cloud_execution_items WHERE execution_id=? ORDER BY seq",
+        (execution_id,),
+    ).fetchall()
     return [
         {
             "seq": int(row["seq"]),
@@ -1000,21 +1053,10 @@ def list_execution_items(path: Path, execution_id: str) -> list[dict[str, Any]]:
             "likeable": bool(row["likeable"]),
             "liked": bool(row["liked"]),
             "skipped_reason": row["skipped_reason"],
+            "recorded_at": row["recorded_at"],
         }
         for row in rows
     ]
-
-
-def execution_item_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
-    """Watched / liked / average dwell / missed, all counted from the rows."""
-    watched = len(items)
-    dwell = sum(int(item["dwell_ms"]) for item in items)
-    return {
-        "watched": watched,
-        "liked": sum(1 for item in items if item["liked"]),
-        "avg_dwell_ms": int(round(dwell / watched)) if watched else 0,
-        "missed": sum(1 for item in items if item["likeable"] and not item["liked"]),
-    }
 
 
 def _execution_item_counts(conn: Any, execution_id: str) -> tuple[int, int]:
