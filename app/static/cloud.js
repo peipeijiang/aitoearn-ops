@@ -1,4 +1,4 @@
-window.__cloudBuild = "20261210a";
+window.__cloudBuild = "20261211b";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -1932,7 +1932,8 @@ async function runScript(event) {
 
 let historyRequest = 0;
 let busyRequest = 0;
-let executionDialogId = null;
+let executionDialog = null;
+let executionDetailRequest = null;
 
 async function refreshHistory() {
   const request = ++busyRequest;
@@ -1968,6 +1969,43 @@ async function loadHistory() {
   }
 }
 
+function dwellLabel(value) {
+  return Number.isFinite(value) && value >= 0 ? (value / 1000).toFixed(1) + " s" : "—";
+}
+
+function elapsedLabel(row) {
+  const start = Date.parse(row.started_at);
+  const end = row.finished_at ? Date.parse(row.finished_at) : row.status === "running" ? Date.now() : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return "—";
+  const seconds = Math.floor((end - start) / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return (hours ? hours + " 小时 " : "") + (minutes ? minutes + " 分 " : "") + seconds % 60 + " 秒";
+}
+
+function executionStats(row) {
+  const stats = row.stats;
+  const source = stats?.source;
+  const legacy = source === "legacy";
+  const recorded = source === "items" || source === "empty";
+  const prefix = legacy ? "历史" : "已记录";
+  const counts = [
+    prefix + "浏览 " + (recorded || legacy ? stats.watched + " 条" : "—"),
+    prefix + "点赞 " + (recorded || legacy ? stats.liked + " 个" : "—"),
+  ];
+  const note = source === "items" ? "来源：存储记录 · 平台未独立核验"
+    : legacy ? "来源：历史汇总 · 未核验，无逐条明细"
+    : source === "empty" ? "无记录 · 尚无已存储事件，平台未核验" : "待同步 · 暂无统计";
+  const last = dateLabel(stats?.updated_at);
+  const lastLabel = last !== "—" ? last : activeExecution(row) ? "待同步" : "无记录";
+  return '<div class="execution-report"><p class="chips record-counts">' + counts.map((count) => '<span class="chip">' + escapeHtml(count) + '</span>').join("") + '</p>' +
+    '<p class="execution-source">' + note + '</p>' +
+    '<dl class="execution-metrics"><dt>平均停留</dt><dd>' + dwellLabel(stats?.avg_dwell_ms) + '</dd>' +
+    '<dt>可点赞未命中</dt><dd>' + (recorded && stats.missed != null ? escapeHtml(stats.missed) : "—") + '</dd>' +
+    '<dt>执行耗时</dt><dd data-execution-elapsed>' + elapsedLabel(row) + '</dd>' +
+    '<dt>最后记录</dt><dd>' + escapeHtml(lastLabel) + '</dd></dl></div>';
+}
+
 function renderHistory() {
   const { items, page, total } = state.history;
   const status = $("#history-filter").value;
@@ -1980,11 +2018,13 @@ function renderHistory() {
     host.replaceChildren(...visible.map((row) => {
       const card = document.createElement("article");
       card.className = "record";
-      // Counts are the snapshot _finish wrote from the stored rows, so the card
-      // needs nothing beyond the list response.
-      const watched = Number(row.items_done) || 0;
-      const liked = Number(row.likes_done) || 0;
-      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(scriptName(row.script_id)) + '</strong>' + pill(row.status) + '</div><p class="muted">' + escapeHtml([row.trigger === "schedule" ? "排程" : "手动", dateLabel(row.started_at || row.scheduled_at || row.created_at)].join(" · ")) + '</p><p class="chips record-counts"><span class="chip">浏览 ' + watched + ' 条</span><span class="chip">点赞 ' + liked + ' 个</span></p>';
+      card.innerHTML = '<div class="record-top"><strong>' + escapeHtml(scriptName(row.script_id)) + '</strong>' + pill(row.status) + '</div><p class="muted">' + escapeHtml([row.trigger === "schedule" ? "排程" : "手动", dateLabel(row.started_at || row.scheduled_at || row.created_at)].join(" · ")) + '</p>' + executionStats(row);
+      if (row.error) {
+        const error = document.createElement("p");
+        error.className = "execution-error";
+        error.textContent = "错误：" + row.error;
+        card.append(error);
+      }
       const open = button("查看详情", () => showExecution(row.id));
       open.dataset.execution = row.id;
       card.append(open);
@@ -1993,6 +2033,10 @@ function renderHistory() {
     if (!visible.length) host.textContent = status ? "没有符合该状态的记录。" : "还没有执行记录。";
     if (focusKey) $$('[data-execution]', host).find((control) => control.dataset.execution === focusKey)?.focus({ preventScroll: true });
   }
+  $$('[data-execution-elapsed]', host).forEach((field, index) => {
+    const elapsed = elapsedLabel(visible[index]);
+    if (field.textContent !== elapsed) field.textContent = elapsed;
+  });
   $("#history-pages").hidden = total <= 20 && page === 1;
   $("#history-page").textContent = "第 " + page + " 页";
   $("#previous-page").disabled = page <= 1;
@@ -2014,23 +2058,15 @@ const itemResults = {
 function appendExecutionItems(host, row) {
   const items = Array.isArray(row.items) ? row.items : [];
   if (!items.length) return;
-  const seconds = (value) => (Number(value) || 0) / 1000;
-  const stats = row.stats || null;
-  const average = stats
-    ? seconds(stats.avg_dwell_ms).toFixed(1)
-    : (items.reduce((sum, item) => sum + seconds(item.dwell_ms), 0) / items.length).toFixed(1);
-  const missed = stats
-    ? Number(stats.missed) || 0
-    : items.filter((item) => item.likeable && !item.liked).length;
-  const line = document.createElement("p");
-  line.className = "execution-stats";
-  line.textContent = "平均停留 " + average + " s · 可点赞未命中 " + missed;
   const wrap = document.createElement("div");
   wrap.className = "execution-table-wrap";
+  wrap.tabIndex = 0;
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-label", "逐条执行记录");
   const table = document.createElement("table");
   table.className = "execution-items";
   const head = document.createElement("tr");
-  for (const label of ["序号", "作者 · 文案", "停留", "结果"]) {
+  for (const label of ["序号", "作者 · 文案", "停留", "记录结果", "记录时间 · 来源"]) {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.textContent = label;
@@ -2043,69 +2079,134 @@ function appendExecutionItems(host, row) {
     seq.className = "seq";
     seq.textContent = String(item.seq ?? "");
     const subject = document.createElement("td");
-    if (item.author) {
-      const author = document.createElement("span");
-      author.className = "author";
-      author.textContent = item.author;
-      subject.append(author);
-    }
+    const author = document.createElement("span");
+    author.className = "author";
+    author.textContent = item.author || "（作者未知）";
+    subject.append(author);
     const text = document.createElement("span");
     text.className = "text";
     text.textContent = item.text || "（无文案）";
     subject.append(text);
     const dwell = document.createElement("td");
     dwell.className = "dwell";
-    dwell.textContent = seconds(item.dwell_ms).toFixed(1) + " s";
+    dwell.textContent = dwellLabel(item.dwell_ms);
     const result = document.createElement("td");
-    const reason = item.liked ? "liked" : String(item.skipped_reason || "");
+    const reason = item.liked ? "liked" : Object.hasOwn(itemResults, item.skipped_reason) ? item.skipped_reason : "not_confirmed";
     result.className = "result";
-    result.dataset.result = reason || "unrecorded";
-    result.textContent = item.liked ? "已点赞" : itemResults[reason] || "未确认";
-    tr.append(seq, subject, dwell, result);
+    result.dataset.result = reason;
+    result.textContent = item.liked ? "已记录点赞" : itemResults[reason];
+    const recorded = document.createElement("td");
+    recorded.className = "recorded";
+    const time = dateLabel(item.recorded_at);
+    recorded.textContent = time === "—" ? "时间无记录" : time;
+    const source = document.createElement("small");
+    source.textContent = "存储记录";
+    recorded.append(source);
+    tr.append(seq, subject, dwell, result, recorded);
     table.append(tr);
   }
   wrap.append(table);
-  host.append(line, wrap);
+  host.append(wrap);
 }
 
-async function showExecution(id) {
-  const dialog = $("#execution-dialog");
-  const host = $("#execution-detail");
-  executionDialogId = id;
-  if (!dialog.open) dialog.showModal();
-  host.textContent = "正在读取执行详情…";
-  try {
-    const row = await api(executionPath(id));
-    if (!dialog.open || id !== executionDialogId) return;
+function renderExecution(view, row) {
+  const { report, stop, refreshError, retry } = view;
+  notice(refreshError);
+  retry.hidden = true;
+  const signature = JSON.stringify([row, scriptName(row.script_id)]);
+  if (view.signature !== signature) {
+    const dialog = $("#execution-dialog");
+    const scrollTop = dialog.scrollTop;
+    const previous = $(".execution-table-wrap", report);
+    const tableScroll = previous && [previous.scrollTop, previous.scrollLeft];
+    const tableFocused = previous && document.activeElement === previous;
     const data = [
       ["脚本", scriptName(row.script_id)], ["状态", statusText[row.status] || row.status], ["触发方式", row.trigger === "schedule" ? "排程" : "手动"],
-      ["执行 ID", row.id ?? id], ["开始时间", dateLabel(row.started_at)], ["完成时间", dateLabel(row.finished_at)],
-      ["浏览数量", row.items_done], ["点赞数量", row.likes_done], ["错误", row.error],
+      ["执行 ID", row.id ?? view.id], ["开始时间", dateLabel(row.started_at)], ["完成时间", dateLabel(row.finished_at)],
+      ["错误", row.error],
     ];
-    host.innerHTML = '<dl class="execution-summary">' + data.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + '</dl>';
-    appendExecutionItems(host, row);
-    for (const [label, value] of [["运行参数", row.params ?? row.input], ["结果", row.result]]) {
+    report.innerHTML = '<dl class="execution-summary">' + data.filter(([, value]) => value != null && value !== "").map(([label, value]) => "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>").join("") + '</dl>' + executionStats(row);
+    appendExecutionItems(report, row);
+    for (const [label, value] of [["运行参数", row.params ?? row.input], ["原始结果", row.result]]) {
       if (value == null) continue;
       const heading = document.createElement("h3");
       heading.textContent = label;
       const json = document.createElement("pre");
       json.textContent = JSON.stringify(value, null, 2);
-      host.append(heading, json);
+      report.append(heading, json);
     }
-    if (activeExecution(row)) {
-      const stopError = document.createElement("p");
-      stopError.className = "form-error";
-      stopError.hidden = true;
-      stopError.setAttribute("role", "alert");
-      const stop = button("停止执行", (control) => withButton(control, stopError, async () => {
-        await api(executionPath(id) + "/stop", "POST");
-        await Promise.all([showExecution(id), refreshPanelStatus()]);
-      }), "danger-button");
-      host.append(stop, stopError);
+    stop.hidden = !activeExecution(row);
+    const table = $(".execution-table-wrap", report);
+    if (table && tableScroll) {
+      [table.scrollTop, table.scrollLeft] = tableScroll;
+      if (tableFocused) table.focus({ preventScroll: true });
     }
-  } catch (error) {
-    if (dialog.open && id === executionDialogId) host.replaceChildren("无法读取执行详情。" + error.message, button("重试", () => showExecution(id)));
+    dialog.scrollTop = scrollTop;
+    view.signature = signature;
+  } else {
+    const elapsed = $("[data-execution-elapsed]", report);
+    const label = elapsedLabel(row);
+    if (elapsed.textContent !== label) elapsed.textContent = label;
   }
+}
+
+function refreshExecutionDetail(force = false) {
+  const view = executionDialog;
+  const dialog = $("#execution-dialog");
+  if (!dialog.open || !view) return;
+  if (executionDetailRequest) {
+    const pending = executionDetailRequest;
+    if (pending.view === view && !force) return pending.promise;
+    if (force && pending.view === view) pending.superseded = true;
+    return pending.promise.then(() => {
+      if (dialog.open && executionDialog === view) return refreshExecutionDetail();
+    });
+  }
+  const request = { view, superseded: false, promise: null };
+  request.promise = (async () => {
+    try {
+      const row = await api(executionPath(view.id));
+      if (dialog.open && executionDialog === view && !request.superseded) renderExecution(view, row);
+    } catch (error) {
+      if (dialog.open && executionDialog === view && !request.superseded) {
+        if (!view.signature) view.report.textContent = "无法读取执行详情。";
+        notice(view.refreshError, "读取详情失败：" + error.message);
+        view.retry.hidden = false;
+      }
+    } finally {
+      executionDetailRequest = null;
+    }
+  })();
+  executionDetailRequest = request;
+  return request.promise;
+}
+
+function showExecution(id) {
+  const dialog = $("#execution-dialog");
+  const host = $("#execution-detail");
+  if (dialog.open && executionDialog?.id === id) return refreshExecutionDetail();
+  const report = document.createElement("div");
+  report.textContent = "正在读取执行详情…";
+  const refreshError = document.createElement("p");
+  refreshError.className = "form-error";
+  refreshError.hidden = true;
+  const retry = button("重试", () => refreshExecutionDetail());
+  retry.hidden = true;
+  const stopError = document.createElement("p");
+  stopError.className = "form-error";
+  stopError.hidden = true;
+  stopError.setAttribute("role", "alert");
+  const stop = button("停止执行", (control) => withButton(control, stopError, async () => {
+    await api(executionPath(id) + "/stop", "POST");
+    await Promise.all([executionDialog === view ? refreshExecutionDetail(true) : undefined, refreshPanelStatus()]);
+  }), "danger-button");
+  stop.hidden = true;
+  const view = { id, report, stop, refreshError, retry, signature: null };
+  executionDialog = view;
+  host.replaceChildren(report, refreshError, retry, stop, stopError);
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+  return refreshExecutionDetail();
 }
 
 function localDateTime(value) {
@@ -2230,9 +2331,13 @@ async function showPane(pane, focus = false) {
 }
 
 function refreshPanelStatus() {
-  if (state.pane !== "records") return refreshHistory();
-  if (state.history.page === 1 && !$("#history-filter").value) return loadHistory();
-  return Promise.all([loadHistory(), refreshHistory()]);
+  const tasks = [refreshExecutionDetail()];
+  if (state.pane !== "records") tasks.push(refreshHistory());
+  else {
+    tasks.push(loadHistory());
+    if (state.history.page !== 1 || $("#history-filter").value) tasks.push(refreshHistory());
+  }
+  return Promise.all(tasks);
 }
 
 function displayDetail() {

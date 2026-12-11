@@ -264,10 +264,14 @@ def test_execution_detail_returns_items_and_stats(api):
     assert detail["items"][0]["skipped_reason"] is None
     assert detail["items"][1]["skipped_reason"] == "dice_miss"
     assert detail["items"][2]["likeable"] is False
-    assert detail["stats"] == {"watched": 3, "liked": 1, "avg_dwell_ms": 2600, "missed": 1}
+    assert detail["stats"] == {
+        "watched": 3, "liked": 1, "avg_dwell_ms": 2600, "missed": 1,
+        "source": "items", "updated_at": detail["items"][-1]["recorded_at"],
+    }
 
     listed = client.get(f"/api/cloud-spaces/{space['id']}/rpa/executions").json()
-    assert "items" not in listed["items"][0] and "stats" not in listed["items"][0]
+    assert "items" not in listed["items"][0]
+    assert listed["items"][0]["stats"] == detail["stats"]
 
 
 def test_finish_counts_rows_instead_of_reported_totals(db):
