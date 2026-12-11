@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.cloud_proxy_routes import (
-    BATCH_ID, PinnedRoute, ProxyRouteError, Route, get_route, node_server, read_routes,
+    BATCH_ID, PinnedRoute, ProxyRouteError, Route, get_route, listener_nodes, read_routes,
 )
 from app.config import settings
 from app.proxy_bridge import parse_proxy_config
@@ -244,49 +245,51 @@ def normalize_proxy(data: dict[str, Any] | None, previous: dict[str, Any] | None
         return {"type": "proxy", "id": ref}
     if kind != "external":
         raise ValueError("Unknown network type")
-    result: dict[str, Any] = _endpoint(data, allow_socks5=False)
     previous = previous or {}
-    if result["server"] == previous.get("server") and data.get("password") is None:
-        if result.get("username") == previous.get("username") and previous.get("password"):
-            result["password"] = previous["password"]
-    relay_raw = data.get("relay")
-    if relay_raw is None or (isinstance(relay_raw, dict) and not str(relay_raw.get("server") or "").strip()):
-        pass
-    elif isinstance(relay_raw, dict):
-        relay = _endpoint(relay_raw, allow_socks5=True)
-        prev_relay = previous.get("relay") if isinstance(previous.get("relay"), dict) else {}
-        if relay["server"] == prev_relay.get("server") and relay_raw.get("password") is None:
-            if relay.get("username") == prev_relay.get("username") and prev_relay.get("password"):
-                relay["password"] = prev_relay["password"]
-        result["relay"] = relay
-    else:
+    if previous.get("type", "external" if previous.get("server") else "none") != "external":
+        previous = {}
+    result = _external_settings(data, previous)
+    prev_relay = previous.get("relay")
+    relay = data.get("relay", prev_relay)
+    if "relay" not in data and isinstance(prev_relay, dict) and prev_relay.get("server"):
+        result["relay"] = prev_relay
+    elif isinstance(relay, dict) and str(relay.get("server") or "").strip():
+        result["relay"] = _external_settings(relay, prev_relay if isinstance(prev_relay, dict) else {})
+    elif relay is not None and not isinstance(relay, dict):
         raise ValueError("Invalid relay proxy configuration")
     return {"type": "external", **result}
 
 
-def _public_endpoint(data: dict[str, Any], *, default_scheme: str = "http") -> dict[str, Any]:
-    raw = str(data.get("server", "") or "")
-    server = ""
-    if raw:
-        try:
-            parsed = urlsplit(raw if "://" in raw else f"{default_scheme}://{raw}")
-            scheme = (parsed.scheme or default_scheme).lower()
-            if scheme == "socks5h":
-                scheme = "socks5"
-            hostport = parsed.netloc.rsplit("@", 1)[-1]
-            server = f"{scheme}://{hostport}" if hostport else ""
-        except ValueError:
-            server = ""
-    username = data.get("username") if isinstance(data.get("username"), str) else ""
-    has_password = bool(data.get("password"))
-    endpoint: dict[str, Any] = {
-        "server": server,
-        "has_auth": bool(username or has_password),
-        "has_password": has_password,
-    }
-    if username:
-        endpoint["username"] = username
+def _external_settings(data: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+    endpoint = _endpoint(data, allow_socks5=True)
+    if endpoint["server"] == _safe_server(previous.get("server")):
+        if "username" not in data and previous.get("username"):
+            endpoint["username"] = previous["username"]
+        if data.get("password") is None and endpoint.get("username") == previous.get("username"):
+            if previous.get("password"):
+                endpoint["password"] = previous["password"]
+        if previous.get("name"):
+            endpoint["name"] = previous["name"]
     return endpoint
+
+
+def _safe_server(server: Any) -> str:
+    raw = str(server or "").strip()
+    host_port = _host_port(raw)
+    if not host_port:
+        return ""
+    scheme = raw.partition("://")[0].lower() if "://" in raw else "http"
+    if scheme == "socks5h":
+        scheme = "socks5"
+    return f"{scheme}://{host_port}" if re.fullmatch(r"[a-z][a-z0-9+.-]*", scheme) else ""
+
+
+def _public_endpoint(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "server": _safe_server(data.get("server")),
+        "has_auth": bool(data.get("username") or data.get("password")),
+        "has_password": bool(data.get("password")),
+    }
 
 
 def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
@@ -303,10 +306,7 @@ def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
                 pass
         network: dict[str, Any] = {"type": kind, "id": ref, "name": name}
     elif kind == "pinned":
-        network = {"type": "pinned", "server": _host_port(data.get("server")), "has_auth": bool(data.get("username"))}
-        relay = data.get("relay")
-        if isinstance(relay, dict):
-            network["relay"] = {"name": str(relay.get("name") or "").strip() or "固定中转", "server": _host_port(relay.get("server"))}
+        network = {"type": "external", "managed": True, **_public_endpoint(data)}
     elif kind == "external":
         network = {"type": kind, **_public_endpoint(data)}
         relay = data.get("relay")
@@ -314,7 +314,7 @@ def public_workspace(space: dict[str, Any]) -> dict[str, Any]:
             network["relay"] = _public_endpoint(relay)
     else:
         network = {"type": "none"}
-    return {key: value for key, value in {**space, "proxy": network}.items() if key not in {"home_url", "archived_at"}}
+    return {key: value for key, value in {**space, "proxy": network}.items() if key not in {"home_url", "archived_at", "egress"}}
 
 
 def browser_proxy(data: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -329,13 +329,6 @@ def browser_proxy(data: dict[str, Any] | None) -> dict[str, Any] | None:
         return _external(config)
     # Rows from the original Ops API already contain Playwright proxy options.
     return {key: data[key] for key in ("server", "username", "password", "bypass") if key in data} or None
-
-
-DEFAULT_RELAY_NAME = "SG-Relay"
-
-
-def _default_relay_name() -> str:
-    return (os.getenv("OPS_CLOUD_DEFAULT_RELAY_NAME", "") or "").strip() or DEFAULT_RELAY_NAME
 
 
 def _host_port(server: Any) -> str:
@@ -355,110 +348,74 @@ def _host_port(server: Any) -> str:
     return f"{host_fmt}:{port}"
 
 
-def _configured_host_port(ref: Any) -> str:
-    if not isinstance(ref, str) or not ref:
-        return ""
-    try:
-        config = _legacy_proxies().get(ref) or {}
-    except ValueError:
-        return ""
-    return _host_port(config.get("server"))
-
-
-def _route_host_port(ref: Any) -> str:
-    """Resolve a batch-login route to `host:port`, credentials stripped."""
-    if not is_batch_route(ref):
-        return ""
-    try:
-        route = get_route(ref)
-    except ProxyRouteError:
-        return ""
-    node = route.nodes[0] if route.nodes else {}
+def _node_endpoint(node: dict[str, Any]) -> str:
     host, port = node.get("server"), node.get("port")
-    if not isinstance(host, str) or not host or not isinstance(port, int):
+    if not isinstance(host, str) or type(port) is not int or not (1 <= port <= 65535):
         return ""
-    host_fmt = f"[{host}]" if ":" in host else host
-    return f"{host_fmt}:{port}"
+    try:
+        address = ipaddress.ip_address(host.strip("[]"))
+        host = f"[{address}]" if address.version == 6 else str(address)
+    except ValueError:
+        if not re.fullmatch(r"[a-zA-Z0-9._-]+", host):
+            return ""
+    return _safe_server(f"{node.get('type', '')}://{host}:{port}")
 
 
-def _is_public_host(host_port: str) -> bool:
-    """True when `host:port` names a routable host we are willing to print."""
-    host = host_port.rsplit(":", 1)[0].strip("[]").strip()
-    if not host or "." not in host:
-        return False
-    if host.startswith(("10.", "127.", "192.168.", "169.254.", "0.")):
-        return False
-    if host.startswith("172."):
-        try:
-            if 16 <= int(host.split(".")[1]) <= 31:
-                return False
-        except (IndexError, ValueError):
-            return False
-    return True
+def _pinned_endpoints(data: dict[str, Any]) -> tuple[str, str, str, str, str]:
+    server = _safe_server(data.get("server"))
+    if server:
+        listener = urlsplit(server)
+        if listener.hostname == "aitoearn-auth-proxy" and listener.port is not None:
+            nodes = listener_nodes(settings.proxy_config_dir, listener.port)
+            if nodes:
+                exit_node, relay_node = nodes
+                exit_server = _node_endpoint(exit_node)
+                if not exit_node.get("dialer-proxy") or exit_node["dialer-proxy"] == "DIRECT":
+                    return exit_node["name"], exit_server, "未配置中转", "", "none"
+                relay_server = _node_endpoint(relay_node) if relay_node else ""
+                if relay_server:
+                    return exit_node["name"], exit_server, relay_node["name"], relay_server, "delegated"
+                return exit_node["name"], exit_server, "中转配置未知", "", "unknown"
+    return "出口配置未知", "", "中转配置未知", "", "unknown"
+
+
+def _system_endpoint(ref: Any) -> str:
+    try:
+        if is_batch_route(ref):
+            route = get_route(ref)
+            return _node_endpoint(route.nodes[0]) if route.nodes else ""
+        return _safe_server((_legacy_proxies().get(ref) or {}).get("server"))
+    except (ProxyRouteError, ValueError):
+        return ""
 
 
 def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Describe a workspace network for its card: where traffic leaves, how it gets there.
-
-    `exit_kind` says which of the four models applies (direct / system / external /
-    pinned) so the page never has to guess from a host string, and `exit_label` is
-    the operator-facing name. A pinned workspace dials an internal bridge; its
-    public exit is only known after a probe, so the label is the pin itself.
-    """
-    data = proxy if isinstance(proxy, dict) else {}
+    data = proxy or {}
     kind = data.get("type", "external" if data.get("server") else "none")
-    if kind == "none" or not data:
-        return {"relay": "直连", "relay_mode": "none", "exit_kind": "direct",
-                "exit_label": "容器直出"}
-    summary: dict[str, Any] = {}
     if kind == "pinned":
-        pin = str((data.get("relay") or {}).get("name") or "").strip()
-        label = pin or "外部代理"
-        summary.update({"relay": _default_relay_name(), "relay_mode": "pinned",
-                        "exit_kind": "pinned", "exit_label": label})
-        # The hop traffic crosses is the shared relay, not the pinned exit node.
-        hop = node_server(settings.proxy_config_dir, _default_relay_name())
-        if hop and _is_public_host(hop):
-            summary["relay_host"] = hop
-        measured = str((egress or {}).get("ip") or "").strip()
-        if measured:
-            # The pin names the chain; the measured address is what the site sees.
-            summary["exit"] = measured
-            summary["egress_at"] = str((egress or {}).get("at") or "")
-        else:
-            server = _host_port(data.get("server"))
-            if server and _is_public_host(server):
-                summary["exit"] = server
-        return summary
-    exit_server = (_route_host_port(data.get("id")) or _configured_host_port(data.get("id"))) \
-        if kind == "proxy" else _host_port(data.get("server"))
-    if exit_server:
-        summary["exit"] = exit_server
-    if kind == "proxy" and data.get("name"):
-        summary["exit_name"] = str(data["name"])
-    relay = data.get("relay")
-    if data.get("relay_mode") == "direct" or (isinstance(relay, dict) and relay.get("mode") == "direct"):
-        summary["relay"] = "直连"
-        summary["relay_mode"] = "direct"
-    elif isinstance(relay, dict) and relay.get("server"):
-        # The bridge address stays private. The operator's own relay host is
-        # what names the hop, so the card says which country traffic crossed.
-        label = str(relay.get("name") or "").strip() or "自定义中转"
-        summary["relay"] = label
-        summary["relay_mode"] = "custom"
-        hop = urlsplit(relay["server"] if "://" in relay["server"] else "http://" + relay["server"]).hostname
-        # An internal bridge hop stays private; only a routable relay is a country.
-        if hop and _is_public_host(hop):
-            summary["relay_host"] = hop
+        exit_label, exit_server, relay_label, relay_server, relay_mode = _pinned_endpoints(data)
     else:
-        summary["relay"] = f"默认 · {_default_relay_name()}"
-        summary["relay_mode"] = "default"
-        hop = node_server(settings.proxy_config_dir, _default_relay_name())
-        if hop and _is_public_host(hop):
-            summary["relay_host"] = hop
-    summary.setdefault("exit_kind", "system" if kind == "proxy" else "external")
-    if "exit_label" not in summary:
-        summary["exit_label"] = summary.get("exit_name") or exit_server or ""
+        relay = data.get("relay") or {}
+        exit_server = _system_endpoint(data.get("id")) if kind == "proxy" else _safe_server(data.get("server"))
+        exit_label = data.get("name") or _host_port(exit_server)
+        relay_server = _safe_server(relay.get("server")) if has_external_relay(data) else ""
+        relay_label = (relay.get("name") or "自定义中转") if relay_server else "未配置中转"
+        relay_mode = "custom" if relay_server else "none"
+    summary = {
+        "exit_kind": {"none": "direct", "proxy": "system"}.get(kind, "external"),
+        "exit_label": exit_label or ("系统代理" if kind == "proxy" else "未配置出口代理"),
+        "relay": relay_label,
+        "relay_mode": relay_mode,
+    }
+    if exit_server:
+        summary.update(exit=_host_port(exit_server), exit_server=exit_server)
+    if relay_server:
+        summary.update(relay_server=relay_server, relay_host=urlsplit(relay_server).hostname)
+    if egress and egress.get("ip"):
+        try:
+            summary["measured_egress"] = {"ip": str(ipaddress.ip_address(egress["ip"])), "at": str(egress.get("at") or "")}
+        except ValueError:
+            pass
     return summary
 
 

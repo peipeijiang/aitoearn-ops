@@ -161,6 +161,6 @@
 .cw .card .spark i{width:6px;height:0;min-height:2px;background:#c7d7ff;border-radius:2px;display:block}
 .cw .card .spark i.hot{background:var(--blue)}
 
-#workspace-dialog .egress-check{display:flex;gap:10px;align-items:center;margin-top:12px}
+#workspace-dialog .egress-check:not([hidden]){display:flex;gap:10px;align-items:center;margin-top:12px}
 #workspace-dialog .egress-check .muted{font-size:12.5px}
 #workspace-dialog .egress-check [data-failed="true"]{color:var(--red)}

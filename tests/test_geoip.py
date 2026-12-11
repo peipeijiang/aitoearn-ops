@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from dataclasses import replace
+
 import pytest
 
 from app import cloudspace_api, geoip
+from app.config import settings
 from app.cloud_network import network_summary
 
 
@@ -36,18 +39,16 @@ def test_private_address_is_never_sent_out(geo_db: Path, monkeypatch: pytest.Mon
     assert geoip._lookup_blocking(geo_db, "172.18.0.10") is None
 
 
-def test_relay_host_is_the_shared_relay_not_the_pinned_exit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "app.cloud_network.node_server",
-        lambda root, name: "c75s1.portablesubmarines.com" if name == "SG-Relay" else "",
-    )
+def test_pinned_egress_summary_does_not_infer_a_relay(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("app.cloud_network.settings", replace(settings, proxy_config_dir=tmp_path))
     summary = network_summary(
         {"type": "pinned", "relay": {"name": "SG-Resi-1"}, "server": "http://aitoearn-auth-proxy:7901"},
         egress={"ip": "61.13.170.93"},
     )
-    assert summary["exit_label"] == "SG-Resi-1"
-    assert summary["exit"] == "61.13.170.93"
-    assert summary["relay_host"] == "c75s1.portablesubmarines.com"
+    assert summary["exit_label"] == "出口配置未知"
+    assert summary["measured_egress"]["ip"] == "61.13.170.93"
+    assert summary["relay"] == "中转配置未知"
+    assert "relay_host" not in summary
 
 
 def test_card_gets_exit_and_relay_country(monkeypatch: pytest.MonkeyPatch) -> None:

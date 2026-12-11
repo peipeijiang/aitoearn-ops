@@ -1,4 +1,4 @@
-window.__cloudBuild = "20261209e";
+window.__cloudBuild = "20261210a";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -70,7 +70,9 @@ async function api(path = "", method = "GET", body) {
     };
     const message = typeof detail === "string" ? detail : Array.isArray(detail)
       ? detail.map((item) => item.msg).join("；") : routeMessages[detail?.code] || detail?.message;
-    throw new Error(known[response.status] || message || "请求失败（HTTP " + response.status + "）");
+    const error = new Error(known[response.status] || message || "请求失败（HTTP " + response.status + "）");
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -122,14 +124,6 @@ function setCloudLink(link, href) {
   if (webListPath) link.target = "_top";
 }
 
-function networkLabel(proxy) {
-  if (proxy?.type === "proxy") return proxy.name || "系统代理";
-  if (proxy?.type === "external" || proxy?.server) {
-    return proxy?.relay?.server ? "外部代理 · 已启用中转" : "外部代理";
-  }
-  return "默认代理";
-}
-
 function platformLabel(platform) {
   return ({ facebook: "Facebook", tiktok: "TikTok" })[platform] || platform || "平台未设置";
 }
@@ -154,17 +148,6 @@ function exitLabel(value) {
   return parts.length > 2 ? parts.slice(0, 2).join(":") : text;
 }
 
-function relayLabel(network) {
-  const relay = network?.relay;
-  if (typeof relay === "string" && relay.trim()) return relay.trim();
-  if (relay && typeof relay === "object") {
-    const text = relay.label || relay.name;
-    if (text) return text;
-    if (relay.server) return exitLabel(relay.server);
-  }
-  return network?.relay_mode === "default" ? "默认中转" : "直连";
-}
-
 function countryOf(net, key) {
   const name = String(net?.[key + "_name"] || "").trim();
   if (name) return name;
@@ -175,49 +158,56 @@ function withCountry(text, country) {
   return country ? country + " · " + text : text;
 }
 
-function netExitText(network, proxy) {
-  const net = network && typeof network === "object" ? network : {};
-  const label = String(net.exit_label || "").trim();
-  const country = countryOf(net, "exit_country");
-  const raw = typeof net.exit === "string" ? net.exit
-    : net.exit ? [net.exit.host, net.exit.port].filter(Boolean).join(":") : "";
-  if (net.exit_kind === "pinned") {
-    if (raw) return withCountry(exitLabel(raw), country);
-    return label || "批量登录绑定";
-  }
-  if (raw) return withCountry(exitLabel(raw), country);
-  if (label) return withCountry(label, country);
-  return networkLabel(proxy);
+function configuredNetwork(space) {
+  const net = space.network || {};
+  const proxy = space.proxy || {};
+  const kind = proxy.type || (proxy.server ? "external" : "none");
+  const external = kind === "external" || kind === "pinned";
+  const managed = proxy.managed || kind === "pinned";
+  const exitServer = safeAddress(net.exit_server || (!managed ? proxy.server : ""));
+  const relayServer = safeAddress(net.relay_server || (!managed ? proxy.relay?.server : ""));
+  const exitName = proxy.name || net.exit_label;
+  const exitTitle = external ? "外部代理" : kind === "proxy" ? "系统代理" : "未配置出口代理";
+  const relayName = relayServer ? net.relay : "";
+  const relayFallback = net.relay_mode === "unknown" || (managed && !net.relay_mode) ? "中转配置未知" : "未配置中转";
+  return [
+    ["配置出口", [exitTitle, kind !== "none" && exitName !== net.exit && exitName !== exitTitle ? exitName : "", exitServer].filter(Boolean).join(" · ")],
+    ["配置中转", relayServer ? [relayName, relayServer].filter(Boolean).join(" · ") : relayFallback],
+    ...(space.pin?.relay?.name ? [["历史绑定来源", space.pin.relay.name]] : []),
+    ["上次实测出口", net.measured_egress?.ip || "待核验"],
+  ];
 }
 
-function relayText(net) {
-  const label = relayLabel(net);
-  const ip = String(net?.relay_ip || "").trim();
-  const country = countryOf(net, "relay_country");
-  if (!ip) return label;
-  return label + " · " + ip + (country ? " · " + country : "");
-}
-
-function netTail(space, network) {
-  const net = network && typeof network === "object" ? network : {};
-  const title = net.relay_ip ? ' title="' + escapeHtml("中转 " + relayLabel(net)) + '"' : "";
-  return '<span class="net-chip relay"' + title + ">中转 <b>" + escapeHtml(relayText(net)) + "</b></span>";
+function safeAddress(value) {
+  if (!value) return "";
+  try {
+    const url = new URL(value.includes("://") ? value : "http://" + value);
+    // URL.port drops the default port for HTTP/HTTPS.
+    const port = value.match(/:(\d+)\/?$/)?.[1];
+    return port ? url.protocol + "//" + url.hostname + ":" + port : "";
+  } catch { return ""; }
 }
 
 function networkChips(space) {
-  const network = space?.network;
-  if (!network || typeof network !== "object") {
-    return '<span class="net-chip">代理 <b>' + escapeHtml(networkLabel(space?.proxy)) + "</b></span>";
-  }
-  const name = String(network.exit_name || "").trim();
-  const title = name ? ' title="' + escapeHtml("节点 " + name) + '"' : "";
-  const exit = '<span class="net-chip exit"' + title + ">出口 <b>" + escapeHtml(netExitText(network, space?.proxy)) + "</b></span>";
-  const node = name && network.exit_kind !== "system" ? '<span class="net-chip node">节点 <b>' + escapeHtml(name) + "</b></span>" : "";
-  return exit + node + netTail(space, network);
+  return configuredNetwork(space).map(([label, value], index) =>
+    '<span class="net-chip' + (index === 0 ? " exit" : "") + '">' + escapeHtml(label)
+      + ' <b>' + escapeHtml(value) + '</b></span>').join("");
 }
 
 const lifecycleAction = (space) => ({ running: "stop", stopped: "start", failed: "start" })[space?.status];
 const editable = (space) => ["stopped", "failed"].includes(space?.status);
+const canOpenSettings = (space) => editable(space) || ["starting", "running"].includes(space?.status);
+
+function runtimeView(space, now = Date.now()) {
+  if (!space) return { label: "" };
+  if (space.status === "starting") return { label: "启动中 · 计划 " + minutes(space) };
+  if (space.status !== "running") return { label: minutes(space) + " · 卷保留" };
+  const expiry = Date.parse(space.expires_at);
+  if (!Number.isFinite(expiry)) return { label: "剩余时间待同步" };
+  const seconds = Math.ceil((expiry - now) / 1000);
+  if (seconds <= 0) return { label: "剩余时间待同步", expired: true };
+  return { label: "剩余 " + String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0") };
+}
 
 function loginChip(space) {
   const login = space?.login;
@@ -262,8 +252,6 @@ function renderSpaceCard(space) {
   const handle = String(space.account_handle || space.handle || "").trim();
   const login = space.logged_in_at || space.last_login_at;
   const stat = statFor(space);
-  const net = space.network || {};
-  const exit = netExitText(net, space.proxy);
   const account = handle ? (handle.startsWith("@") ? handle : "@" + handle) : "未登录";
   const tags = [loginChip(space), '<span class="tag">' + escapeHtml(platformLabel(space.platform)) + "</span>"];
   if (stat) tags.push('<span class="tag">今日 ' + (Number(stat.today?.runs) || 0) + " 次 · "
@@ -273,8 +261,7 @@ function renderSpaceCard(space) {
     + '<div class="account' + (handle ? "" : " none") + '"></div>'
     + '<div class="meta"><span>登录</span><span class="login-at"></span>'
     + '<span>容器</span><span class="mono container"></span></div>'
-    + '<div class="net"><span class="tag blue">出口 <b>' + escapeHtml(exit || "—") + "</b></span>"
-    + '<span class="tag slate">中转 ' + escapeHtml(relayText(net)) + "</span></div>"
+    + '<div class="net-chips">' + networkChips(space) + '</div>'
     + '<div class="tags">' + tags.join("") + "</div>"
     + sparkBars(stat)
     + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
@@ -282,7 +269,9 @@ function renderSpaceCard(space) {
   $(".id", card).textContent = shortId(space.id);
   $(".account", card).textContent = account;
   $(".login-at", card).textContent = login ? dateLabel(login) : "—";
-  $(".container", card).textContent = minutes(space) + " · " + (space.status === "running" ? "运行中" : "卷保留");
+  const runtime = $(".container", card);
+  runtime.dataset.runtime = space.id;
+  runtime.textContent = runtimeView(space).label;
   const controls = $(".actions", card);
   const enter = document.createElement("a");
   setCloudLink(enter, spaceHref(space.id));
@@ -297,22 +286,28 @@ function renderSpaceCard(space) {
   controls.append(enter, stage);
   const action = lifecycleAction(space);
   if (action) {
-    const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
-      await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
-      await loadList();
-    }, action === "start" ? "启动失败。请检查工作区所选代理后重试。" : undefined), "link");
+    const control = button(action === "start" ? "启动" : "停止", (control) => {
+      if (action === "start") return openWorkspace(space, null, "start");
+      return withButton(control, $("#app-error"), async () => {
+        await api("/" + encodeURIComponent(space.id) + "/stop", "POST");
+        await loadList();
+      });
+    }, "link");
     control.dataset.focusKey = space.id + ":lifecycle";
     controls.append(control);
   }
+  if (canOpenSettings(space)) {
+    const edit = button("设置", () => openWorkspace(space), "link");
+    edit.dataset.focusKey = space.id + ":edit";
+    controls.append(edit);
+  }
   if (editable(space)) {
-    const edit = button("代理", () => openWorkspace(space), "link");
     const remove = button("删除", () => confirmAction("删除工作区", "删除「" + space.name + "」后，工作区及其保存的登录状态将无法从列表使用，关联排程会停止。", async () => {
       await api("/" + encodeURIComponent(space.id), "DELETE");
       await loadList();
     }), "link");
-    edit.dataset.focusKey = space.id + ":edit";
     remove.dataset.focusKey = space.id + ":delete";
-    controls.append(edit, remove);
+    controls.append(remove);
   }
   return card;
 }
@@ -350,6 +345,7 @@ function loadList() {
   listLoading = api().then(({ spaces }) => {
     state.spaces = spaces;
     renderList();
+    syncWorkspaceSettings(spaces.find((space) => space.id === state.workspaceDialog?.space?.id));
   }).catch((error) => {
     const host = $("#space-list");
     delete host.dataset.signature;
@@ -544,6 +540,11 @@ function displayOverview() {
   }
   loadStats();
   loadList().catch(() => {});
+  setInterval(updateCountdown, 1000);
+  setInterval(() => { if (!document.hidden) loadList().catch(() => {}); }, 10000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) loadList().catch(() => {});
+  });
 }
 
 async function chooseMode(mode) {
@@ -570,11 +571,6 @@ function proxyLatency(proxy) {
   const delay = proxy?.delay_ms;
   const latency = Number.isFinite(delay) && delay > 0;
   return { label: latency ? delay + " ms" : "暂无延迟数据", status: !latency ? "" : delay <= 500 ? "fast" : delay <= 1200 ? "mid" : "slow" };
-}
-
-function pinNode(draft) {
-  const name = draft?.pinnedRelay?.name || "";
-  return name ? { id: "__pinned__", name: "保持初始绑定 · " + name, testable: false, delay_ms: null } : null;
 }
 
 function proxyGroups({ proxies, profiles }) {
@@ -612,20 +608,17 @@ function renderProxySummary() {
   pill.hidden = !latency.status;
 }
 
-function renderProxyNodes(selectedId = "", keepLabel = "") {
+function renderProxyNodes(selectedId = "") {
   const fields = workspaceForm.elements;
-  const draft = state.workspaceDialog || {};
-  const pin = pinNode(draft);
-  const nodes = fields.proxy_source.value === "__pinned__" && pin
-    ? [pin]
-    : (draft.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
+  const draft = state.workspaceDialog;
+  const nodes = (draft.proxies || []).filter((item) => proxySource(item) === fields.proxy_source.value);
   const rows = nodes.map((item) => {
     const { label, status } = proxyLatency(item);
     return [item.id, status ? item.name + " · " + label : item.name];
   });
-  options(fields.proxy_id, [[keepLabel ? "" : "", keepLabel || "请选择节点"], ...rows], selectedId);
+  options(fields.proxy_id, [["", "请选择节点"], ...rows], selectedId);
   if (fields.proxy_id.selectedIndex < 0) fields.proxy_id.selectedIndex = 0;
-  fields.proxy_id.disabled = !nodes.length && !keepLabel;
+  fields.proxy_id.disabled = !nodes.length;
   renderProxySummary();
 }
 
@@ -736,8 +729,6 @@ async function updateProxyFields() {
   const type = fields.proxy_type.value;
   $("#system-proxy-fields").hidden = type !== "proxy";
   $("#external-proxy-fields").hidden = type !== "external";
-  fields.server.required = type === "external" && !draft.keepExternal;
-  fields.proxy_id.required = type === "proxy" && !draft.pinned;
   fields.proxy_id.disabled = type !== "proxy";
   if (type !== "proxy") return;
   const revision = (draft.proxyRevision || 0) + 1;
@@ -764,20 +755,11 @@ async function updateProxyFields() {
       if (measured) proxy.delay_ms = measured;
     }
     const sources = proxyGroups(catalog);
-    if (draft.pinned) {
-      const pin = pinNode(draft);
-      if (pin) sources.unshift({ id: "__pinned__", name: "本机固定绑定", nodes: [pin] });
-    }
     const node = proxies.find((proxy) => proxy.id === nodeId);
     const initial = node ? proxySource(node) : sources.find((group) => group.id === previousSource)?.id || sources[0]?.id;
     options(fields.proxy_source, sources.map((group) => [group.id, proxyGroupLabel(group) + "（" + group.nodes.length + "）"]), initial);
-    if (draft.pinned && fields.proxy_source.value !== "__pinned__" && !draft.selectedProxyId) {
-      fields.proxy_source.value = "__pinned__";
-    }
     $("#system-proxy-options").hidden = !proxies.length;
-    // The pinned binding is now a real source entry, so no placeholder is needed.
-    const keepLabel = "";
-    renderProxyNodes(node?.id, keepLabel);
+    renderProxyNodes(node?.id);
     notice(note, nodeId && !node ? "原代理节点已不可用。请选择其他节点或更换代理类型。"
       : !proxies.length ? "暂无可用节点。先在上面添加一份订阅，或改用外部代理。"
       : warning ? "部分管理员配置的代理无法读取，请检查配置。" : "");
@@ -813,137 +795,161 @@ async function testSelectedProxy() {
   }
 }
 
-function openWorkspace(space = null, mode = null) {
+const workspaceDialog = $("#workspace-dialog");
+const workspaceSubmit = $("#save-workspace");
+const restartNotice = "重启会结束当前浏览器会话，停止进行中和排队的执行。已保存的浏览器配置和数据卷会保留。";
+
+function workspaceAction(draft) {
+  if (!draft.space) return "create";
+  if (["starting", "running"].includes(draft.space.status) || draft.attempt?.action === "restart") return "restart";
+  return draft.intent === "start" || draft.attempt ? "start" : "save";
+}
+
+function renderWorkspaceSettings(draft) {
+  const { space, mode } = draft;
+  const action = workspaceAction(draft);
+  $("#workspace-dialog-title").textContent = action === "start" ? "启动工作区" : space ? "工作区设置"
+    : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
+  $("#workspace-duration-label").textContent = ["start", "restart"].includes(action) ? "本次运行时长（分钟）" : "会话时长（分钟）";
+  $("#workspace-dialog-copy").textContent = space?.name || "选择会话时长和代理出口。";
+  $("#workspace-save-note").textContent = action === "restart" ? restartNotice
+    : action === "save" ? "配置将在下次启动时生效。" : "";
+  workspaceSubmit.textContent = ({ start: "确认启动", restart: "保存并重启", save: "保存工作区", create: "创建工作区" })[action];
+  workspaceSubmit.disabled = draft.pending || space?.status === "stopping";
+  const summary = $("#workspace-network-summary");
+  summary.hidden = !space;
+  summary.innerHTML = space ? networkChips(space) : "";
+  $("#workspace-egress-check").hidden = space?.status !== "running";
+}
+
+function syncWorkspaceSettings(space) {
+  const draft = state.workspaceDialog;
+  if (!workspaceDialog.open || !space || draft.space?.id !== space.id) return;
+  draft.space = space;
+  if (!draft.pending) renderWorkspaceSettings(draft);
+}
+
+function openWorkspace(space = null, mode = null, intent = "settings") {
+  if (workspaceDialog.open) return;
   workspaceForm.reset();
   const fields = workspaceForm.elements;
-  const existing = space?.proxy;
-  // A batch-login exit is an external proxy we do not hand-edit: show it in the
-  // 外部代理 panel so the panel never contradicts what the row actually dials.
-  const born = space?.pin && space.pin.type === "pinned" ? space.pin : null;
-  const pinned = existing?.type === "pinned" || Boolean(born?.relay?.name);
-  const type = pinned ? "proxy" : existing?.type || (existing?.server ? "external" : "none");
+  const proxy = space?.proxy;
+  const managed = proxy?.managed || proxy?.type === "pinned";
+  const type = managed ? "external" : proxy?.type || (proxy?.server ? "external" : "none");
   const draft = state.workspaceDialog = {
-    space, mode, keepExternal: type === "external", pinned,
-    pinnedLabel: born?.relay?.name || space?.network?.exit_label || space?.network?.exit || "批量登录绑定",
-    pinnedServer: pinned ? existing?.server || born?.server || "" : "",
-    pinnedRelay: pinned ? (born?.relay || existing?.relay || null) : null,
-    hadRelay: type === "external" && Boolean(existing?.relay?.server),
-    selectedProxyId: existing?.id,
+    original: space, space, mode, intent, type, managed, selectedProxyId: proxy?.id,
     testResults: new Map(), pendingTests: new Set(),
   };
   fields.name.value = space?.name || "";
   fields.platform.value = space?.platform || mode?.platform || "tiktok";
   fields.platform.disabled = Boolean(mode);
   const duration = (space?.timeout_seconds ?? 3600) / 60;
-  fields.timeout_minutes.value = Number.isInteger(duration) && duration >= 5 && duration <= 360 ? String(duration) : "";
-  // Leave a pre-existing duration untouched until the operator chooses a new one.
-  fields.timeout_minutes.required = Boolean(fields.timeout_minutes.value) || !space;
-  fields.timeout_minutes.placeholder = fields.timeout_minutes.required ? "" : "当前 " + minutes(space);
+  fields.timeout_minutes.value = Number.isInteger(duration) && duration >= 5 && duration <= 360 ? String(duration) : "60";
   updateDurationPresets();
   fields.proxy_type.value = type;
-  // Show the saved proxy instead of an empty box: an operator editing a
-  // workspace must see the address it actually dials.
-  fields.server.value = type === "external" && !pinned ? existing?.server || "" : "";
-  fields.username.value = type === "external" ? existing?.username || "" : "";
-  fields.password.value = "";
-  fields.password.placeholder = type === "external" && existing?.has_password ? "已保存，留空表示不修改" : "";
-  fields.relay_server.value = type === "external" && !pinned ? existing?.relay?.server || "" : "";
-  fields.relay_username.value = type === "external" ? existing?.relay?.username || "" : "";
-  fields.relay_password.value = "";
-  fields.relay_password.placeholder = type === "external" && existing?.relay?.has_password ? "已保存，留空表示不修改" : "";
+  fields.server.value = type === "external" && !managed ? safeAddress(proxy?.server) : "";
+  fields.relay_server.value = type === "external" && !managed ? safeAddress(proxy?.relay?.server) : "";
+  for (const [prefix, endpoint] of [["", proxy], ["relay_", proxy?.relay]]) {
+    fields[prefix + "username"].placeholder = !managed && endpoint?.has_auth ? "有已存认证，留空保留" : "";
+    fields[prefix + "password"].placeholder = !managed && endpoint?.has_password ? "已保存，留空保留" : "";
+  }
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
-  $("#workspace-dialog-copy").textContent = space ? "停止后可修改工作区配置。" : "选择会话时长和代理出口。";
-  $("#external-proxy-note").textContent = type !== "external" ? ""
-    : "留空保留当前外部代理；填写中转代理后，流量将按「本机 → 中转代理 → 外部代理」串联。";
-  $("#system-proxy-lead").textContent = pinned
-    ? "当前出口由批量登录分配：" + draft.pinnedLabel + "。不改动就保持原样；想换成就近的订阅节点，直接选一个即可。"
-    : "与 Ops 批量登录共用节点目录。每个工作区单独选择出口。";
-  $("#workspace-dialog-title").textContent = space ? "编辑工作区" : mode ? "为 " + mode.name + " 创建工作区" : "创建工作区";
-  notice($(".form-error", workspaceForm));
-  $("#workspace-dialog").showModal();
-  fields.name.focus();
+  $("#external-proxy-note").textContent = managed ? "留空保留当前绑定。更换线路时填写新的出口地址及所需认证。"
+    : "地址不变时，空白认证字段会保留已有设置。";
+  $("#egress-result").textContent = "通过当前浏览器核验实际出口。";
+  delete $("#egress-result").dataset.failed;
+  renderWorkspaceSettings(draft);
+  notice($("#workspace-error"));
+  workspaceDialog.showModal();
+  (intent === "start" ? fields.timeout_minutes : fields.name).focus();
   updateProxyFields();
 }
 
 async function checkEgress() {
-  const button = $("#check-egress");
+  const control = $("#check-egress");
   const out = $("#egress-result");
-  const space = state.workspaceDialog?.space;
-  if (!space) { out.textContent = "先保存工作区，再核验出口。"; return; }
-  const label = button.textContent;
-  button.disabled = true; button.textContent = "核验中…";
-  out.dataset.failed = "false"; out.textContent = "正在让这台浏览器请求出口地址…";
+  const draft = state.workspaceDialog;
+  control.disabled = true;
+  out.textContent = "正在核验实际出口…";
   try {
-    const result = await api("/" + encodeURIComponent(space.id) + "/egress");
-    if (result.ip) {
-      out.textContent = result.relay
-        ? "出口 IP " + result.ip + "，经 " + result.relay + " 中转。"
-        : "出口 IP " + result.ip + "。";
-    } else {
-      out.dataset.failed = "true";
-      out.textContent = "核验失败：" + (result.error || "工作区未在运行");
-    }
+    const result = await api("/" + encodeURIComponent(draft.space.id) + "/egress");
+    if (draft !== state.workspaceDialog) return;
+    out.dataset.failed = String(!result.ip);
+    out.textContent = result.ip ? "实测出口 IP " + result.ip : "核验失败：" + result.error;
+    if (result.ip) await refreshWorkspaceView();
   } catch (error) {
-    out.dataset.failed = "true";
-    out.textContent = error.message || "核验失败";
-  } finally {
-    button.disabled = false; button.textContent = label;
-  }
+    if (draft === state.workspaceDialog) {
+      out.dataset.failed = "true";
+      out.textContent = error.message;
+    }
+  } finally { control.disabled = false; }
 }
 
-function workspacePayload() {
+function workspacePayload(draft) {
   const fields = workspaceForm.elements;
-  const draft = state.workspaceDialog;
-  const payload = { name: fields.name.value.trim(), platform: fields.platform.value };
-  if (fields.timeout_minutes.value !== "") payload.timeout_seconds = Number(fields.timeout_minutes.value) * 60;
-  if (!payload.name) throw new Error("请输入工作区名称。");
+  const previous = draft.original;
+  const name = fields.name.value.trim();
+  const timeout = Number(fields.timeout_minutes.value);
+  if (!name) throw new Error("请输入工作区名称。");
+  if (!Number.isInteger(timeout) || timeout < 5 || timeout > 360) throw new Error("请输入 5–360 分钟的整数。");
+  const payload = {};
+  if (name !== previous?.name) payload.name = name;
+  if (fields.platform.value !== previous?.platform) payload.platform = fields.platform.value;
+  if (timeout * 60 !== previous?.timeout_seconds) payload.timeout_seconds = timeout * 60;
   const type = fields.proxy_type.value;
-  if (type === "none") payload.proxy = { type };
+  if (type === "none" && type !== draft.type) payload.proxy = { type };
   if (type === "proxy") {
-    if (fields.proxy_id.value === "__pinned__") {
-      const relay = draft.pinnedRelay || {};
-      payload.proxy = { type: "pinned", relay: { name: relay.name, server: draft.pinnedServer || relay.server } };
-    } else if (!fields.proxy_id.value) {
-      if (draft.pinned) payload.proxy = { type: "pinned" };
-      else throw new Error("请选择可用的代理节点。");
-    } else {
-      payload.proxy = { type, id: fields.proxy_id.value };
-    }
+    const id = fields.proxy_id.value;
+    if (draft.type === "proxy" && (!id || id === previous?.proxy?.id)) return payload;
+    if (!id) throw new Error("请选择可用的代理节点。");
+    payload.proxy = { type, id };
   }
+  if (type !== "external") return payload;
   const server = fields.server.value.trim();
   const relayServer = fields.relay_server.value.trim();
-  const relayUsername = fields.relay_username.value;
-  const relayPassword = fields.relay_password.value;
-  const relayTouched = Boolean(relayServer || relayUsername || relayPassword || (draft.hadRelay && !relayServer));
-  if (type === "external" && (server || !draft.keepExternal || fields.username.value || fields.password.value || relayTouched)) {
-    const port = server.match(/^http:\/\/(?:\[[0-9a-f:.]+\]|[^/?#@:\s]+):(\d{1,5})\/?$/i)?.[1];
-    let hostname;
-    try { hostname = new URL(server).hostname; } catch {}
-    if (!port || Number(port) < 1 || Number(port) > 65535 || !hostname || server.includes("\\")) {
-      throw new Error("请输入 http:// 开头并带端口的代理地址，例如 http://proxy.example:8080。代理认证请填写在下方。");
-    }
-    payload.proxy = { type, server };
-    if (fields.username.value) payload.proxy.username = fields.username.value;
-    if (fields.password.value) payload.proxy.password = fields.password.value;
+  const oldServer = draft.type === "external" && !draft.managed ? safeAddress(previous?.proxy?.server) : "";
+  const oldRelay = draft.type === "external" && !draft.managed ? safeAddress(previous?.proxy?.relay?.server) : "";
+  const exitAuth = proxyAuth(fields, "");
+  const relayAuth = proxyAuth(fields, "relay_");
+  const relayChanged = relayServer !== oldRelay || Object.keys(relayAuth).length > 0;
+  if (type === draft.type && server === oldServer && !relayChanged && !Object.keys(exitAuth).length) return payload;
+  validateProxyAddress(server, "出口");
+  payload.proxy = { type, server, ...exitAuth };
+  if (relayChanged) {
     if (relayServer) {
-      const relayPort = relayServer.match(/^(?:https?|socks5h?):\/\/(?:\[[0-9a-f:.]+\]|[^/?#@:\s]+):(\d{1,5})\/?$/i)?.[1];
-      let relayHost;
-      try { relayHost = new URL(relayServer).hostname; } catch {}
-      if (!relayPort || Number(relayPort) < 1 || Number(relayPort) > 65535 || !relayHost || relayServer.includes("\\")) {
-        throw new Error("中转代理地址无效，请输入 http:// 或 socks5:// 开头并带端口的地址。");
-      }
-      payload.proxy.relay = { server: relayServer };
-      if (relayUsername) payload.proxy.relay.username = relayUsername;
-      if (relayPassword) payload.proxy.relay.password = relayPassword;
+      validateProxyAddress(relayServer, "中转");
+      payload.proxy.relay = { server: relayServer, ...relayAuth };
     } else {
-      if (relayUsername || relayPassword) {
-        throw new Error("填写中转认证前请先填写中转代理地址。");
-      }
+      if (Object.keys(relayAuth).length) throw new Error("填写中转认证前请先填写中转代理地址。");
       payload.proxy.relay = null;
     }
   }
   return payload;
+}
+
+function proxyAuth(fields, prefix) {
+  return Object.fromEntries(["username", "password"].flatMap((key) => {
+    const value = fields[prefix + key].value;
+    return value ? [[key, value]] : [];
+  }));
+}
+
+function validateProxyAddress(server, label) {
+  const port = server.match(/^(?:https?|socks5h?):\/\/(?:\[[0-9a-f:.]+\]|[^/?#@:\s]+):(\d{1,5})\/?$/i)?.[1];
+  if (!port || Number(port) < 1 || Number(port) > 65535 || !safeAddress(server) || server.includes("\\")) {
+    throw new Error(label + "代理地址无效，请输入 http:// 或 socks5:// 开头并带端口的地址。");
+  }
+}
+
+async function refreshWorkspaceView() {
+  if (spacePath) {
+    if (detailRefresh) await detailRefresh;
+    await refreshDetail();
+  } else {
+    if (listLoading) await listLoading.catch(() => {});
+    await loadList().catch(() => {});
+  }
 }
 
 $("#source-kind").addEventListener("click", (event) => {
@@ -962,20 +968,62 @@ $("#subscription-save").addEventListener("click", saveSubscription);
 
 workspaceForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const { space, mode } = state.workspaceDialog;
-  withButton(event.submitter, $(".form-error", workspaceForm), async () => {
-    const payload = workspacePayload();
-    let saved;
-    try { saved = await api(space ? "/" + encodeURIComponent(space.id) : "", space ? "PATCH" : "POST", payload); }
-    catch (error) {
-      if (payload.proxy?.type === "external") throw new Error("无法保存外部代理。请检查地址及认证设置后重试。");
-      throw error;
-    }
-    $("#workspace-dialog").close();
-    if (mode) (webListPath ? window.top.location : location).assign(spaceHref(saved.id, mode));
-    else if (spacePath) await refreshDetail();
-    else await loadList();
-  });
+  const draft = state.workspaceDialog;
+  if (draft.pending || workspaceSubmit.disabled) return;
+  const errors = $("#workspace-error");
+  notice(errors);
+  let payload;
+  try { payload = workspacePayload(draft); }
+  catch (error) { notice(errors, error.message); return; }
+  const action = workspaceAction(draft);
+  if (action === "restart") {
+    const title = draft.space.status === "starting" ? "当前启动结束后重启" : "重启工作区";
+    confirmAction(title, restartNotice, () => submitWorkspace(draft, action, payload), "确认重启");
+  } else {
+    submitWorkspace(draft, action, payload);
+  }
+});
+
+async function submitWorkspace(draft, action, payload) {
+  if (draft.pending) return;
+  const errors = $("#workspace-error");
+  const launch = action === "start" || action === "restart";
+  const path = draft.space ? "/" + encodeURIComponent(draft.space.id) : "";
+  const signature = JSON.stringify(payload);
+  const attempt = draft.attempt;
+  const repeat = attempt?.signature === signature && (attempt.action === action || attempt.uncertain);
+  const requestId = repeat ? attempt.id : newRequestId();
+  if (repeat) action = attempt.action;
+  draft.pending = true;
+  workspaceForm.inert = true;
+  workspaceForm.setAttribute("aria-busy", "true");
+  workspaceSubmit.disabled = true;
+  workspaceSubmit.textContent = action === "restart" ? "正在重启…" : action === "start" ? "正在启动…" : "正在保存…";
+  if (launch) draft.attempt = { signature, action, id: requestId };
+  try {
+    const saved = launch ? await api(path + "/launch", "POST", { action, request_id: requestId, changes: payload })
+      : await api(path, draft.space ? "PATCH" : "POST", payload);
+    workspaceDialog.close();
+    if (draft.mode) (webListPath ? window.top.location : location).assign(spaceHref(saved.id, draft.mode));
+    else await refreshWorkspaceView();
+  } catch (error) {
+    if (launch) draft.attempt.uncertain = !error.status;
+    await refreshWorkspaceView();
+    notice(errors, error.message + (launch ? "。已保留输入，可以重试。" : ""));
+  } finally {
+    draft.pending = false;
+    workspaceForm.inert = false;
+    workspaceForm.removeAttribute("aria-busy");
+    if (workspaceDialog.open) renderWorkspaceSettings(draft);
+  }
+}
+
+function newRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+workspaceDialog.addEventListener("cancel", (event) => {
+  if (state.workspaceDialog?.pending) event.preventDefault();
 });
 
 const BATCH_ROWS = 5;
@@ -1298,20 +1346,25 @@ $("#batch-screen").addEventListener("paste", (event) => {
   applyPaste(text);
 });
 
-function confirmAction(title, copy, action) {
+function confirmAction(title, copy, action, label = "删除") {
   const dialog = $("#confirm-dialog");
   $("#confirm-title").textContent = title;
   $("#confirm-copy").textContent = copy;
   notice($(".form-error", dialog));
   state.confirm = action;
+  $("#confirm-submit").textContent = label;
   dialog.showModal();
 }
 
 $("#confirm-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  withButton(event.submitter, $(".form-error", event.currentTarget), async () => {
-    await state.confirm();
-    $("#confirm-dialog").close();
+  const form = event.currentTarget;
+  withButton(event.submitter, $(".form-error", form), async () => {
+    form.inert = true;
+    try {
+      await state.confirm();
+      $("#confirm-dialog").close();
+    } finally { form.inert = false; }
   });
 });
 
@@ -1352,6 +1405,7 @@ function refreshDetail() {
     }
     notice($("#app-error"));
     renderDetail();
+    syncWorkspaceSettings(state.space);
     if (detailsPlatform !== state.space.platform) {
       detailsPlatform = state.space.platform;
       loadScripts();
@@ -1368,28 +1422,32 @@ function renderDetail() {
   status.hidden = !space;
   status.dataset.status = space?.status || "";
   status.textContent = statusText[space?.status] || space?.status || "";
-  $("#space-meta").textContent = space ? [platformLabel(space.platform), minutes(space), networkLabel(space.proxy)].join(" · ") : "";
+  const meta = $("#space-meta");
+  meta.textContent = space ? platformLabel(space.platform) : "";
+  if (space) meta.insertAdjacentHTML("beforeend", '<span class="net-chips">' + networkChips(space) + "</span>");
+  updateCountdown(false);
   const lifecycle = $("#lifecycle");
   const action = lifecycleAction(space);
   lifecycle.disabled = lifecyclePending || !action;
   const lifecycleLabels = { starting: "正在启动…", stopping: "正在停止…", failed: "重新启动" };
   lifecycle.textContent = lifecycleLabels[space?.status] || (action === "stop" ? "停止工作区" : "启动工作区");
-  $("#open-settings").disabled = lifecyclePending || !editable(space);
+  $("#open-settings").disabled = lifecyclePending || !canOpenSettings(space);
   renderBrowserControls();
 }
 
 async function changeLifecycle() {
   const action = lifecycleAction(state.space);
   if (!action || lifecyclePending) return;
+  if (action === "start") return openWorkspace(state.space, null, "start");
   lifecyclePending = true;
   sessionRevision++;
-  state.space = { ...state.space, status: action === "stop" ? "stopping" : "starting" };
+  state.space = { ...state.space, status: "stopping", expires_at: null };
   notice(detailError);
-  if (action === "stop") setSession(null);
+  setSession(null);
   renderDetail();
-  try { await api(spacePath + "/" + action, "POST"); }
+  try { await api(spacePath + "/stop", "POST"); }
   catch {
-    notice(detailError, action === "start" ? "启动失败。请检查所选代理后重试。" : "停止失败。请刷新状态后重试。");
+    notice(detailError, "停止失败。请刷新状态后重试。");
   } finally {
     lifecyclePending = false;
     if (detailRefresh) await detailRefresh;
@@ -1463,11 +1521,25 @@ function renderBrowserControls() {
   if (streamLabel.textContent !== label) streamLabel.textContent = label;
 }
 
-function updateCountdown() {
-  const expires = Date.parse(state.session?.expires_at);
-  const seconds = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
-  const duration = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-  $("#session-countdown").textContent = Number.isFinite(seconds) ? "剩余 " + duration : "";
+function updateCountdown(refresh = true) {
+  if (document.hidden) return;
+  let expired = false;
+  if (spacePath) {
+    const view = runtimeView(state.space);
+    $("#session-countdown").textContent = view.label;
+    expired = view.expired;
+  } else {
+    const spaces = new Map((state.spaces || []).map((space) => [space.id, space]));
+    for (const node of $("#space-list").querySelectorAll("[data-runtime]")) {
+      const view = runtimeView(spaces.get(node.dataset.runtime));
+      node.textContent = view.label;
+      expired ||= view.expired;
+    }
+  }
+  if (refresh && expired) {
+    if (spacePath) refreshDetail();
+    else loadList().catch(() => {});
+  }
 }
 
 function clearStream() {
@@ -2167,7 +2239,7 @@ function displayDetail() {
   $("#detail").hidden = false;
   setCloudLink($("#back-to-list"), overviewHref(Boolean(initialMode)));
   $("#open-channels").onclick = () => changeTab("channels");
-  $("#open-settings").onclick = () => { if (editable(state.space)) openWorkspace(state.space); };
+  $("#open-settings").onclick = () => { if (canOpenSettings(state.space)) openWorkspace(state.space); };
   $("#lifecycle").onclick = changeLifecycle;
   $("#new-tab").onclick = () => changeTab("new");
   $("#page-back").onclick = () => changeTab("back");
@@ -2234,7 +2306,12 @@ $("#restore-defaults").onclick = () => {
   });
 }
 
-for (const control of $$("[data-dismiss]")) control.onclick = () => control.closest("dialog").close();
+$("#confirm-dialog").addEventListener("cancel", (event) => {
+  if ($("#confirm-form").inert) event.preventDefault();
+});
+for (const control of $$("[data-dismiss]")) control.onclick = () => {
+  if (!control.closest("form")?.inert) control.closest("dialog").close();
+};
 $(".cloud-header").hidden = embedded;
 setCloudLink($("#cloud-home"), overviewHref());
 $("#new-workspace").onclick = () => openWorkspace();
@@ -2265,8 +2342,8 @@ for (const preset of $$("[data-minutes]", workspaceForm)) {
   };
 }
 $("#workspace-dialog").addEventListener("close", () => {
-  workspaceForm.elements.password.value = "";
-  workspaceForm.elements.relay_password.value = "";
+  state.workspaceDialog = null;
+  for (const field of ["username", "password", "relay_username", "relay_password"]) workspaceForm.elements[field].value = "";
 });
 for (const form of [$("#run-form"), scheduleForm]) {
   form.addEventListener("invalid", (event) => {

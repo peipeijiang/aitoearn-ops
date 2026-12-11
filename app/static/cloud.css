@@ -129,6 +129,9 @@
 #workspace-form .dialog-head { margin: 0; padding: 16px 22px 3px; }
 #workspace-dialog-copy { margin: 0; padding: 0 22px 13px; border-bottom: 1px solid var(--border); }
 .workspace-settings-body { overflow: auto; min-height: 0; padding: 14px 20px; }
+.workspace-network-summary:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
+.workspace-save-note { flex: 1; min-width: 0; }
+#workspace-error { margin: 0 20px 8px; }
 #workspace-form .dialog-foot { margin: 0; padding: 12px 22px; border-top: 1px solid var(--border); }
 .system-proxy-panel { margin-bottom: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); }
 .proxy-picker { margin-bottom: 8px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
@@ -266,8 +269,8 @@ a.choice-row:hover { border-color: var(--accent); }
 .space-meta dt { color: #98a2b3; font-weight: 400; }
 .space-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .net-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.net-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border-radius: 6px; background: #f4f6f9; color: #57606e; font-size: 11.5px; overflow-wrap: anywhere; }
-.net-chip b { font-weight: 650; color: #344054; }
+.net-chip { display: inline-block; max-width: 100%; padding: 2px 8px; border-radius: 6px; background: #f4f6f9; color: #57606e; font-size: 11.5px; overflow-wrap: anywhere; }
+.net-chip b { margin-inline-start: 3px; font-weight: 650; color: #344054; }
 .net-chip.exit { background: var(--accent-soft); color: #1d4ed8; }
 .net-chip.exit b { color: #1d4ed8; }
 .net-chip.relay { background: #f8fafc; box-shadow: inset 0 0 0 1px #eef1f5; }

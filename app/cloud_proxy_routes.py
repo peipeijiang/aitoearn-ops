@@ -210,17 +210,22 @@ def read_routes(root: Path) -> list[Route]:
     return list(routes.values())
 
 
-def node_server(root: Path, name: str) -> str:
-    """Host of a named proxy in the gateway config, or an empty string."""
+def listener_nodes(root: Path, port: int) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
     config = _read_object(root / "config.yaml")
+    listeners = config.get("listeners")
     proxies = config.get("proxies")
-    if not isinstance(proxies, list):
-        return ""
-    for node in proxies:
-        if isinstance(node, dict) and node.get("name") == name:
-            server = node.get("server")
-            return server.strip() if isinstance(server, str) else ""
-    return ""
+    if not isinstance(listeners, list) or not isinstance(proxies, list):
+        return None
+    matches = [listener for listener in listeners if isinstance(listener, dict) and listener.get("port") == port]
+    if len(matches) != 1 or not isinstance(target := matches[0].get("proxy"), str):
+        return None
+    nodes = _node_map(proxies)
+    node = nodes.get(target)
+    if node is None:
+        return None
+    dialer = node.get("dialer-proxy")
+    relay = nodes.get(dialer) if isinstance(dialer, str) and dialer != target else None
+    return node, relay
 
 
 def get_route(route_id: str) -> Route:

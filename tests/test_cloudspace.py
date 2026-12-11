@@ -13,6 +13,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from dataclasses import replace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,6 +22,7 @@ from fastapi.testclient import TestClient
 from app import cloud_container, cloudspace, cloudspace_api, warming_runner
 from app.automations import WarmingScript
 from app.cloud_execution import drive, skip_reason
+from app.config import settings
 from app.cloud_network import normalize_proxy, public_workspace
 from app.cloud_proxy_routes import ProxyRouteError
 from app.credential_vault import CredentialVault
@@ -530,8 +533,8 @@ SG_EXIT = {"type": "external", "server": "http://203.166.135.206:443",
 
 def test_network_summary_names_exit_and_relay_without_credentials(db):
     space = cloudspace.create_space(db["db"], name="SG-01", proxy=dict(SG_EXIT))
-    assert space["network"] == {"exit": "203.166.135.206:443", "relay": "默认 · SG-Relay",
-                                "relay_mode": "default", "exit_kind": "external",
+    assert space["network"] == {"exit": "203.166.135.206:443", "exit_server": SG_EXIT["server"], "relay": "未配置中转",
+                                "relay_mode": "none", "exit_kind": "external",
                                 "exit_label": "203.166.135.206:443"}
     serialized = json.dumps(space["network"], ensure_ascii=False)
     assert "QeS2vDcy" not in serialized and "oZBVNsKQ" not in serialized
@@ -544,25 +547,25 @@ def test_network_summary_labels_custom_relay_and_direct_workspace(db):
     })
     assert custom["network"] == {"exit": "203.166.135.206:443", "relay": "自定义中转",
                                  "relay_mode": "custom", "exit_kind": "external",
-                                 "exit_label": "203.166.135.206:443"}
+                                 "exit_server": SG_EXIT["server"], "relay_server": "http://172.18.0.10:7890",
+                                 "relay_host": "172.18.0.10", "exit_label": "203.166.135.206:443"}
     assert "relay-pass" not in json.dumps(custom["network"], ensure_ascii=False)
 
     direct = cloudspace.create_space(db["db"], name="DIRECT")
-    assert direct["network"] == {"relay": "直连", "relay_mode": "none",
-                                 "exit_kind": "direct", "exit_label": "容器直出"}
+    assert direct["network"] == {"relay": "未配置中转", "relay_mode": "none",
+                                 "exit_kind": "direct", "exit_label": "未配置出口代理"}
     assert "exit" not in direct["network"]
 
 
-def test_network_summary_keeps_a_pinned_point_at_its_pin_name(db):
+def test_network_summary_keeps_unresolved_pin_as_historical_source(db, monkeypatch):
+    monkeypatch.setattr("app.cloud_network.settings", replace(settings, proxy_config_dir=db["dir"]))
     pinned = cloudspace.create_space(db["db"], name="SG-02", proxy={
         "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
         "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
     })
-    # The hop is the shared relay; the pin names the exit the site sees.
-    assert pinned["network"] == {"relay": "SG-Relay", "relay_mode": "pinned",
-                                 "exit_kind": "pinned", "exit_label": "SG-Resi-2"}
-    serialized = json.dumps(pinned["network"], ensure_ascii=False)
-    assert "aitoearn-auth-proxy" not in serialized and "172.18" not in serialized
+    assert pinned["network"] == {"relay": "中转配置未知", "relay_mode": "unknown",
+                                 "exit_kind": "external", "exit_label": "出口配置未知"}
+    assert pinned["pin"]["relay"] == {"name": "SG-Resi-2"}
 
 
 def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
@@ -572,7 +575,7 @@ def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
                                          "username": "oZBVNsKQ", "password": "QeS2vDcy"}},
     ).json()
     assert created["network"]["exit"] == "203.166.135.206:443"
-    assert created["network"]["relay_mode"] == "default"
+    assert created["network"]["relay_mode"] == "none"
 
     payload = api["client"].get(f"/api/cloud-spaces/{created['id']}").text
     assert "QeS2vDcy" not in payload
@@ -582,13 +585,15 @@ def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
         json={"proxy": {"type": "external", "server": "http://198.51.100.7:8000",
                         "username": "u", "password": "secret-pass"}},
     ).json()
-    assert patched["network"] == {"exit": "198.51.100.7:8000", "relay": "默认 · SG-Relay",
-                                  "relay_mode": "default", "exit_kind": "external",
+    assert patched["network"] == {"exit": "198.51.100.7:8000", "relay": "未配置中转",
+                                  "relay_mode": "none", "exit_kind": "external",
+                                  "exit_server": "http://198.51.100.7:8000",
                                   "exit_label": "198.51.100.7:8000"}
     assert "secret-pass" not in json.dumps(patched, ensure_ascii=False)
 
 
-def test_pinned_exit_survives_editing_and_is_described_honestly(api, db):
+def test_pinned_exit_survives_editing_and_is_described_honestly(api, db, monkeypatch):
+    monkeypatch.setattr("app.cloud_network.settings", replace(settings, proxy_config_dir=db["dir"]))
     pinned = {"type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
               "username": "ops", "password": "bridge-pass",
               "relay": {"type": "listener", "server": "aitoearn-auth-proxy:7901", "name": "SG-Resi-1"}}
@@ -596,19 +601,19 @@ def test_pinned_exit_survives_editing_and_is_described_honestly(api, db):
     # to create one because an operator must not fabricate a managed listener.
     space = cloudspace.create_space(db["db"], name="SG-01", proxy=pinned)
     created = api["client"].get(f"/api/cloud-spaces/{space['id']}").json()
-    assert created["network"] == {"relay": "SG-Relay", "relay_mode": "pinned",
-                                  "exit_kind": "pinned", "exit_label": "SG-Resi-1"}
-    assert "aitoearn-auth-proxy" not in json.dumps(created["network"], ensure_ascii=False)
-    assert created["proxy"]["type"] == "pinned"
+    assert created["network"]["relay"] == "中转配置未知"
+    assert "exit_server" not in created["network"]
+    assert created["proxy"]["type"] == "external"
+    assert created["proxy"]["managed"] is True
     assert "bridge-pass" not in json.dumps(created, ensure_ascii=False)
 
     patched = api["client"].patch(
-        f"/api/cloud-spaces/{space['id']}", json={"name": "SG-01b", "proxy": {"type": "pinned"}},
+        f"/api/cloud-spaces/{space['id']}", json={"name": "SG-01b"},
     ).json()
     assert patched["name"] == "SG-01b"
-    assert patched["proxy"]["type"] == "pinned"
-    assert patched["network"]["exit_kind"] == "pinned"
-    assert patched["network"]["exit_label"] == "SG-Resi-1"
+    assert patched["proxy"]["type"] == "external"
+    assert patched["network"]["exit_kind"] == "external"
+    assert patched["pin"]["relay"]["name"] == "SG-Resi-1"
     stored = cloudspace.get_space(db["db"], space["id"])
     assert stored["proxy"]["server"].endswith(":7901")
 
@@ -623,8 +628,8 @@ def test_public_workspace_never_leaks_pinned_credentials(db):
         "relay": {"type": "listener", "server": "aitoearn-auth-proxy:7901", "name": "SG-Resi-1"},
     })
     public = public_workspace(space)
-    assert public["proxy"]["type"] == "pinned"
-    assert public["proxy"]["server"] == "aitoearn-auth-proxy:7901"
+    assert public["proxy"]["type"] == "external"
+    assert public["proxy"]["server"] == "http://aitoearn-auth-proxy:7901"
     dumped = json.dumps(public, ensure_ascii=False)
     assert "bridge-pass" not in dumped
 
@@ -746,7 +751,7 @@ def test_api_stats_freezes_contract(api, monkeypatch):
     assert row == {
         "space_id": space["id"], "name": "SG-01", "platform": "tiktok",
         "account_handle": "fqlrxbsadtfw", "exit": "203.166.135.206:443",
-        "relay": "默认 · SG-Relay", "relay_mode": "default", "exit_kind": "external",
+        "relay": "未配置中转", "relay_mode": "none", "exit_kind": "external",
         "exit_label": "203.166.135.206:443",
         "exit_country": "SG", "exit_country_name": "新加坡",
         "today": {"runs": 1, "seconds": 600}, "window": {"runs": 1, "seconds": 600},
@@ -971,15 +976,16 @@ def test_egress_ip_reports_a_blocked_probe(monkeypatch):
     assert "ERR_PROXY_CONNECTION_FAILED" in result["error"]
 
 
-def test_measured_egress_names_the_pinned_exit_without_the_bridge(db):
+def test_measured_egress_is_separate_from_pinned_endpoint(db, monkeypatch):
+    monkeypatch.setattr("app.cloud_network.settings", replace(settings, proxy_config_dir=db["dir"]))
     space = cloudspace.create_space(db["db"], name="SG-02", proxy={
         "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
         "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
     })
     cloudspace.record_egress(db["db"], space["id"], "23.177.152.31")
     network = cloudspace.get_space(db["db"], space["id"])["network"]
-    assert network["exit"] == "23.177.152.31"
-    assert network["exit_label"] == "SG-Resi-2"
-    assert network["exit_kind"] == "pinned"
-    assert network["egress_at"]
-    assert "aitoearn-auth-proxy" not in json.dumps(network)
+    assert "exit_server" not in network
+    assert network["exit_label"] == "出口配置未知"
+    assert network["exit_kind"] == "external"
+    assert network["measured_egress"]["ip"] == "23.177.152.31"
+    assert network["measured_egress"]["at"]

@@ -6,8 +6,8 @@
 <base href="__OPS_BASE__/" />
 <title>云工作区 · AiToEarn Ops</title>
 <link rel="stylesheet" href="static/styles.css" />
-<link rel="stylesheet" href="static/cloud.css?v=20261209i" />
-<link rel="stylesheet" href="static/cloud-v3.css?v=20261209i" />
+<link rel="stylesheet" href="static/cloud.css?v=20261210a" />
+<link rel="stylesheet" href="static/cloud-v3.css?v=20261210a" />
 </head>
 <body class="cloud-body">
 <header class="cloud-header" hidden>
@@ -58,7 +58,7 @@
     </div>
 
     <div class="screen">
-      <div class="screen-label">② 工作区卡片 · 代理一行说清「出口在哪、从哪中转」</div>
+      <div class="screen-label">② 工作区卡片 · 代理配置与实测出口</div>
       <div id="space-list" aria-live="polite"><p class="empty">正在加载工作区…</p></div>
     </div>
 
@@ -136,7 +136,7 @@
           <textarea id="remote-keyboard" class="remote-keyboard" rows="1" aria-label="向远程浏览器输入文字" autocomplete="off" autocapitalize="off" spellcheck="false" disabled placeholder="输入文字到远程浏览器"></textarea>
         </div>
         <div class="browser-foot">
-          <span id="stream-label" role="status">等待会话</span><span id="session-countdown"></span>
+          <span id="stream-label" role="status">等待会话</span><span id="session-countdown" data-runtime></span>
           <div class="actions"><button id="send-tab" class="browser-button" disabled>发送 Tab</button><button id="reconnect" class="browser-button" disabled>重连画面</button></div>
         </div>
       </section>
@@ -181,24 +181,25 @@
     <div class="workspace-settings-body">
     <label class="field">名称<input name="name" type="text" maxlength="80" required /></label>
     <label class="field">平台<select name="platform"><option value="tiktok">TikTok</option><option value="facebook">Facebook</option></select></label>
-    <label class="field">会话时长（分钟）<input name="timeout_minutes" type="number" min="5" max="360" step="1" required /><small>自定义 5–360 分钟，或选择快捷时长。</small></label>
+    <label class="field"><span id="workspace-duration-label">会话时长（分钟）</span><input name="timeout_minutes" type="number" min="5" max="360" step="1" required /><small>自定义 5–360 分钟，或选择快捷时长。</small></label>
     <div class="duration-presets" aria-label="快捷时长">
       <button type="button" data-minutes="15">15 分钟</button><button type="button" data-minutes="30">30 分钟</button><button type="button" data-minutes="60">60 分钟</button><button type="button" data-minutes="120">120 分钟</button><button type="button" data-minutes="240">240 分钟</button><button type="button" data-minutes="360">360 分钟</button>
     </div>
     <fieldset class="network-options">
       <legend>代理</legend>
       <div class="network-cards">
-        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认代理<small>使用服务器出口</small></span></label>
+        <label><input type="radio" name="proxy_type" value="none" checked /><span>默认代理<small>不指定出口代理</small></span></label>
         <label><input type="radio" name="proxy_type" value="proxy" /><span>系统代理<small>从 Ops 节点中选择</small></span></label>
-        <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>手动填写 HTTP 代理</small></span></label>
+        <label><input type="radio" name="proxy_type" value="external" /><span>外部代理<small>HTTP 或 SOCKS5</small></span></label>
       </div>
     </fieldset>
-    <div class="egress-check">
+    <div id="workspace-network-summary" class="workspace-network-summary" hidden></div>
+    <div class="egress-check" id="workspace-egress-check" hidden>
       <button type="button" id="check-egress" class="ghost-button">核验出口 IP</button>
       <span id="egress-result" class="muted" role="status">启动后核验这台浏览器实际走出去的地址</span>
     </div>
     <section id="system-proxy-fields" class="proxy-picker" aria-labelledby="system-proxy-title" hidden>
-      <div class="picker-head"><h3 id="system-proxy-title">系统代理</h3><p class="muted" id="system-proxy-lead">选一份节点来源，再选节点。启动后这台浏览器的出口就是它。</p></div>
+      <div class="picker-head"><h3 id="system-proxy-title">系统代理</h3><p class="muted" id="system-proxy-lead">选一份节点来源，再选择节点。</p></div>
       <div id="system-proxy-options" class="picker-grid">
         <label class="field">节点来源<select name="proxy_source"></select></label>
         <label class="field">代理节点<select name="proxy_id"></select></label>
@@ -231,23 +232,23 @@
       <p id="workspace-proxy-test-result" class="muted" role="status" hidden></p>
     </section>
     <div id="external-proxy-fields" hidden>
-      <label class="field">HTTP 代理地址<input name="server" type="text" placeholder="http://proxy.example:8080" maxlength="300" autocomplete="off" /><small>请输入以 http:// 开头并带端口的地址。无需认证时，用户名和密码可以留空。</small></label>
+      <p id="external-proxy-note" class="muted"></p>
+      <label class="field">出口代理地址<input name="server" type="text" placeholder="http://proxy.example:8080" maxlength="300" autocomplete="off" /><small>支持 http:// 和 socks5://，地址必须带端口。</small></label>
       <div class="field-row">
         <label class="field">代理用户名（可选）<input name="username" type="text" maxlength="300" autocomplete="off" /></label>
         <label class="field">代理密码（可选）<input name="password" type="password" maxlength="300" autocomplete="new-password" /></label>
       </div>
       <div class="relay-proxy-section">
-        <label class="field">中转代理地址（可选）<input name="relay_server" type="text" placeholder="http://172.18.0.10:7890 或 socks5://..." maxlength="300" autocomplete="off" /><small>可选，留空表示不启用中转，直接连接外部代理。支持 http:// 与 socks5://。</small></label>
+        <label class="field">中转代理地址（可选）<input name="relay_server" type="text" placeholder="socks5://relay.example:1080" maxlength="300" autocomplete="off" /><small>支持 http:// 和 socks5://，地址必须带端口。</small></label>
         <div class="field-row">
           <label class="field">中转用户名（可选）<input name="relay_username" type="text" maxlength="300" autocomplete="off" /></label>
           <label class="field">中转密码（可选）<input name="relay_password" type="password" maxlength="300" autocomplete="new-password" /></label>
         </div>
       </div>
-      <p id="external-proxy-note" class="muted"></p>
     </div>
-    <p class="form-error" role="alert" hidden></p>
     </div>
-    <div class="dialog-foot"><span class="muted workspace-save-note">代理配置在下次启动时生效。</span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
+    <p id="workspace-error" class="form-error" role="alert" hidden></p>
+    <div class="dialog-foot"><span id="workspace-save-note" class="muted workspace-save-note"></span><button type="button" class="ghost-button" data-dismiss>取消</button><button id="save-workspace" class="primary-button" type="submit">保存工作区</button></div>
   </form>
 </dialog>
 
@@ -290,6 +291,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=20261209i" type="module"></script>
+<script src="static/cloud.js?v=20261210a" type="module"></script>
 </body>
 </html>

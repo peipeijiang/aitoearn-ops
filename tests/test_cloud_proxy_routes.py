@@ -120,7 +120,6 @@ def test_existing_direct_external_and_configured_proxy_formats(monkeypatch):
     assert cloud_network.public_workspace({"proxy": external})["proxy"] == {
         "type": "external",
         "server": "http://legacy.test:8080",
-        "username": "u",
         "has_auth": True,
         "has_password": True,
     }
@@ -389,17 +388,15 @@ def test_external_proxy_relay_persistence_password_retention_and_redaction(tmp_p
                 "relay": bad_relay,
             })
 
-    # public_workspace exposes server/username/has_auth/has_password and omits secrets.
+    # Workspace settings expose authentication flags, not stored credentials.
     pub_with_relay = cloud_network.public_workspace({"id": "ws_1", "proxy": saved})["proxy"]
     assert pub_with_relay == {
         "type": "external",
         "server": "http://61.13.170.93:443",
-        "username": "ext-user",
         "has_auth": True,
         "has_password": True,
         "relay": {
             "server": "socks5://172.18.0.10:1080",
-            "username": "ops",
             "has_auth": True,
             "has_password": True,
         },
@@ -412,7 +409,6 @@ def test_external_proxy_relay_persistence_password_retention_and_redaction(tmp_p
     assert pub_without_relay == {
         "type": "external",
         "server": "http://61.13.170.93:443",
-        "username": "ext-user",
         "has_auth": True,
         "has_password": True,
     }
@@ -446,7 +442,6 @@ def test_external_proxy_relay_persistence_password_retention_and_redaction(tmp_p
         assert "ext-secret" not in created.text and "relay-secret" not in created.text
         assert created.json()["proxy"]["relay"] == {
             "server": "http://172.18.0.10:7890",
-            "username": "ops",
             "has_auth": True,
             "has_password": True,
         }

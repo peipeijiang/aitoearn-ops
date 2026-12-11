@@ -229,6 +229,11 @@ def _sync_selection(space_id: str, session: _Session) -> None:
         asyncio.create_task(caster.stop())
 
 
+def session_expires_at(space_id: str) -> str | None:
+    session = _current(space_id)
+    return session.expires_at if session else None
+
+
 def session_state(space_id: str) -> SessionState | None:
     session = _current(space_id)
     if session is None:
