@@ -413,10 +413,12 @@ function exitText(row) {
   const label = String(row?.exit_label || "").trim();
   const exit = String(row?.exit || "").trim();
   const country = countryOf(row, "exit_country");
-  const relay = row?.relay_ip ? "中转 " + relayText(row) : "";
+  const relay = String(row?.relay || "").trim();
+  const relayMode = String(row?.relay_mode || "").trim();
   const head = exit && (exit.includes(".") || exit.includes("[")) ? withCountry(exitLabel(exit), country) : (label || "直连");
   const text = label && exit && head !== label ? label + " · " + head : head;
-  return relay ? text + "（" + relay + "）" : text;
+  const via = relay && (relayMode === "custom" || relayMode === "delegated") ? "经 " + relay : "";
+  return via ? text + "（" + via + "）" : text;
 }
 
 function statsTable(rows) {
