@@ -201,3 +201,20 @@ python3 scripts/accept_cloud_management.py
 新增缺陷修复：`app/browser_channel.py` 在 macOS/Windows 工作站找不到 Chrome → 回退到无 H.264 解码器的 Playwright bundled Chromium，工作区启动必失败；`exitText()` 引用已删除的 `relayText`，外部代理行不显示中转。
 
 镜像带 `org.opencontainers.image.revision` 标签：`docker inspect aitoearn-ops --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'` 直接答「线上跑的是哪个 commit」。构建时传入：`docker compose build --build-arg GIT_SHA=$(git rev-parse HEAD) aitoearn-ops`。
+
+## 服务器如何拿到新代码
+
+`tencent-gpu` 直连 `github.com` 会 `Host key verification failed`，现在改用镜像站拉取，git 元数据与 `main` 保持一致：
+
+```bash
+ssh tencent-gpu
+cd /home/gxwang9/AiToEarn/aitoearn-ops
+git remote -v
+# origin  https://gh-proxy.com/https://github.com/peipeijiang/aitoearn-ops.git (fetch)
+git pull --ff-only origin main
+```
+
+`gh-proxy.com` 只是 `https://github.com/<repo>` 的前缀转发，`info/refs` 与 `git-upload-pack` 都通（实测 1.3s 返回 200，`git ls-remote` 拿到同一 HEAD）。`.env`、`data/` 都在 `.gitignore` 里，`reset`/`pull` 不会碰它们。
+
+没有外网时仍可用 rsync 兜底（排除 `.git/.env/data/.venv/.scratch`）：
+`rsync -az ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/`，但那样服务器上的 `git log` 会失真，发布后应以镜像的 `org.opencontainers.image.revision` 标签为准。
