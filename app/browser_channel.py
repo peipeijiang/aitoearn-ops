@@ -10,9 +10,16 @@ from __future__ import annotations
 import os
 
 CHROME_PATHS = (
+    # Linux containers
     "/usr/bin/google-chrome",
     "/usr/bin/google-chrome-stable",
     "/opt/google/chrome/chrome",
+    # macOS workstations: the same code runs there during development, and the
+    # bundled Chromium has no H.264 decoder, so a miss here hides the failure.
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    # Windows workstations
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
 )
 
 

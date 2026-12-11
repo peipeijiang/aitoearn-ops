@@ -42,3 +42,18 @@ def test_only_chrome_needs_the_sandbox_flag():
     assert browser_channel.channel_args("chrome") == ["--no-sandbox"]
     assert browser_channel.channel_args("chromium") == []
     assert browser_channel.channel_args(None) == []
+
+
+@pytest.mark.parametrize(
+    "binary",
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        "/usr/bin/google-chrome",
+    ],
+)
+def test_chrome_installed_sees_every_supported_platform(monkeypatch, binary):
+    # A workstation hit here matters: the bundled Chromium has no H.264 decoder,
+    # so missing the binary turns every video item into "never ready".
+    monkeypatch.setattr(browser_channel.os.path, "exists", lambda path: path == binary)
+    assert browser_channel.chrome_installed() is True
