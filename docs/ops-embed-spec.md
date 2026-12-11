@@ -1,6 +1,6 @@
 # ops 工作台内嵌方案（右侧主区，不跳转）
 
-状态：**方案与规格，未实施**。本文只描述目标、依据、设计、验收与风险，不含代码改动。
+第 1–11 节是原始方案。当前入口与页面职责见第 12 节。
 
 ## 1. 目标
 
@@ -160,10 +160,12 @@ type PanelState =
 
 不再是「整页跳转」：点侧栏第一项，右侧滑出一块常驻面板，里面用 iframe 载入 `/ops/`，页面本身不导航（`location.pathname` 仍是 `/zh-CN`）。
 
-- 面板脚本 `app/static/ops-dock.js`（约 4.6 KB，无依赖）：宽 `min(1180px, 68vw)`、最窄 760px；`innerWidth < 900` 时整宽 100vw；`Esc` 关闭；面板头部有「新标签页」与「关闭」。
+- 面板脚本位于 `app/static/ops-dock.js`。面板从侧栏标题行的右边缘延伸到视口右侧，宿主视口低于 900 px 时占满宽度。点其他侧栏项时隐藏面板，重新打开复用 iframe。
 - 侧栏项仍是 `<a href="/ops/">`，只接管无修饰键的左键点击，`Cmd/Ctrl/Shift/中键` 保持浏览器原生行为（新标签页打开）。
 - 注入方式：`nginx/nginx.conf:159` 的 `sub_filter` 现在只注入一行 `<script src="/ops/static/ops-dock.js?v=20261209a" defer></script>`。**注意**：直接把 4 KB 以上脚本内联进 `sub_filter` 会触发 `nginx: [emerg] too long parameter`，必须走外部文件。
 - iframe 与父页同源（`http://152.136.42.128:8080`），`frame-ancestors 'self'` 因此放行，无需改 CSP。若以后 ops 换到独立域名，必须显式加白。
 - 登录态复用同源 Cookie；未登录时面板内会显示 ops 的登录页，输入用户名即可（无需密码）。
 
-实测（Playwright，`152.136.42.128:8080`）：1440×900 面板宽 979px、`src=/ops/`、`visibility=visible`、页面 `location.pathname=/zh-CN`；390×844 面板宽 390px；`Esc` 后 `visibility=hidden`。
+线上只读核对确认侧栏脚本加载同源 /ops/。布局验收在本地用仓库的面板脚本挂载同源 iframe，覆盖 1504 px、1142 px 内容区和独立 /ops/。
+
+AiToEarn 宿主负责侧栏入口与 iframe 容器。Ops 页面渲染「素材与发布 / 账号授权」页签。内嵌与独立访问走同一个页面，素材、发布和授权复用已有 API。

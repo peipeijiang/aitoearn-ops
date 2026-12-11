@@ -31,6 +31,7 @@ def test_quick_add_creates_and_opens_authorization_without_typing(tmp_path, monk
             route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
         page.route('http://testserver/**', route_request)
         page.goto('http://testserver/')
+        page.get_by_role('tab', name='账号授权').click()
         page.get_by_role('button', name='添加 TikTok 账号').click()
         page.locator('#auth-add-dialog[open]').wait_for()
         page.locator('#auth-add-submit').click()
@@ -150,6 +151,7 @@ def test_online_sheet_submits_batch_auto_and_pins_human_takeover(tmp_path, monke
             route.fulfill(status=response.status_code, body=response.content, headers=dict(response.headers))
         page.route('http://testserver/**', route_request)
         page.goto('http://testserver/')
+        page.get_by_role('tab', name='账号授权').click()
         page.get_by_role('button', name='在线文档批量登录').click()
         rows = page.locator('#auth-sheet-body tr')
         headers = page.locator('#auth-sheet-table thead th').all_text_contents()
@@ -295,6 +297,7 @@ def test_delete_undestroyed_prompts_confirm_and_bulk_multiselect_actions(tmp_pat
         page.goto('http://testserver/')
 
         # Create 2 active waiting tasks
+        page.get_by_role('tab', name='账号授权').click()
         page.get_by_role('button', name='添加 TikTok 账号').click()
         page.locator('#auth-add-dialog[open]').wait_for()
         page.locator('#auth-add-submit').click()

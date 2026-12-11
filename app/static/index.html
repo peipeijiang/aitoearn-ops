@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="ops-root">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#eef2f6" />
     <title>AiToEarn Ops · 运营工作台</title>
-    <link rel="stylesheet" href="static/styles.css?v=20261203-auto-stage" />
+    <link rel="stylesheet" href="static/styles.css?v=20261211-ops-tabs" />
   </head>
-  <body>
+  <body class="ops-workbench">
     <script>if (window.top !== window.self) document.documentElement.classList.add("embedded");</script>
     <style>html.embedded .topbar{display:none}html.embedded body{padding-top:0}</style>
     <header class="topbar">
@@ -30,8 +30,15 @@
       </div>
     </header>
 
+    <nav class="workspace-nav" aria-label="运营工作台">
+      <div class="workspace-tabs" id="workspace-tabs" role="tablist" aria-label="工作台模块">
+        <button type="button" id="library-tab" role="tab" data-pane="library" aria-controls="library-panel" aria-selected="true">素材与发布</button>
+        <button type="button" id="authorization-tab" role="tab" data-pane="authorization" aria-controls="authorization-panel" aria-selected="false" tabindex="-1">账号授权</button>
+      </div>
+    </nav>
+
     <main class="workspace">
-      <section class="surface-card library-pane" aria-labelledby="library-heading">
+      <section class="workspace-pane surface-card library-pane" id="library-panel" role="tabpanel" aria-labelledby="library-tab" tabindex="0">
         <div class="pane-head">
           <div>
             <h1 id="library-heading">素材与发布库</h1>
@@ -63,13 +70,17 @@
         <div class="toolbar">
           <label class="searchbox">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg>
-            <input id="search-input" type="search" placeholder="搜索标题、标签或文件名" autocomplete="off" />
+            <input id="search-input" type="search" aria-label="搜索素材" placeholder="搜索标题、标签或文件名" autocomplete="off" />
           </label>
           <div class="filters" role="group" aria-label="筛选素材">
-            <button class="filter is-active" data-filter="all">全部</button>
-            <button class="filter" data-filter="video">视频</button>
-            <button class="filter" data-filter="draft">待发布</button>
-            <button class="filter" data-filter="published">已发布</button>
+            <button type="button" class="filter is-active" data-filter="all" aria-pressed="true">全部</button>
+            <button type="button" class="filter" data-filter="video" aria-pressed="false">视频</button>
+            <button type="button" class="filter" data-filter="draft" aria-pressed="false">待发布</button>
+            <button type="button" class="filter" data-filter="published" aria-pressed="false">已发布</button>
+          </div>
+          <div class="draft-views" id="draft-views" role="group" aria-label="素材显示方式">
+            <button type="button" class="view-button" data-view="cards" aria-pressed="true">卡片</button>
+            <button type="button" class="view-button" data-view="list" aria-pressed="false">列表</button>
           </div>
         </div>
 
@@ -78,10 +89,10 @@
           <h2>素材库还是空的</h2>
           <p>点击上方上传第一条视频，入库后即可编辑文案并推送发布</p>
         </div>
-        <div class="draft-grid" id="draft-grid" aria-live="polite"></div>
+        <div class="draft-grid" id="draft-grid" data-view="cards" aria-live="polite"></div>
       </section>
 
-      <aside class="surface-card authorization-panel" aria-labelledby="authorization-heading">
+      <section class="workspace-pane surface-card authorization-panel" id="authorization-panel" role="tabpanel" aria-labelledby="authorization-tab" tabindex="0" hidden>
         <div class="pane-head auth-header">
           <div>
             <h2 id="authorization-heading">TikTok 批量授权</h2>
@@ -145,7 +156,7 @@
           </div>
         </div>
         <div id="authorization-tasks" class="auth-task-list" aria-live="polite">正在读取任务…</div>
-      </aside>
+      </section>
     </main>
 
     <dialog id="auth-confirm-dialog" class="auth-dialog auth-confirm-dialog">
@@ -234,7 +245,7 @@
             <input type="radio" name="proxy_mode" value="default" checked />
             <span>
               <strong>使用统一默认代理</strong>
-              <small id="auth-add-default-proxy-desc">使用右侧「统一默认代理」当前选中的节点或代理</small>
+              <small id="auth-add-default-proxy-desc">使用「统一默认代理」当前选中的节点或代理</small>
             </span>
           </label>
           <label class="proxy-mode-card" data-proxy-mode="external">
@@ -292,7 +303,7 @@
       <div class="auth-sheet-guide">
         <div class="auth-sheet-guide-head">
           <strong>代理列填写格式说明</strong>
-          <span>留空默认走右侧「统一默认代理」；填写后该账号独立走指定代理（密码仅内存使用不入库）</span>
+          <span>留空默认走「统一默认代理」；填写后该账号独立走指定代理（密码仅内存使用不入库）</span>
         </div>
         <div class="auth-sheet-format-grid">
           <div class="auth-format-item">
@@ -474,7 +485,7 @@
     </dialog>
 
     <div class="toast-region" id="toast-region" aria-live="polite"></div>
-    <script src="static/app.js?v=20261208-auth-binding" defer></script>
+    <script src="static/app.js?v=20261211-ops-tabs" defer></script>
   </body>
 </html>
 
