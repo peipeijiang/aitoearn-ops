@@ -539,7 +539,7 @@ def test_network_summary_names_exit_and_relay_without_credentials(db):
     space = cloudspace.create_space(db["db"], name="SG-01", proxy=dict(SG_EXIT))
     assert space["network"] == {"exit": "203.166.135.206:443", "exit_server": SG_EXIT["server"], "relay": "未配置中转",
                                 "relay_mode": "none", "exit_kind": "external",
-                                "exit_label": "203.166.135.206:443"}
+                                "exit_label": "203.166.135.206:443", "exit_has_auth": True}
     serialized = json.dumps(space["network"], ensure_ascii=False)
     assert "QeS2vDcy" not in serialized and "oZBVNsKQ" not in serialized
 
@@ -552,7 +552,8 @@ def test_network_summary_labels_custom_relay_and_direct_workspace(db):
     assert custom["network"] == {"exit": "203.166.135.206:443", "relay": "自定义中转",
                                  "relay_mode": "custom", "exit_kind": "external",
                                  "exit_server": SG_EXIT["server"], "relay_server": "http://172.18.0.10:7890",
-                                 "relay_host": "172.18.0.10", "exit_label": "203.166.135.206:443"}
+                                 "relay_host": "172.18.0.10", "exit_label": "203.166.135.206:443",
+                                 "exit_has_auth": True, "relay_has_auth": True}
     assert "relay-pass" not in json.dumps(custom["network"], ensure_ascii=False)
 
     direct = cloudspace.create_space(db["db"], name="DIRECT")
@@ -592,7 +593,7 @@ def test_api_workspace_payload_carries_network_and_refreshes_on_update(api):
     assert patched["network"] == {"exit": "198.51.100.7:8000", "relay": "未配置中转",
                                   "relay_mode": "none", "exit_kind": "external",
                                   "exit_server": "http://198.51.100.7:8000",
-                                  "exit_label": "198.51.100.7:8000"}
+                                  "exit_label": "198.51.100.7:8000", "exit_has_auth": True}
     assert "secret-pass" not in json.dumps(patched, ensure_ascii=False)
 
 

@@ -100,7 +100,7 @@ def test_batch_row_carries_exit_relay_and_protocol(batch):
         "exit": "198.51.100.9:1080", "relay": "自定义中转", "relay_mode": "custom",
         "exit_kind": "external", "exit_label": "198.51.100.9:1080",
         "exit_server": "socks5://198.51.100.9:1080", "relay_server": "http://172.18.0.10:7890",
-        "relay_host": "172.18.0.10"}
+        "relay_host": "172.18.0.10", "exit_has_auth": True, "relay_has_auth": False}
 
     saved = main._credential_vault().get(items[1]["item"]["id"])
     assert saved["explicit_proxy"]["relay"]["server"] == "http://172.18.0.10:7890"
@@ -117,7 +117,7 @@ def test_batch_row_without_relay_has_no_configured_relay(batch):
     assert network_summary({**proxy, "type": "external"}) == {
         "exit": "203.166.135.206:443", "relay": "未配置中转", "relay_mode": "none",
         "exit_kind": "external", "exit_label": "203.166.135.206:443",
-        "exit_server": "socks5://203.166.135.206:443"}
+        "exit_server": "socks5://203.166.135.206:443", "exit_has_auth": True}
 
 
 def test_bad_exit_row_reports_its_index_and_keeps_neighbours(batch):

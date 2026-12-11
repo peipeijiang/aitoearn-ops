@@ -361,22 +361,13 @@ def _node_endpoint(node: dict[str, Any]) -> str:
     return _safe_server(f"{node.get('type', '')}://{host}:{port}")
 
 
-def _pinned_endpoints(data: dict[str, Any]) -> tuple[str, str, str, str, str]:
+def _pinned_nodes(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None] | None:
     server = _safe_server(data.get("server"))
     if server:
         listener = urlsplit(server)
         if listener.hostname == "aitoearn-auth-proxy" and listener.port is not None:
-            nodes = listener_nodes(settings.proxy_config_dir, listener.port)
-            if nodes:
-                exit_node, relay_node = nodes
-                exit_server = _node_endpoint(exit_node)
-                if not exit_node.get("dialer-proxy") or exit_node["dialer-proxy"] == "DIRECT":
-                    return exit_node["name"], exit_server, "未配置中转", "", "none"
-                relay_server = _node_endpoint(relay_node) if relay_node else ""
-                if relay_server:
-                    return exit_node["name"], exit_server, relay_node["name"], relay_server, "delegated"
-                return exit_node["name"], exit_server, "中转配置未知", "", "unknown"
-    return "出口配置未知", "", "中转配置未知", "", "unknown"
+            return listener_nodes(settings.proxy_config_dir, listener.port)
+    return None
 
 
 def _system_endpoint(ref: Any) -> str:
@@ -392,25 +383,41 @@ def _system_endpoint(ref: Any) -> str:
 def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | None = None) -> dict[str, Any]:
     data = proxy or {}
     kind = data.get("type", "external" if data.get("server") else "none")
+    exit_node = data
+    relay_node = data.get("relay") or {}
     if kind == "pinned":
-        exit_label, exit_server, relay_label, relay_server, relay_mode = _pinned_endpoints(data)
+        exit_node, relay_node = _pinned_nodes(data) or ({}, None)
+        exit_server = _node_endpoint(exit_node)
+        exit_label = exit_node.get("name") or "出口配置未知"
+        relay_server = _node_endpoint(relay_node) if relay_node else ""
+        if relay_server:
+            relay_mode = "delegated"
+        elif exit_node and exit_node.get("dialer-proxy") in (None, "", "DIRECT"):
+            relay_mode = "none"
+        else:
+            relay_mode = "unknown"
     else:
-        relay = data.get("relay") or {}
         exit_server = _system_endpoint(data.get("id")) if kind == "proxy" else _safe_server(data.get("server"))
         exit_label = data.get("name") or _host_port(exit_server)
-        relay_server = _safe_server(relay.get("server")) if has_external_relay(data) else ""
-        relay_label = (relay.get("name") or "自定义中转") if relay_server else "未配置中转"
+        relay_server = _safe_server(relay_node.get("server")) if has_external_relay(data) else ""
         relay_mode = "custom" if relay_server else "none"
+    relay_label = (relay_node.get("name") or "自定义中转") if relay_server else {
+        "unknown": "中转配置未知", "none": "未配置中转",
+    }[relay_mode]
+    exit_kind = {"none": "direct", "proxy": "system"}.get(kind, "external")
     summary = {
-        "exit_kind": {"none": "direct", "proxy": "system"}.get(kind, "external"),
+        "exit_kind": exit_kind,
         "exit_label": exit_label or ("系统代理" if kind == "proxy" else "未配置出口代理"),
         "relay": relay_label,
         "relay_mode": relay_mode,
     }
     if exit_server:
         summary.update(exit=_host_port(exit_server), exit_server=exit_server)
+        if exit_kind == "external":
+            summary["exit_has_auth"] = _public_endpoint(exit_node)["has_auth"]
     if relay_server:
-        summary.update(relay_server=relay_server, relay_host=urlsplit(relay_server).hostname)
+        summary.update(relay_server=relay_server, relay_host=urlsplit(relay_server).hostname,
+                       relay_has_auth=_public_endpoint(relay_node)["has_auth"])
     if egress and egress.get("ip"):
         try:
             summary["measured_egress"] = {"ip": str(ipaddress.ip_address(egress["ip"])), "at": str(egress.get("at") or "")}
