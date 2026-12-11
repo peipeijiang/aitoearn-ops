@@ -199,3 +199,5 @@ python3 scripts/accept_cloud_management.py
 发布：镜像 `sha256:52867ff282ebb78167d4b98d201e077f88d43a1f9d6e3003bd623f04f222e155`；回滚点 `aitoearn-ops:rollback-20261211`（上一版 `sha256:b61567ec…`）。
 
 新增缺陷修复：`app/browser_channel.py` 在 macOS/Windows 工作站找不到 Chrome → 回退到无 H.264 解码器的 Playwright bundled Chromium，工作区启动必失败；`exitText()` 引用已删除的 `relayText`，外部代理行不显示中转。
+
+镜像带 `org.opencontainers.image.revision` 标签：`docker inspect aitoearn-ops --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'` 直接答「线上跑的是哪个 commit」。构建时传入：`docker compose build --build-arg GIT_SHA=$(git rev-parse HEAD) aitoearn-ops`。

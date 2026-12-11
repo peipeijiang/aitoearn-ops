@@ -3,6 +3,12 @@ FROM metacubex/mihomo:v1.19.34@sha256:4c2495d705f152897a58eac410350f243835fd01ce
 
 FROM python:3.12-slim
 
+# The server has no read access to GitHub, so the image carries the commit it was
+# built from; `docker inspect` answers "what is running?" without trusting a checkout.
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=$GIT_SHA
+LABEL org.opencontainers.image.source=https://github.com/peipeijiang/aitoearn-ops
+
 ARG DEBIAN_MIRROR=https://mirrors.cloud.tencent.com/debian
 ARG DEBIAN_SECURITY_MIRROR=https://mirrors.cloud.tencent.com/debian-security
 RUN test -f /etc/apt/sources.list.d/debian.sources \
