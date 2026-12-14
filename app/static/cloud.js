@@ -1,6 +1,6 @@
-import { wireBatchLogin } from "./cloud-batch-login.js?v=1";
+import { wireBatchLogin } from "./cloud-batch-login.js?v=2";
 import { wireCloudBatch } from "./cloud-batch.js?v=20261211-tabs";
-window.__cloudBuild = "cloud-batch-login-1";
+window.__cloudBuild = "cloud-batch-create-1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -2149,6 +2149,60 @@ $(".cloud-header").hidden = embedded;
 setCloudLink($("#cloud-home"), overviewHref());
 $("#new-workspace").onclick = () => openWorkspace();
 wireBatchLogin({ api, rootApi, refresh: loadList, newId: newRequestId });
+const batchCreateDialog = $("#batch-create-workspaces-dialog");
+const batchCreateForm = $("#batch-create-workspaces-form");
+let batchCreateRequest;
+const batchCreateNames = batchCreateForm.elements.names;
+const batchCreateError = $(".form-error", batchCreateForm);
+const batchCreateSubmit = $("[type=submit]", batchCreateForm);
+$("#batch-create-workspaces").onclick = () => {
+  $("#cloud-tab-browsers").click();
+  batchCreateDialog.showModal();
+};
+batchCreateDialog.addEventListener("cancel", (event) => {
+  if (batchCreateForm.inert) event.preventDefault();
+});
+batchCreateForm.onsubmit = async (event) => {
+  event.preventDefault();
+  if (batchCreateForm.inert) return;
+  notice(batchCreateError);
+  const names = batchCreateNames.value.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+  if (!names.length || names.length > 50 || names.some((name) => [...name].length > 80)) {
+    notice(batchCreateError, "请输入 1–50 个工作区名称，每行最多 80 个字符。");
+    batchCreateNames.focus();
+    return;
+  }
+  batchCreateRequest ||= { request_id: newRequestId(), names };
+  batchCreateForm.inert = true;
+  try {
+    const { workspaces } = await api("/batch-create", "POST", batchCreateRequest, AbortSignal.timeout(15000));
+    batchCreateRequest = null;
+    batchCreateNames.readOnly = false;
+    batchCreateForm.reset();
+    batchCreateSubmit.textContent = "确认创建";
+    batchCreateDialog.close();
+    $("#batch-create-result").textContent = "已创建 " + workspaces.length + " 个工作区。";
+    $("#cloud-browser-search").value = "";
+    $("#cloud-browser-search").dispatchEvent(new Event("input"));
+    // Wait out any list request that started before the creation completed.
+    await listLoading?.catch(() => {});
+    await loadList().catch(() => {});
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) {
+      batchCreateRequest = null;
+      batchCreateNames.readOnly = false;
+      batchCreateSubmit.textContent = "确认创建";
+      notice(batchCreateError, error.message);
+    } else {
+      batchCreateNames.readOnly = true;
+      batchCreateSubmit.textContent = "核实创建结果";
+      notice(batchCreateError, "创建结果待确认。请点击「核实创建结果」查询这批工作区。");
+    }
+  } finally {
+    batchCreateForm.inert = false;
+    (batchCreateDialog.open ? batchCreateSubmit : $("#batch-create-workspaces")).focus();
+  }
+};
 $("#mode-create").onclick = () => { $("#mode-dialog").close(); openWorkspace(null, state.mode); };
 for (const radio of $$('input[name="proxy_type"]', workspaceForm)) radio.onchange = updateProxyFields;
 $("#refresh-system-proxies").onclick = updateProxyFields;

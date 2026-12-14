@@ -2,7 +2,7 @@ const fields = {
   account: ["账号", "账号", 160],
   password: ["密码", "", 200],
   totp: ["2FA", "可选", 400],
-  relay: ["中转代理", "留空使用默认配置", 300],
+  relay: ["中转代理", "留空不添加中转", 300],
   exit: ["出口代理", "host:port:用户名:密码", 320],
   protocol: ["协议", "", 0],
 };
@@ -220,6 +220,7 @@ export function wireBatchLogin({ api, rootApi, refresh, newId }) {
         const labels = { completed: "登录成功", waiting: "登录中", awaiting_review: "待确认授权", failed: "登录失败", expired: "任务已过期", canceled: "任务已取消" };
         kind = ["failed", "expired", "canceled"].includes(row.taskStatus) ? "failed" : "done";
         label = labels[row.taskStatus] || "已入队";
+        if (row.tunnelFailed) copy = "代理隧道未建立，浏览器尚未打开授权页。";
       } else if (row.pending) {
         summary.pending += 1;
         kind = busy ? "busy" : "pending";
@@ -419,8 +420,13 @@ export function wireBatchLogin({ api, rootApi, refresh, newId }) {
       polling = true;
       try {
         const { items } = await rootApi("authorization-tasks");
-        const statuses = new Map(items.map((item) => [item.id, item.status]));
-        for (const row of rows) if (statuses.has(row.taskId)) row.taskStatus = statuses.get(row.taskId);
+        const tasks = new Map(items.map((item) => [item.id, item]));
+        for (const row of rows) {
+          const task = tasks.get(row.taskId);
+          if (!task) continue;
+          row.taskStatus = task.status;
+          row.tunnelFailed = task.status === "failed" && task.attention_reason?.includes("ERR_TUNNEL_CONNECTION_FAILED");
+        }
         render();
       } catch { /* Keep the last confirmed state while the task list is unavailable. */ }
       finally { polling = false; schedulePoll(); }

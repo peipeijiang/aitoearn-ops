@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
@@ -17,7 +18,7 @@ AUTH = {"username": "operator", "password": "fixture-only"}
 ENDPOINT = "**/api/cloud-spaces/batch-login"
 
 
-def exercise(browser, origin, evidence, main, set_authorization_status):
+def exercise(browser, origin, evidence, main, set_authorization_status, update_authorization_attention):
     for width, prefix in ((1504, ""), (1142, "/ops")):
         context = browser.new_context(http_credentials=AUTH, viewport={"width": width, "height": 900})
         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
@@ -128,6 +129,12 @@ def exercise(browser, origin, evidence, main, set_authorization_status):
         set_authorization_status(main.settings.db_path, task, "completed")
         expect(rows.first.get_by_text("登录成功", exact=True)).to_be_visible(timeout=5000)
         if prefix:
+            other_link = rows.nth(1).get_by_role("link", name="查看任务")
+            other_task = other_link.get_attribute("href").split("authorization_task=")[1]
+            update_authorization_attention(main.settings.db_path, other_task,
+                                           attention_reason="net::ERR_TUNNEL_CONNECTION_FAILED")
+            set_authorization_status(main.settings.db_path, other_task, "failed")
+            expect(rows.nth(1)).to_contain_text("代理隧道未建立，浏览器尚未打开授权页。", timeout=5000)
             with page.expect_popup() as popup:
                 link.click()
             target = popup.value
@@ -140,6 +147,68 @@ def exercise(browser, origin, evidence, main, set_authorization_status):
             assert len(main.auto_queue) == before + len(names)
         assert not errors, errors
         context.close()
+
+
+def exercise_batch_create(browser, origin, evidence):
+    for width, prefix, suffix in ((1504, "", "wide"), (1142, "/ops", "narrow")):
+        page = browser.new_page(http_credentials=AUTH, viewport={"width": width, "height": 900})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/") else route.abort())
+        list_path = prefix + "/cloud-space"
+        page.goto(origin + list_path)
+        cards = page.locator("#space-list [data-workspace]")
+        expect(page.locator("#space-list")).not_to_contain_text("正在加载工作区")
+        before = cards.count()
+        page.get_by_role("button", name="批量创建工作区", exact=True).click()
+        dialog = page.get_by_role("dialog", name="批量创建工作区")
+        names = [f"演示工作区-{suffix}-{i:02d}" for i in range(1, 11)]
+        inputs = dialog.get_by_role("textbox", name="工作区名称")
+        inputs.fill("\n".join(names))
+        expect(dialog).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        requests = []
+        page.on("request", lambda req: requests.append(req.post_data_json)
+                if req.method == "POST" and req.url.endswith("/batch-create") else None)
+
+        def drop_response(route):
+            response = route.fetch()
+            assert response.status == 201
+            assert len({space["id"] for space in response.json()["workspaces"]}) == 10
+            route.abort("timedout")
+
+        if prefix:
+            page.route("**/api/cloud-spaces/batch-create", drop_response, times=1)
+        button = dialog.get_by_role("button", name="确认创建")
+        button.evaluate("button => { button.click(); button.click(); }")
+        if prefix:
+            expect(dialog.get_by_role("alert")).to_contain_text("创建结果待确认")
+            assert inputs.get_attribute("readonly") is not None
+            dialog.get_by_role("button", name="核实创建结果").click()
+        expect(dialog).not_to_be_visible()
+        expect(page.locator("#batch-create-result")).to_have_text("已创建 10 个工作区。")
+        expect(cards).to_have_count(before + 10)
+        assert len(requests) == (2 if prefix else 1) and requests[0] == requests[-1]
+        assert requests[0]["names"] == names
+        assert urlsplit(page.url).path == list_path
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        new_cards = cards.filter(has_text=f"演示工作区-{suffix}-")
+        expect(new_cards).to_have_count(10)
+        for card, name in zip(new_cards.all(), names):
+            expect(card.locator(".name")).to_have_text(name)
+            expect(card).to_contain_text("已停止")
+        page.screenshot(path=evidence / f"workspace-{suffix}.png")
+        for offset in (0, 9):
+            card = new_cards.nth(offset)
+            workspace_id = card.get_attribute("data-workspace")
+            card.get_by_role("link", name="打开工作区").click()
+            expect(page.locator("#space-title")).to_have_text(names[offset])
+            assert urlsplit(page.url).path == f"{list_path}/{workspace_id}"
+            page.get_by_role("link", name="返回工作区").click()
+            expect(new_cards).to_have_count(10)
+            assert urlsplit(page.url).path == list_path
+        assert not errors, errors
+        page.close()
 
 
 def main():
@@ -155,7 +224,7 @@ def main():
                           OPS_PUBLIC_BASE_URL=origin, AITOEARN_API_BASE=origin)
         from app import main as ops
         from app.cloudspace import init_cloud_schema
-        from app.db import init_db, set_authorization_status
+        from app.db import init_db, set_authorization_status, update_authorization_attention
 
         init_db(ops.settings.db_path)
         init_cloud_schema(ops.settings.db_path)
@@ -174,12 +243,13 @@ def main():
                 time.sleep(0.02)
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(channel=args.channel)
-                exercise(browser, origin, args.out, ops, set_authorization_status)
+                exercise(browser, origin, args.out, ops, set_authorization_status, update_authorization_attention)
+                exercise_batch_create(browser, origin, args.out)
                 browser.close()
         finally:
             server.should_exit = True
             worker.join(5)
-    print("Cloud sheet passed at /cloud-space and /ops/cloud-space (1504 px and 1142 px).")
+    print("Cloud workspace creation and login sheet passed at /cloud-space and /ops/cloud-space (1504 px and 1142 px).")
 
 
 if __name__ == "__main__":

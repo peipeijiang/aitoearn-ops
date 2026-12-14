@@ -7,7 +7,7 @@
 <title>云工作区 · AiToEarn Ops</title>
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="static/styles.css" />
-<link rel="stylesheet" href="static/cloud.css?v=cloud-batch-login-1" />
+<link rel="stylesheet" href="static/cloud.css?v=cloud-batch-create-1" />
 <link rel="stylesheet" href="static/cloud-v3.css?v=20261211-tabs" />
 </head>
 <body class="cloud-body">
@@ -30,6 +30,7 @@
       </div>
       <div class="top-actions">
         <button class="btn ghost" id="batch-login" type="button">批量登录</button>
+        <button class="btn ghost" id="batch-create-workspaces" type="button">批量创建工作区</button>
         <button class="btn primary" id="new-workspace" type="button">＋ 创建新工作区</button>
       </div>
     </div>
@@ -46,11 +47,13 @@
           <button type="button" data-cloud-view="list" aria-pressed="false">紧凑列表</button>
         </div>
       </div>
+      <div id="batch-create-result" class="muted" role="status"></div>
       <div id="space-list" aria-live="polite"><p class="empty">正在加载工作区…</p></div>
 
 <section class="screen" id="batch-screen" aria-labelledby="batch-title" hidden>
   <div class="screen-label" id="batch-title">批量登录 · 在线表格，一行一个账号；中转可空，出口必填</div>
-  <p class="note batch-note">出口格式 <code>host:port:用户名:密码</code>，例如 <code>192.0.2.10:443:user:pass</code>；中转留空表示使用默认中转（SG-Relay）。支持从 Excel / CSV 整块粘贴，确认入队后清除该行的密码、2FA 和代理认证输入。</p>
+  <p class="note batch-note">本表提交 Ops 账号授权任务。需要新建浏览器，请返回云工作区并选择「批量创建工作区」。</p>
+  <p class="note batch-note">出口格式 <code>host:port:用户名:密码</code>，例如 <code>192.0.2.10:443:user:pass</code>；中转留空时，表格不会给外部出口添加中转。支持从 Excel / CSV 整块粘贴，确认入队后清除该行的密码、2FA 和代理认证输入。</p>
   <div class="table sheet" id="sheet">
     <div class="batch-scroll" tabindex="0" role="region" aria-label="批量登录表格">
     <table class="batch-table" id="batch-table">
@@ -268,6 +271,18 @@
   </form>
 </dialog>
 
+<dialog id="batch-create-workspaces-dialog" aria-labelledby="batch-create-workspaces-title">
+  <form id="batch-create-workspaces-form">
+    <div class="dialog-head"><h2 id="batch-create-workspaces-title">批量创建工作区</h2></div>
+    <label class="field">工作区名称<textarea name="names" rows="8" required spellcheck="false" placeholder="每行一个名称，最多 50 个"></textarea></label>
+    <p class="muted">每行创建一个待启动的工作区。创建后可打开各自的浏览器完成登录。</p>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="dialog-foot">
+      <button type="button" class="quiet-button" data-dismiss>关闭</button>
+      <button type="submit" class="primary-button">确认创建</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="cloud-batch-dialog" aria-labelledby="cloud-batch-title">
   <form id="cloud-batch-form">
     <div class="dialog-head"><h2 id="cloud-batch-title">新建批量任务</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
@@ -336,6 +351,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=cloud-batch-login-1" type="module"></script>
+<script src="static/cloud.js?v=cloud-batch-create-1" type="module"></script>
 </body>
 </html>
