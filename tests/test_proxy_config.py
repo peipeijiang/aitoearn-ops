@@ -208,6 +208,7 @@ def test_add_dialog_external_proxy_ui_flow(tmp_path, monkeypatch):
         page.route('http://testserver/**', route_request)
         page.goto('http://testserver/')
 
+        page.get_by_role('tab', name='账号授权').click()
         page.get_by_role('button', name='添加 TikTok 账号').click()
         page.locator('#auth-add-dialog[open]').wait_for()
         page.locator('label[data-proxy-mode="external"]').click()

@@ -98,7 +98,7 @@
 .cw .note code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f7;padding:1px 5px;border-radius:4px;font-size:11.5px}
 .cw .seg{display:inline-flex;background:#f2f4f7;border-radius:9px;padding:3px}
 .cw .seg button{border:0;background:transparent;padding:6px 13px;border-radius:7px;font-size:12.5px;color:#475467;cursor:pointer}
-.cw .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.10);font-weight:600}
+.cw .seg button:is(.on,[aria-selected="true"]){background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(16,24,40,.10);font-weight:600}
 /* product-specific glue: keep the design's look, drop mock-only scaffolding */
 .cw{padding:26px 24px 72px;max-width:1240px;margin:0 auto}
 .cw .top{padding:18px 0 20px}
@@ -164,3 +164,32 @@
 #workspace-dialog .egress-check:not([hidden]){display:flex;gap:10px;align-items:center;margin-top:12px}
 #workspace-dialog .egress-check .muted{font-size:12.5px}
 #workspace-dialog .egress-check [data-failed="true"]{color:var(--red)}
+
+.cw .cloud-overview-tabs{display:flex;width:max-content;margin-bottom:18px}
+.cw .cloud-browser-tools{justify-content:space-between;height:auto}
+.cw .cloud-browser-tools .search{margin-left:0;padding:0}
+.cw .cloud-browser-tools .search input{width:200px;border:0;background:transparent;padding:5px 10px}
+.cw #space-list[data-view="list"]{grid-template-columns:minmax(0,1fr);gap:6px}
+.cw #space-list[data-view="list"] .card{display:grid;grid-template-columns:minmax(140px,1fr) minmax(102px,.75fr) minmax(118px,.9fr) minmax(170px,1.7fr) minmax(183px,1.25fr);align-items:center;gap:8px 12px;padding:10px 12px}
+.cw #space-list[data-view="list"] :is(.spark,.id,.meta .login-at,.meta > span:first-child){display:none}
+.cw #space-list[data-view="list"] .card-head{flex-direction:column;gap:4px}
+.cw .account-cell{display:grid;align-content:center;gap:5px}
+.cw #space-list[data-view="list"] .net-chip:nth-child(n+3){font-size:10px}
+.cw #space-list[data-view="list"] .card-foot .actions{flex-wrap:wrap;gap:4px 8px}
+.cw #space-list[data-view="list"] .net-chips{display:flex;flex-wrap:wrap}
+.cw #space-list[data-view="list"] .card-foot{border:0;padding:0}
+.cw #space-list .card :is(.name,.account,.net-chip){overflow-wrap:anywhere}
+.cloud-task-head,.cloud-selection-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cloud-batch-record{padding:12px 16px;margin:12px 0;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.cloud-batch-results details{padding:6px 0;border-top:1px solid var(--line)}
+.cloud-batch-results p{margin:6px 0}
+#cloud-batch-dialog{width:min(680px,calc(100vw - 24px))}
+#cloud-batch-dialog fieldset{min-width:0;border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+#cloud-batch-dialog legend{font-weight:650;padding:0 6px}
+#cloud-batch-options{display:grid;max-height:172px;overflow:auto;margin-top:8px}
+#cloud-batch-options label{padding:5px 2px;overflow-wrap:anywhere}
+#cloud-batch-options input,.cloud-selection-tools input[type="checkbox"]{width:auto}
+.external-proxy-current{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:4px;overflow-wrap:anywhere}
+.external-proxy-current dd{margin:0}
+@media(max-width:820px){.cw #space-list[data-view="list"] .card{display:flex;align-items:stretch}}
+@media(max-width:580px){.cw .top{flex-wrap:wrap}.cw .top-actions{flex-wrap:wrap}}

@@ -424,13 +424,23 @@ listeners:
             net = data["network"]
             assert net["exit_label"] == "Resolved exit"
             assert net["exit_server"] == "http://current-exit.example:4380"
+            assert net["exit_has_auth"] is True
             assert net["measured_egress"]["ip"] == "192.0.2.10"
             assert net["relay_mode"] == relay_mode
             if relay_mode == "delegated":
                 assert net["relay"] == "Synthetic relay"
                 assert net["relay_server"] == "socks5://relay.example:1080"
+                assert net["relay_has_auth"] is True
             else:
                 assert "relay_server" not in net
+                assert "relay_has_auth" not in net
                 assert net["relay"] == ("未配置中转" if relay_mode == "none" else "中转配置未知")
+
+            changed = await client.patch(path(space), json={"timeout_seconds": 1800})
+            assert changed.status_code == 200
+            reloaded = (await client.get(path(space))).json()
+            assert reloaded["timeout_seconds"] == 1800
+            assert reloaded["network"] == net
+            assert reloaded["proxy"] == data["proxy"]
 
     asyncio.run(asyncio.wait_for(scenario(), timeout=5))

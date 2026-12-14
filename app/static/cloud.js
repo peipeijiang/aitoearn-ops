@@ -1,4 +1,5 @@
-window.__cloudBuild = "20261211b";
+import { wireCloudBatch } from "./cloud-batch.js?v=20261211-tabs";
+window.__cloudBuild = "20261211-tabs";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -28,6 +29,7 @@ const state = {
   spaces: null, space: null, session: null, scripts: [], mode: null, pane: "run",
   history: { page: 1, items: [], total: 0 }, busyExecution: null,
   stream: null, workspaceDialog: null, schedule: null, confirm: null,
+  browserSearch: "",
   stats: { window: "7d", platform: "", search: "", payload: null, error: "" },
 };
 const workspaceForm = $("#workspace-form");
@@ -158,23 +160,29 @@ function withCountry(text, country) {
   return country ? country + " · " + text : text;
 }
 
-function configuredNetwork(space) {
+function configuredEndpoints(space) {
   const net = space.network || {};
-  const proxy = space.proxy || {};
-  const kind = proxy.type || (proxy.server ? "external" : "none");
-  const external = kind === "external" || kind === "pinned";
-  const managed = proxy.managed || kind === "pinned";
-  const exitServer = safeAddress(net.exit_server || (!managed ? proxy.server : ""));
-  const relayServer = safeAddress(net.relay_server || (!managed ? proxy.relay?.server : ""));
-  const exitName = proxy.name || net.exit_label;
-  const exitTitle = external ? "外部代理" : kind === "proxy" ? "系统代理" : "未配置出口代理";
-  const relayName = relayServer ? net.relay : "";
-  const relayFallback = net.relay_mode === "unknown" || (managed && !net.relay_mode) ? "中转配置未知" : "未配置中转";
+  const exitTitle = { external: "外部代理", system: "系统代理", direct: "未配置出口代理" }[net.exit_kind];
+  const describe = (name, server, hasAuth) => [
+    name, safeAddress(server), typeof hasAuth === "boolean" ? (hasAuth ? "已配置认证" : "未配置认证") : "",
+  ].filter(Boolean).join(" · ");
+  return {
+    exitKind: net.exit_kind,
+    exitTitle,
+    exit: net.exit_server
+      ? describe(net.exit_label === net.exit ? "" : net.exit_label, net.exit_server, net.exit_has_auth)
+      : net.exit_label || "出口配置未知",
+    relay: net.relay_server ? describe(net.relay, net.relay_server, net.relay_has_auth) : net.relay || "中转配置未知",
+  };
+}
+
+function configuredNetwork(space) {
+  const { exitTitle, exit, relay } = configuredEndpoints(space);
   return [
-    ["配置出口", [exitTitle, kind !== "none" && exitName !== net.exit && exitName !== exitTitle ? exitName : "", exitServer].filter(Boolean).join(" · ")],
-    ["配置中转", relayServer ? [relayName, relayServer].filter(Boolean).join(" · ") : relayFallback],
+    ["配置出口", exitTitle && exitTitle !== exit ? exitTitle + " · " + exit : exit],
+    ["配置中转", relay],
     ...(space.pin?.relay?.name ? [["历史绑定来源", space.pin.relay.name]] : []),
-    ["上次实测出口", net.measured_egress?.ip || "待核验"],
+    ["上次实测出口", space.network?.measured_egress?.ip || "待核验"],
   ];
 }
 
@@ -241,7 +249,7 @@ function sparkBars(stat) {
 }
 
 function statusPill(space) {
-  const map = { running: ["run", "运行中"], failed: ["bad", "启动失败"], stopped: ["", "已停止"] };
+  const map = { starting: ["warn", "启动中"], stopping: ["warn", "停止中"], running: ["run", "运行中"], failed: ["bad", "启动失败"], stopped: ["", "已停止"] };
   const [tone, label] = map[space?.status] || ["warn", "待验证"];
   return '<span class="pill ' + tone + '"><i></i>' + escapeHtml(label) + "</span>";
 }
@@ -249,20 +257,21 @@ function statusPill(space) {
 function renderSpaceCard(space) {
   const card = document.createElement("article");
   card.className = "card";
+  card.dataset.workspace = space.id;
   const handle = String(space.account_handle || space.handle || "").trim();
   const login = space.logged_in_at || space.last_login_at;
   const stat = statFor(space);
-  const account = handle ? (handle.startsWith("@") ? handle : "@" + handle) : "未登录";
+  const account = handle ? (handle.startsWith("@") ? handle : "@" + handle) : "未关联账号";
   const tags = [loginChip(space), '<span class="tag">' + escapeHtml(platformLabel(space.platform)) + "</span>"];
   if (stat) tags.push('<span class="tag">今日 ' + (Number(stat.today?.runs) || 0) + " 次 · "
     + escapeHtml(secondsLabel(stat.today?.seconds)) + "</span>");
   card.innerHTML = '<div class="card-head"><div><div class="name"></div><div class="id"></div></div>'
     + statusPill(space) + "</div>"
-    + '<div class="account' + (handle ? "" : " none") + '"></div>'
+    + '<div class="account-cell"><div class="account' + (handle ? "" : " none") + '"></div>'
+    + '<div class="tags">' + tags.join("") + "</div></div>"
     + '<div class="meta"><span>登录</span><span class="login-at"></span>'
     + '<span>容器</span><span class="mono container"></span></div>'
     + '<div class="net-chips">' + networkChips(space) + '</div>'
-    + '<div class="tags">' + tags.join("") + "</div>"
     + sparkBars(stat)
     + '<div class="card-foot"><span class="grow"></span><div class="actions"></div></div>';
   $(".name", card).textContent = space.name;
@@ -275,7 +284,7 @@ function renderSpaceCard(space) {
   const controls = $(".actions", card);
   const enter = document.createElement("a");
   setCloudLink(enter, spaceHref(space.id));
-  enter.textContent = space.status === "running" ? "进入" : "养号";
+  enter.textContent = "打开工作区";
   enter.className = "btn primary card-cta";
   enter.dataset.focusKey = space.id + ":enter";
   const stage = document.createElement("a");
@@ -314,7 +323,7 @@ function renderSpaceCard(space) {
 
 function renderList() {
   const host = $("#space-list");
-  const signature = JSON.stringify(state.spaces);
+  const signature = JSON.stringify([state.spaces, state.browserSearch]);
   if (host.dataset.signature === signature) return;
   const focusKey = host.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
   host.dataset.signature = signature;
@@ -335,7 +344,8 @@ function renderList() {
   // jumps ahead of the ones an operator already recognises.
   const ordered = [...state.spaces].sort((a, b) =>
     String(a.platform).localeCompare(String(b.platform)) || String(a.name).localeCompare(String(b.name), "zh"));
-  for (const space of ordered) grid.append(renderSpaceCard(space));
+  for (const space of filterWorkspaces(ordered, state.browserSearch)) grid.append(renderSpaceCard(space));
+  if (!grid.children.length) grid.textContent = "没有匹配的工作区。";
   if (focusKey) $$('[data-focus-key]', host).find((el) => el.dataset.focusKey === focusKey)?.focus({ preventScroll: true });
 }
 
@@ -345,6 +355,7 @@ function loadList() {
   listLoading = api().then(({ spaces }) => {
     state.spaces = spaces;
     renderList();
+    $("#new-cloud-batch").disabled = !spaces.length;
     syncWorkspaceSettings(spaces.find((space) => space.id === state.workspaceDialog?.space?.id));
   }).catch((error) => {
     const host = $("#space-list");
@@ -505,14 +516,43 @@ async function loadStats() {
   if (request === statsRequest) renderStats();
 }
 
+function filterWorkspaces(spaces, search, status = "") {
+  const query = search.trim().toLowerCase();
+  return spaces.filter((space) => (!status || space.status === status)
+    && [space.name, space.account_handle, space.handle].some((value) => String(value || "").toLowerCase().includes(query)));
+}
+
 function displayOverview() {
-  // The v3 layout stacks all three screens on one page (data, cards, batch
-  // sheet): the operator reads state, then acts, without switching tabs.
   $("#overview").hidden = false;
-  for (const id of ["#browser-overview", "#automation-overview", "#data-overview", "#guide"]) {
-    const node = $(id);
-    if (node) node.hidden = true;
+  const tabs = $$(".cloud-overview-tabs [role=tab]");
+  function select(tab, focus = false) {
+    for (const item of tabs) {
+      item.setAttribute("aria-selected", String(item === tab));
+      item.tabIndex = item === tab ? 0 : -1;
+      document.getElementById(item.getAttribute("aria-controls")).hidden = item !== tab;
+    }
+    if (focus) tab.focus();
   }
+  for (const tab of tabs) tab.onclick = () => select(tab);
+  $(".cloud-overview-tabs").onkeydown = (event) => {
+    const active = tabs.indexOf(event.target);
+    if (active < 0) return;
+    const next = { Home: 0, End: 1, ArrowLeft: 1 - active, ArrowRight: 1 - active }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    select(tabs[next], true);
+  };
+  if (query.get("view") === "automation") select(tabs[1]);
+  const tools = $$("[data-cloud-view]");
+  for (const control of tools) control.onclick = () => {
+    $("#space-list").dataset.view = control.dataset.cloudView;
+    for (const item of tools) item.setAttribute("aria-pressed", String(item === control));
+  };
+  $("#cloud-browser-search").oninput = (event) => {
+    state.browserSearch = event.target.value;
+    if (state.spaces) renderList();
+  };
+  wireCloudBatch({ spaces: () => state.spaces || [], filterWorkspaces, escapeHtml, statusText });
   const windows = $$("#overview [data-window]");
   for (const control of windows) {
     control.classList.toggle("on", control.dataset.window === state.stats.window);
@@ -821,6 +861,11 @@ function renderWorkspaceSettings(draft) {
   const summary = $("#workspace-network-summary");
   summary.hidden = !space;
   summary.innerHTML = space ? networkChips(space) : "";
+  const current = $("#external-proxy-current");
+  const { exitKind, exit, relay } = configuredEndpoints(space || {});
+  current.hidden = exitKind !== "external";
+  current.innerHTML = current.hidden ? "" : [["当前外部代理", exit], ["当前中转代理", relay]]
+    .map(([label, value]) => "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>").join("");
   $("#workspace-egress-check").hidden = space?.status !== "running";
 }
 
@@ -857,7 +902,7 @@ function openWorkspace(space = null, mode = null, intent = "settings") {
   }
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
-  $("#external-proxy-note").textContent = managed ? "留空保留当前绑定。更换线路时填写新的出口地址及所需认证。"
+  $("#external-proxy-note").textContent = managed ? "下方填写的是替换配置。留空保留当前线路及认证。"
     : "地址不变时，空白认证字段会保留已有设置。";
   $("#egress-result").textContent = "通过当前浏览器核验实际出口。";
   delete $("#egress-result").dataset.failed;
@@ -1248,6 +1293,7 @@ function applyPaste(text) {
 }
 
 function openBatch() {
+  $("#cloud-tab-browsers").click();
   ensureBatchRows();
   notice($("#batch-error"));
   notice($("#batch-note"));

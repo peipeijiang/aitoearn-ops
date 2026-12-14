@@ -5,6 +5,9 @@ const state = {
   selected: null,
   filter: "all",
   query: "",
+  view: "cards",
+  pane: "library",
+  paneScroll: { library: 0, authorization: 0 },
   uploading: false,
 };
 
@@ -12,6 +15,12 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 
 const elements = {
+  panes: {
+    library: $("#library-panel"),
+    authorization: $("#authorization-panel"),
+  },
+  tabs: $$("#workspace-tabs [role=tab]"),
+  views: $$("#draft-views [data-view]"),
   grid: $("#draft-grid"),
   empty: $("#empty-state"),
   search: $("#search-input"),
@@ -218,7 +227,8 @@ async function loadMeta() {
 }
 
 function renderDrafts() {
-  elements.grid.innerHTML = state.drafts
+  elements.grid.innerHTML =
+    '<div class="draft-list-heading" aria-hidden="true"><span></span><span>标题</span><span>类型</span><span>状态</span><span>入库时间</span></div>' + state.drafts
     .map((draft, index) => {
       const thumb = draft.thumbnail_url
         ? `<img src="${escapeHTML(draft.thumbnail_url)}" alt="" loading="lazy" />`
@@ -228,10 +238,9 @@ function renderDrafts() {
         : "";
       const tags = (draft.tags || []).slice(0, 3).map((tag) => `<span>${escapeHTML(tag)}</span>`).join("");
       return `
-        <button class="draft-card" data-draft-id="${escapeHTML(draft.id)}" style="animation-delay:${Math.min(index * 28, 240)}ms">
+        <button type="button" class="draft-card" data-draft-id="${escapeHTML(draft.id)}" style="animation-delay:${Math.min(index * 28, 240)}ms">
           <div class="card-media">
             ${thumb}
-            ${statusPill(draft.status)}
             ${duration}
           </div>
           <div class="card-body">
@@ -240,8 +249,9 @@ function renderDrafts() {
               <p class="card-subtitle">${escapeHTML(draft.body || draft.notes || "尚未生成发布文案")}</p>
             </div>
             <div class="card-tags">${tags}</div>
-            <div class="card-meta"><span>${escapeHTML(draft.media_type === "video" ? "视频" : "图片")} · ${escapeHTML(formatBytes(draft.size_bytes))}</span><span>${escapeHTML(formatDate(draft.created_at))}</span></div>
+            <div class="card-meta"><span class="card-type">${escapeHTML(draft.media_type === "video" ? "视频" : "图片")}<span class="card-size"> · ${escapeHTML(formatBytes(draft.size_bytes))}</span></span><span class="card-time">${escapeHTML(formatDate(draft.created_at))}</span></div>
           </div>
+          ${statusPill(draft.status)}
         </button>`;
     })
     .join("");
@@ -540,6 +550,57 @@ function uploadFile(file) {
   xhr.send(form);
 }
 
+function selectPane(pane, focus = false) {
+  if (pane !== state.pane) {
+    const previous = elements.panes[state.pane];
+    state.paneScroll[state.pane] = previous.scrollTop;
+    previous.hidden = true;
+    state.pane = pane;
+    const current = elements.panes[pane];
+    current.hidden = false;
+    current.scrollTop = state.paneScroll[pane];
+  }
+  elements.tabs.forEach((tab) => {
+    const active = tab.dataset.pane === state.pane;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    if (active && focus) tab.focus({ preventScroll: true });
+  });
+}
+
+elements.tabs.forEach((tab) => {
+  tab.addEventListener("click", () => selectPane(tab.dataset.pane));
+});
+$("#workspace-tabs").addEventListener("keydown", (event) => {
+  const index = elements.tabs.findIndex((tab) => tab.dataset.pane === state.pane);
+  let next;
+  if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = elements.tabs.length - 1;
+  else if (event.key === "ArrowLeft") next = (index + elements.tabs.length - 1) % elements.tabs.length;
+  else if (event.key === "ArrowRight") next = (index + 1) % elements.tabs.length;
+  else return;
+  event.preventDefault();
+  selectPane(elements.tabs[next].dataset.pane, true);
+});
+
+elements.views.forEach((button) => {
+  button.addEventListener("click", () => {
+    if (state.view === button.dataset.view) return;
+    const panel = elements.panes.library;
+    const toolbarBottom = $(".toolbar").getBoundingClientRect().bottom;
+    const anchor = [...elements.grid.querySelectorAll("[data-draft-id]")]
+      .find((card) => card.getBoundingClientRect().bottom > toolbarBottom);
+    const anchorOffset = anchor?.getBoundingClientRect().top - toolbarBottom;
+    const wasScrolled = panel.scrollTop > 0;
+    state.view = button.dataset.view;
+    elements.grid.dataset.view = state.view;
+    elements.views.forEach((view) => view.setAttribute("aria-pressed", String(view.dataset.view === state.view)));
+    if (wasScrolled && anchor) {
+      panel.scrollTop += anchor.getBoundingClientRect().top - toolbarBottom - Math.max(anchorOffset, 0);
+    }
+  });
+});
+
 let searchTimer;
 elements.search.addEventListener("input", () => {
   state.query = elements.search.value.trim();
@@ -549,7 +610,10 @@ elements.search.addEventListener("input", () => {
 
 $$(".filter").forEach((button) => {
   button.addEventListener("click", () => {
-    $$(".filter").forEach((item) => item.classList.toggle("is-active", item === button));
+    $$(".filter").forEach((item) => {
+      item.classList.toggle("is-active", item === button);
+      item.setAttribute("aria-pressed", String(item === button));
+    });
     state.filter = button.dataset.filter;
     loadDrafts();
   });
