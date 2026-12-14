@@ -123,6 +123,12 @@ CREATE TABLE IF NOT EXISTS cloud_batch_submissions (
     items_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cloud_workspace_batches (
+    id TEXT PRIMARY KEY,
+    names_json TEXT NOT NULL,
+    workspace_ids_json TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cloud_sched_space ON cloud_schedules(space_id);
 """
 
@@ -252,28 +258,57 @@ def recover_batch_submissions(path: Path) -> None:
                          (json.dumps(items, ensure_ascii=False), record["id"]))
 
 
+def _insert_space(conn: sqlite3.Connection, *, name: str, platform: str = "tiktok",
+                  proxy: dict[str, Any] | None = None, viewport: dict[str, int] | None = None,
+                  home_url: str | None = None, timeout_seconds: int = 3600) -> str:
+    space_id = "ws_" + secrets.token_hex(8)
+    now = utc_now()
+    conn.execute(
+        "INSERT INTO cloud_spaces (id, name, platform, proxy_json, pin_json, viewport_json, home_url, timeout_seconds, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            space_id,
+            name,
+            platform,
+            json.dumps(proxy or {}, ensure_ascii=False),
+            json.dumps(proxy or {}, ensure_ascii=False) if (proxy or {}).get("type") == "pinned" else "",
+            json.dumps(viewport or {"width": 1920, "height": 1080}),
+            home_url or ("https://www.tiktok.com/foryou" if platform == "tiktok" else "https://www.facebook.com"),
+            timeout_seconds,
+            now,
+        ),
+    )
+    return space_id
+
+
 def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict[str, Any] | None = None,
                  viewport: dict[str, int] | None = None, home_url: str | None = None,
                  timeout_seconds: int = 3600) -> dict[str, Any]:
-    space_id = "ws_" + secrets.token_hex(8)
-    now = utc_now()
     with connect(path) as conn:
-        conn.execute(
-            "INSERT INTO cloud_spaces (id, name, platform, proxy_json, pin_json, viewport_json, home_url, timeout_seconds, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                space_id,
-                name,
-                platform,
-                json.dumps(proxy or {}, ensure_ascii=False),
-                json.dumps(proxy or {}, ensure_ascii=False) if (proxy or {}).get("type") == "pinned" else "",
-                json.dumps(viewport or {"width": 1920, "height": 1080}),
-                home_url or ("https://www.tiktok.com/foryou" if platform == "tiktok" else "https://www.facebook.com"),
-                timeout_seconds,
-                now,
-            ),
-        )
+        space_id = _insert_space(conn, name=name, platform=platform, proxy=proxy, viewport=viewport,
+                                 home_url=home_url, timeout_seconds=timeout_seconds)
     return get_space(path, space_id)  # type: ignore[return-value]
+
+
+class WorkspaceBatchConflict(ValueError):
+    pass
+
+
+def create_workspace_batch(path: Path, request_id: str, names: list[str]) -> list[str]:
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT names_json, workspace_ids_json FROM cloud_workspace_batches WHERE id = ?", (request_id,)
+        ).fetchone()
+        if existing is not None:
+            if json.loads(existing["names_json"]) != names:
+                raise WorkspaceBatchConflict
+            return json.loads(existing["workspace_ids_json"])
+
+        ids = [_insert_space(conn, name=name) for name in names]
+        conn.execute("INSERT INTO cloud_workspace_batches (id, names_json, workspace_ids_json) VALUES (?, ?, ?)",
+                     (request_id, json.dumps(names), json.dumps(ids)))
+        return ids
 
 
 def get_space(path: Path, space_id: str) -> dict[str, Any] | None:
