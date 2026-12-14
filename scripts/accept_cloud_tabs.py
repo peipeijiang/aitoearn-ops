@@ -41,13 +41,17 @@ listeners:
     proxy: Test exit
 """)
     spaces = {}
-    for name in ("样例 A · 历史代理", "样例 B · 无中转", "样例 C · 直连", "样例 D · 直连", "样例 E · 直连", "样例 F · 直连"):
+    for name in ("样例 A · 历史代理", "样例 B · 无中转", "样例 C · 直连", "样例 D · 直连", "样例 E · 直连", "样例 F · 历史绑定缺失"):
         response = client.post("/api/cloud-spaces", json={"name": name})
         response.raise_for_status()
         spaces[name[3]] = response.json()["id"]
     with sqlite3.connect(data / "ops.sqlite3") as conn:
         conn.execute("UPDATE cloud_spaces SET proxy_json=?, pin_json=? WHERE id=?", (
             '{"type":"pinned","server":"http://aitoearn-auth-proxy:7901","relay":{"name":"历史批量导入"}}', '{"type":"pinned","relay":{"name":"历史批量导入"}}', spaces["A"],
+        ))
+        conn.execute("UPDATE cloud_spaces SET proxy_json=?, pin_json=? WHERE id=?", (
+            '{"type":"pinned","server":"http://aitoearn-auth-proxy:7902","relay":{"name":"旧线路"}}',
+            '{"type":"pinned","relay":{"name":"旧线路"}}', spaces["F"],
         ))
     client.patch(f"/api/cloud-spaces/{spaces['B']}", json={"proxy": {
         "type": "external", "server": "http://192.0.2.4:8200", "password": SECRET, "username": "fixture-user",
@@ -105,15 +109,27 @@ def exercise(browser, base, spaces, evidence):
         assert response.ok and SECRET not in response.text()
         expect(page.locator("#space-list .card").filter(has_text="样例 B")).to_contain_text("未配置中转")
 
+        unresolved = page.locator("#space-list .card").filter(has_text="样例 F")
+        expect(unresolved).to_contain_text("历史代理绑定无法解析")
+        expect(unresolved).to_contain_text("已保存的代理监听器 http://aitoearn-auth-proxy:7902")
+        unresolved.get_by_role("button", name="设置").click()
+        expect(current).to_contain_text("历史代理绑定无法解析")
+        expect(current).to_contain_text("待恢复代理绑定")
+        expect(settings.locator("#external-proxy-note")).to_contain_text("当前代理配置无法解析已保存的监听器")
+        expect(settings.get_by_role("radio", name="外部代理", exact=False)).to_be_checked()
+        page.screenshot(path=evidence / "cloud-proxy-unresolved.png")
+        settings.get_by_role("button", name="取消", exact=True).click()
+
         tasks.click()
+        expect(page.get_by_role("heading", name="批量任务模拟")).to_be_visible()
         page.get_by_role("button", name="批量登录", exact=True).click()
         expect(browsers).to_have_attribute("aria-selected", "true")
         expect(page.locator("#batch-screen")).to_be_visible()
         expect(page.locator("#batch-screen input").first).to_be_focused()
         page.locator("#batch-close").click()
         tasks.click()
-        page.get_by_role("button", name="新建批量任务").click()
-        dialog = page.get_by_role("dialog", name="新建批量任务")
+        page.get_by_role("button", name="新建批量模拟").click()
+        dialog = page.get_by_role("dialog", name="新建批量模拟")
         expect(dialog.get_by_role("button", name="运行本地模拟")).to_be_disabled()
         dialog.get_by_label("会话状态").select_option("running")
         expect(dialog.get_by_text("没有匹配的工作区。")).to_be_visible()
@@ -136,7 +152,7 @@ def exercise(browser, base, spaces, evidence):
         first.locator("summary").first.click()
         expect(first.get_by_text("失败 · 模拟状态检查失败")).to_be_visible()
         page.screenshot(path=evidence / "cloud-batch-results-1142.png")
-        page.get_by_role("button", name="新建批量任务").click()
+        page.get_by_role("button", name="新建批量模拟").click()
         dialog.get_by_role("checkbox", name="全选当前结果").check()
         dialog.get_by_role("button", name="运行本地模拟").click()
         second = page.locator(".cloud-batch-record").filter(has_text="模拟批次 2")

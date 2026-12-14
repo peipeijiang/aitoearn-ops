@@ -568,8 +568,11 @@ def test_network_summary_keeps_unresolved_pin_as_historical_source(db, monkeypat
         "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
         "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
     })
-    assert pinned["network"] == {"relay": "中转配置未知", "relay_mode": "unknown",
-                                 "exit_kind": "external", "exit_label": "出口配置未知"}
+    assert pinned["network"]["relay_mode"] == "unknown"
+    assert pinned["network"]["exit_kind"] == "external"
+    assert "exit_server" not in pinned["network"]
+    assert pinned["network"]["binding_status"] == "unresolved"
+    assert pinned["network"]["saved_listener"] == "http://aitoearn-auth-proxy:7901"
     assert pinned["pin"]["relay"] == {"name": "SG-Resi-2"}
 
 

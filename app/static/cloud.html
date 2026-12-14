@@ -93,7 +93,7 @@
 
     </section>
     <section id="cloud-tasks" role="tabpanel" aria-labelledby="cloud-tab-tasks" hidden>
-      <div class="cloud-task-head"><div><h2>批量任务</h2><p class="muted">模拟任务仅保留在当前页面。</p></div><button id="new-cloud-batch" class="btn primary" type="button" disabled>新建批量任务</button></div>
+      <div class="cloud-task-head"><div><h2>批量任务模拟</h2><p class="muted">仅在当前页面演练任务状态。单工作区任务入口在「打开工作区」内。</p></div><button id="new-cloud-batch" class="btn primary" type="button" disabled>新建批量模拟</button></div>
       <div id="cloud-batch-list"></div>
       <div class="screen">
       <div class="screen-label">实际执行统计</div>
@@ -285,7 +285,7 @@
 </dialog>
 <dialog id="cloud-batch-dialog" aria-labelledby="cloud-batch-title">
   <form id="cloud-batch-form">
-    <div class="dialog-head"><h2 id="cloud-batch-title">新建批量任务</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
+    <div class="dialog-head"><h2 id="cloud-batch-title">新建批量模拟</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
     <fieldset>
       <legend>选择工作区</legend>
       <div class="cloud-selection-tools">
@@ -351,6 +351,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=cloud-batch-create-1" type="module"></script>
+<script src="static/cloud.js?v=cloud-batch-proxy-1" type="module"></script>
 </body>
 </html>
