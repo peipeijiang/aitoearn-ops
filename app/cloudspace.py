@@ -118,6 +118,11 @@ CREATE TABLE IF NOT EXISTS cloud_schedules (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cloud_batch_submissions (
+    id TEXT PRIMARY KEY,
+    items_json TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_cloud_sched_space ON cloud_schedules(space_id);
 """
 
@@ -224,6 +229,27 @@ def _row(row: Any) -> dict[str, Any] | None:
     if "proxy" in space:
         space["network"] = network_summary(space["proxy"], egress=space.get("egress"))
     return space
+
+
+def recover_batch_submissions(path: Path) -> None:
+    """Resolve interrupted receipts using the existing authorization task records."""
+    with connect(path) as conn:
+        records = conn.execute(
+            "SELECT id, items_json FROM cloud_batch_submissions WHERE items_json LIKE ?", ('%"pending"%',)
+        ).fetchall()
+        for record in records:
+            items = json.loads(record["items_json"])
+            for item in items:
+                if item["status"] != "pending":
+                    continue
+                task_id = item.pop("task_id", None)
+                exists = conn.execute("SELECT 1 FROM authorization_tasks WHERE id = ?", (task_id,)).fetchone()
+                if exists:
+                    item.update(status="queued", task_id=task_id)
+                else:
+                    item.update(status="failed", error="服务重启前未能入队，请重试该行")
+            conn.execute("UPDATE cloud_batch_submissions SET items_json = ? WHERE id = ?",
+                         (json.dumps(items, ensure_ascii=False), record["id"]))
 
 
 def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict[str, Any] | None = None,

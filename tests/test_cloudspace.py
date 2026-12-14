@@ -994,3 +994,102 @@ def test_measured_egress_is_separate_from_pinned_endpoint(db, monkeypatch):
     assert network["exit_kind"] == "external"
     assert network["measured_egress"]["ip"] == "23.177.152.31"
     assert network["measured_egress"]["at"]
+
+
+BATCH_LOGIN = "/api/cloud-spaces/batch-login"
+
+
+def _table_row(name: str, **overrides) -> dict:
+    return {"row_id": uuid4().hex, "account": name, "password": "fixture-password",
+            "exit": "192.0.2.10:443:fixture-user:fixture-proxy-secret", **overrides}
+
+
+def test_batch_table_validates_entire_submission_before_queueing(api, monkeypatch):
+    from app import main
+
+    queued = []
+    monkeypatch.setattr(main, "queue_authorization_login", lambda **kw: queued.append(kw) or {"task_id": kw["task_id"]})
+    client = api["client"]
+    good = _table_row("good")
+    bad = _table_row("bad", exit="bad-format")
+    response = client.post(BATCH_LOGIN, json={"submission_id": uuid4().hex, "rows": [good, bad]})
+    assert response.status_code == 200
+    result = response.json()
+    items = {item["row_id"]: item for item in result["items"]}
+    assert result["queued"] == 0 and queued == []
+    assert items[good["row_id"]]["status"] == "failed"
+    assert items[bad["row_id"]]["field"] == "exit"
+
+
+def test_batch_table_replays_receipt_without_duplicating_tasks(api, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app import main
+
+    entered, release = Event(), Event()
+    queued = []
+
+    def queue(**kw):
+        queued.append(kw)
+        entered.set()
+        assert release.wait(5)
+        return {"task_id": kw["task_id"]}
+
+    monkeypatch.setattr(main, "queue_authorization_login", queue)
+    monkeypatch.setattr(main, "schedule_auto_logins", lambda: asyncio.get_running_loop())
+    client = api["client"]
+    first, missing = _table_row("accepted"), _table_row("missing", workspace_id="ws_missing")
+    payload = {"submission_id": uuid4().hex, "rows": [first, missing]}
+    receipt = BATCH_LOGIN + "/submissions/" + payload["submission_id"]
+    assert client.get(receipt).status_code == 404
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        original = executor.submit(client.post, BATCH_LOGIN, json=payload)
+        try:
+            assert entered.wait(5)
+            replay = client.post(BATCH_LOGIN, json=payload)
+            assert replay.status_code == 200
+            assert replay.json()["queued"] == 0
+            assert [item["status"] for item in client.get(receipt).json()["items"]] == ["pending", "pending"]
+        finally:
+            release.set()
+        result = original.result(timeout=5)
+    assert result.status_code == 200
+    assert [item["status"] for item in result.json()["items"]] == ["queued", "failed"]
+    assert client.get(receipt).json() == result.json()
+    assert client.post(BATCH_LOGIN, json=payload).json() == result.json()
+    assert client.post(BATCH_LOGIN, json={**payload, "rows": [missing]}).status_code == 409
+    assert [item["login"] for item in queued] == ["accepted"]
+    assert queued[0]["persist_credentials"] is False
+    for secret in (first["password"], first["exit"]):
+        assert secret not in client.get(receipt).text
+        assert secret not in api["db"]["db"].read_bytes().decode(errors="ignore")
+
+
+def test_batch_table_recovers_a_receipt_interrupted_before_and_after_task_creation(api, monkeypatch):
+    from app import main
+    from app.db import create_authorization_task, init_db, recover_authorization_tasks
+
+    path = api["db"]["db"]
+    init_db(path)
+    queued = []
+
+    class SimulatedShutdown(BaseException):
+        pass
+
+    def queue(**kw):
+        queued.append(kw["task_id"])
+        create_authorization_task(path, kw["task_id"], kw["note"], "", auto_stage="queued")
+        raise SimulatedShutdown
+
+    monkeypatch.setattr(main, "queue_authorization_login", queue)
+    client = api["client"]
+    payload = {"submission_id": uuid4().hex, "rows": [_table_row("created"), _table_row("never-created")]}
+    with pytest.raises(SimulatedShutdown):
+        client.post(BATCH_LOGIN, json=payload)
+    recover_authorization_tasks(path)
+    cloudspace.recover_batch_submissions(path)
+    response = client.get(BATCH_LOGIN + "/submissions/" + payload["submission_id"])
+    items = response.json()["items"]
+    assert [(item["status"], item.get("task_id")) for item in items] == [("queued", queued[0]), ("failed", None)]
+    assert client.post(BATCH_LOGIN, json=payload).json() == response.json()
+    assert len(queued) == 1
