@@ -411,6 +411,11 @@ def network_summary(proxy: dict[str, Any] | None, *, egress: dict[str, Any] | No
         "relay": relay_label,
         "relay_mode": relay_mode,
     }
+    if kind == "pinned" and not exit_server:
+        summary["binding_status"] = "unresolved"
+        saved_listener = _safe_server(data.get("server"))
+        if saved_listener:
+            summary["saved_listener"] = saved_listener
     if exit_server:
         summary.update(exit=_host_port(exit_server), exit_server=exit_server)
         if exit_kind == "external":
