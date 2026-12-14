@@ -1,6 +1,6 @@
-import { wireBatchLogin } from "./cloud-batch-login.js?v=1";
-import { wireCloudBatch } from "./cloud-batch.js?v=20261211-tabs";
-window.__cloudBuild = "cloud-batch-login-1";
+import { wireBatchLogin } from "./cloud-batch-login.js?v=2";
+import { wireCloudBatch } from "./cloud-batch.js?v=cloud-browser-check-1";
+window.__cloudBuild = "cloud-browser-check-1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -167,6 +167,14 @@ function configuredEndpoints(space) {
   const describe = (name, server, hasAuth) => [
     name, safeAddress(server), typeof hasAuth === "boolean" ? (hasAuth ? "已配置认证" : "未配置认证") : "",
   ].filter(Boolean).join(" · ");
+  if (net.binding_status === "unresolved") {
+    return {
+      exitKind: net.exit_kind,
+      exitTitle,
+      exit: "历史代理绑定无法解析",
+      relay: "待恢复代理绑定",
+    };
+  }
   return {
     exitKind: net.exit_kind,
     exitTitle,
@@ -183,6 +191,7 @@ function configuredNetwork(space) {
     ["配置出口", exitTitle && exitTitle !== exit ? exitTitle + " · " + exit : exit],
     ["配置中转", relay],
     ...(space.pin?.relay?.name ? [["历史绑定来源", space.pin.relay.name]] : []),
+    ...(space.network?.saved_listener ? [["已保存的代理监听器", space.network.saved_listener]] : []),
     ["上次实测出口", space.network?.measured_egress?.ip || "待核验"],
   ];
 }
@@ -351,12 +360,13 @@ function renderList() {
 }
 
 let listLoading;
+let cloudBatch;
 function loadList() {
   if (listLoading) return listLoading;
   listLoading = api().then(({ spaces }) => {
     state.spaces = spaces;
     renderList();
-    $("#new-cloud-batch").disabled = !spaces.length;
+    cloudBatch?.updateWorkspaces();
     syncWorkspaceSettings(spaces.find((space) => space.id === state.workspaceDialog?.space?.id));
   }).catch((error) => {
     const host = $("#space-list");
@@ -553,7 +563,8 @@ function displayOverview() {
     state.browserSearch = event.target.value;
     if (state.spaces) renderList();
   };
-  wireCloudBatch({ spaces: () => state.spaces || [], filterWorkspaces, escapeHtml, statusText });
+  cloudBatch = wireCloudBatch({ spaces: () => state.spaces || [], filterWorkspaces, escapeHtml, statusText,
+    api, newRequestId, dateLabel });
   const windows = $$("#overview [data-window]");
   for (const control of windows) {
     control.classList.toggle("on", control.dataset.window === state.stats.window);
@@ -867,6 +878,10 @@ function renderWorkspaceSettings(draft) {
   current.hidden = exitKind !== "external";
   current.innerHTML = current.hidden ? "" : [["当前外部代理", exit], ["当前中转代理", relay]]
     .map(([label, value]) => "<dt>" + label + "</dt><dd>" + escapeHtml(value) + "</dd>").join("");
+  $("#external-proxy-note").textContent = space?.network?.binding_status === "unresolved"
+    ? "当前代理配置无法解析已保存的监听器。请在下方填写替换配置，或联系管理员恢复原绑定。"
+    : draft.managed ? "下方填写的是替换配置。留空保留当前线路及认证。"
+    : "地址不变时，空白认证字段会保留已有设置。";
   $("#workspace-egress-check").hidden = space?.status !== "running";
 }
 
@@ -903,8 +918,6 @@ function openWorkspace(space = null, mode = null, intent = "settings") {
   }
   fields.proxy_id.replaceChildren();
   fields.proxy_source.replaceChildren();
-  $("#external-proxy-note").textContent = managed ? "下方填写的是替换配置。留空保留当前线路及认证。"
-    : "地址不变时，空白认证字段会保留已有设置。";
   $("#egress-result").textContent = "通过当前浏览器核验实际出口。";
   delete $("#egress-result").dataset.failed;
   renderWorkspaceSettings(draft);
@@ -2149,6 +2162,60 @@ $(".cloud-header").hidden = embedded;
 setCloudLink($("#cloud-home"), overviewHref());
 $("#new-workspace").onclick = () => openWorkspace();
 wireBatchLogin({ api, rootApi, refresh: loadList, newId: newRequestId });
+const batchCreateDialog = $("#batch-create-workspaces-dialog");
+const batchCreateForm = $("#batch-create-workspaces-form");
+let batchCreateRequest;
+const batchCreateNames = batchCreateForm.elements.names;
+const batchCreateError = $(".form-error", batchCreateForm);
+const batchCreateSubmit = $("[type=submit]", batchCreateForm);
+$("#batch-create-workspaces").onclick = () => {
+  $("#cloud-tab-browsers").click();
+  batchCreateDialog.showModal();
+};
+batchCreateDialog.addEventListener("cancel", (event) => {
+  if (batchCreateForm.inert) event.preventDefault();
+});
+batchCreateForm.onsubmit = async (event) => {
+  event.preventDefault();
+  if (batchCreateForm.inert) return;
+  notice(batchCreateError);
+  const names = batchCreateNames.value.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+  if (!names.length || names.length > 50 || names.some((name) => [...name].length > 80)) {
+    notice(batchCreateError, "请输入 1–50 个工作区名称，每行最多 80 个字符。");
+    batchCreateNames.focus();
+    return;
+  }
+  batchCreateRequest ||= { request_id: newRequestId(), names };
+  batchCreateForm.inert = true;
+  try {
+    const { workspaces } = await api("/batch-create", "POST", batchCreateRequest, AbortSignal.timeout(15000));
+    batchCreateRequest = null;
+    batchCreateNames.readOnly = false;
+    batchCreateForm.reset();
+    batchCreateSubmit.textContent = "确认创建";
+    batchCreateDialog.close();
+    $("#batch-create-result").textContent = "已创建 " + workspaces.length + " 个工作区。";
+    $("#cloud-browser-search").value = "";
+    $("#cloud-browser-search").dispatchEvent(new Event("input"));
+    // Wait out any list request that started before the creation completed.
+    await listLoading?.catch(() => {});
+    await loadList().catch(() => {});
+  } catch (error) {
+    if (error.status >= 400 && error.status < 500) {
+      batchCreateRequest = null;
+      batchCreateNames.readOnly = false;
+      batchCreateSubmit.textContent = "确认创建";
+      notice(batchCreateError, error.message);
+    } else {
+      batchCreateNames.readOnly = true;
+      batchCreateSubmit.textContent = "核实创建结果";
+      notice(batchCreateError, "创建结果待确认。请点击「核实创建结果」查询这批工作区。");
+    }
+  } finally {
+    batchCreateForm.inert = false;
+    (batchCreateDialog.open ? batchCreateSubmit : $("#batch-create-workspaces")).focus();
+  }
+};
 $("#mode-create").onclick = () => { $("#mode-dialog").close(); openWorkspace(null, state.mode); };
 for (const radio of $$('input[name="proxy_type"]', workspaceForm)) radio.onchange = updateProxyFields;
 $("#refresh-system-proxies").onclick = updateProxyFields;

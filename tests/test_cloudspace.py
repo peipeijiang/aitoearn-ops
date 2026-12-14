@@ -568,8 +568,11 @@ def test_network_summary_keeps_unresolved_pin_as_historical_source(db, monkeypat
         "type": "pinned", "server": "http://aitoearn-auth-proxy:7901",
         "relay": {"name": "SG-Resi-2", "server": "http://172.18.0.10:7902"},
     })
-    assert pinned["network"] == {"relay": "中转配置未知", "relay_mode": "unknown",
-                                 "exit_kind": "external", "exit_label": "出口配置未知"}
+    assert pinned["network"]["relay_mode"] == "unknown"
+    assert pinned["network"]["exit_kind"] == "external"
+    assert "exit_server" not in pinned["network"]
+    assert pinned["network"]["binding_status"] == "unresolved"
+    assert pinned["network"]["saved_listener"] == "http://aitoearn-auth-proxy:7901"
     assert pinned["pin"]["relay"] == {"name": "SG-Resi-2"}
 
 
@@ -1093,3 +1096,27 @@ def test_batch_table_recovers_a_receipt_interrupted_before_and_after_task_creati
     assert [(item["status"], item.get("task_id")) for item in items] == [("queued", queued[0]), ("failed", None)]
     assert client.post(BATCH_LOGIN, json=payload).json() == response.json()
     assert len(queued) == 1
+
+
+def test_batch_workspace_creation_is_independent_and_idempotent(api):
+    client = api["client"]
+    names = [f"Acceptance {i:02d}" for i in range(10)]
+    payload = {"request_id": uuid4().hex, "names": names}
+    result = client.post("/api/cloud-spaces/batch-create", json=payload)
+    assert result.status_code == 201
+    spaces = result.json()["workspaces"]
+    assert [space["name"] for space in spaces] == names
+    ids = {space["id"] for space in spaces}
+    assert len(ids) == 10
+    assert all(space["status"] == "stopped" for space in cloudspace.list_spaces(api["db"]["db"]))
+    assert len({cloudspace.profile_dir(api["db"]["dir"], sid) for sid in ids}) == 10
+    assert client.post("/api/cloud-spaces/batch-create", json=payload).json() == result.json()
+    assert client.post("/api/cloud-spaces/batch-create", json={**payload, "names": ["Changed"]}).status_code == 409
+    assert {space["id"] for space in cloudspace.list_spaces(api["db"]["db"])} == ids
+
+
+@pytest.mark.parametrize("names", [["First", " "], ["Test", "test"], ["x" * 81]])
+def test_batch_workspace_creation_rejects_invalid_input_without_writing(api, names):
+    result = api["client"].post("/api/cloud-spaces/batch-create", json={"request_id": uuid4().hex, "names": names})
+    assert result.status_code == 422
+    assert cloudspace.list_spaces(api["db"]["db"]) == []

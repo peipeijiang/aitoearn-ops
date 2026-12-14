@@ -219,6 +219,32 @@ def create_workspace(body: SpaceIn) -> dict[str, Any]:
     return _public(cloudspace.create_space(_paths()[0], **_changes(body)))
 
 
+class WorkspaceBatchIn(BaseModel, extra="forbid", hide_input_in_errors=True):
+    request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    names: list[str] = Field(min_length=1, max_length=50)
+
+
+@router.post("/batch-create", status_code=201)
+def batch_create_workspaces(response: Response, payload: Any = Body(None)) -> dict[str, Any]:
+    response.headers.update(NO_CACHE)
+    try:
+        body = WorkspaceBatchIn.model_validate(payload)
+    except ValidationError:
+        raise HTTPException(422, "请求应包含 1–50 个工作区名称", headers=NO_CACHE) from None
+    names = [name.strip() for name in body.names]
+    if any(not 1 <= len(name) <= 80 for name in names):
+        raise HTTPException(422, "每个工作区名称需要 1–80 个字符", headers=NO_CACHE)
+    if len({name.casefold() for name in names}) != len(names):
+        raise HTTPException(422, "同一批次的工作区名称不能重复", headers=NO_CACHE)
+    try:
+        ids = cloudspace.create_workspace_batch(_paths()[0], body.request_id, names)
+    except cloudspace.WorkspaceBatchConflict:
+        raise HTTPException(409, "请求标识已用于另一批工作区", headers=NO_CACHE) from None
+    return {"workspaces": [
+        {"id": space_id, "name": name} for space_id, name in zip(ids, names)
+    ]}
+
+
 @router.get("/stats")
 async def workspace_stats(
     response: Response,
@@ -544,7 +570,7 @@ class BatchLoginRow(BaseModel):
 
     ``exit`` is ``host:port:username:password`` and is required; ``relay`` is the
     same shape without credentials or a configured node name, and stays optional
-    so an empty cell means the default relay.
+    with no relay added when the cell is empty.
     """
 
     account: str = Field(min_length=1, max_length=160)
