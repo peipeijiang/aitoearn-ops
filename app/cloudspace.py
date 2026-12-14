@@ -901,7 +901,7 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
 
 
 async def _start_locked(path: Path, data_dir: Path, space: dict[str, Any], *, headless: bool = True,
-                        manual: bool = True) -> dict[str, Any]:
+                        manual: bool = True, measure_network: bool = True) -> dict[str, Any]:
     space_id = space["id"]
     if space_id in LIVE:
         if cloud_browser.session_state(space_id) is None:
@@ -926,7 +926,8 @@ async def _start_locked(path: Path, data_dir: Path, space: dict[str, Any], *, he
         cloud_browser.opened(space, surface, lambda: stop_space(path, space_id, expected_surface=surface),
                              automation_busy=lambda: has_live_execution(path, space_id))
         set_space_status(path, space_id, "running")
-        asyncio.create_task(_remember_egress(path, space_id, surface))
+        if measure_network:
+            asyncio.create_task(_remember_egress(path, space_id, surface))
     except (Exception, asyncio.CancelledError) as exc:
         LIVE.pop(space_id, None)
         await cloud_browser.closed(space_id)

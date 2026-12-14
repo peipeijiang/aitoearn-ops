@@ -93,8 +93,21 @@
 
     </section>
     <section id="cloud-tasks" role="tabpanel" aria-labelledby="cloud-tab-tasks" hidden>
-      <div class="cloud-task-head"><div><h2>批量任务模拟</h2><p class="muted">仅在当前页面演练任务状态。单工作区任务入口在「打开工作区」内。</p></div><button id="new-cloud-batch" class="btn primary" type="button" disabled>新建批量模拟</button></div>
-      <div id="cloud-batch-list"></div>
+      <div id="cloud-batch-simulation">
+        <div class="cloud-task-head"><div><h2>批量任务模拟</h2><p class="muted">仅在当前页面演练任务状态。单工作区任务入口在「打开工作区」内。</p></div><button id="new-cloud-batch" class="btn primary" type="button" disabled>新建批量模拟</button></div>
+        <div id="cloud-batch-list"></div>
+      </div>
+      <section id="browser-check-batches" aria-labelledby="browser-check-batches-title" hidden>
+        <div class="cloud-task-head">
+          <div><h2 id="browser-check-batches-title">浏览器验证</h2><p class="muted">使用所选工作区的浏览器观察内部测试页面。</p></div>
+          <div><button id="refresh-browser-check-batches" class="btn ghost" type="button">刷新验证批次</button> <button id="new-browser-check-batch" class="btn primary" type="button">新建浏览器验证</button></div>
+        </div>
+        <div id="browser-check-batch-list"></div>
+      </section>
+      <p id="browser-check-list-error" class="form-error" role="alert" hidden></p>
+      <button id="retry-browser-check-list" class="btn ghost" type="button" hidden>重试读取验证批次</button>
+      <p id="browser-check-action-error" class="form-error" role="alert" hidden></p>
+      <button id="resolve-browser-check-request" class="btn ghost" type="button" hidden>核实请求结果</button>
       <div class="screen">
       <div class="screen-label">实际执行统计</div>
       <div id="stat-tiles" class="tiles" aria-live="polite"></div>
@@ -286,7 +299,7 @@
 <dialog id="cloud-batch-dialog" aria-labelledby="cloud-batch-title">
   <form id="cloud-batch-form">
     <div class="dialog-head"><h2 id="cloud-batch-title">新建批量模拟</h2><button type="button" class="quiet-button" data-dismiss>关闭</button></div>
-    <fieldset>
+    <fieldset data-batch-inputs>
       <legend>选择工作区</legend>
       <div class="cloud-selection-tools">
         <label class="field">搜索<input id="cloud-batch-search" type="search" placeholder="工作区或账号" /></label>
@@ -296,19 +309,20 @@
       <div id="cloud-batch-options"></div>
       <p id="cloud-batch-selected" role="status" class="muted"></p>
     </fieldset>
-    <fieldset>
+    <fieldset data-batch-inputs>
       <legend>会话配置</legend>
       <label class="field">计划运行时长（分钟）<input name="minutes" type="number" min="5" max="360" step="1" value="60" required /></label>
-      <p class="muted">当前接口未提供 CPU 和内存用量。会话可用性见工作区列表。</p>
+      <p id="cloud-batch-simulation-note" class="muted">当前接口未提供 CPU 和内存用量。会话可用性见工作区列表。</p>
     </fieldset>
-    <fieldset>
+    <fieldset data-batch-inputs>
       <legend>任务配置</legend>
       <div class="field-row">
-        <label class="field">测试模板<select name="template"><option value="check">模拟状态检查</option><option value="partial">模拟部分失败</option></select></label>
-        <label class="field">模拟耗时（秒）<input name="seconds" type="number" min="3" max="30" step="1" value="6" required /></label>
+        <label class="field" id="cloud-batch-template">测试模板<select name="template"><option value="check">模拟状态检查</option><option value="partial">模拟部分失败</option></select></label>
+        <label class="field"><span id="cloud-batch-seconds-label">模拟耗时（秒）</span><input name="seconds" type="number" min="3" max="30" step="1" value="6" required /></label>
       </div>
       <p id="cloud-batch-preview" class="muted"></p>
     </fieldset>
+    <p id="browser-check-form-error" class="form-error" role="alert" hidden></p>
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button id="cloud-batch-submit" type="submit" class="primary-button" disabled>运行本地模拟</button></div>
   </form>
 </dialog>
@@ -351,6 +365,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=cloud-batch-proxy-1" type="module"></script>
+<script src="static/cloud.js?v=cloud-browser-check-1" type="module"></script>
 </body>
 </html>

@@ -70,6 +70,18 @@ docker build -t aitoearn-web:cloud-space project/aitoearn-web
 
 设备授权启用后，管理员可在服务器执行 `docker exec aitoearn-ops python -m app.cloud_access`，在私下把一次性授权码交给运营者。授权码有效期 10 分钟，使用后即失效。后续在已授权浏览器内输入用户名即可进入。设备授权有效期为 30 天，Cloud 控制会话有效期为 12 小时。独立的 TikTok 或 Facebook 网页登录在各工作区内完成。
 
+## 批量浏览器验证
+
+在隔离测试实例设置 `OPS_CLOUD_BROWSER_CHECKS=1`，使用临时数据目录和单个 Ops worker。任务页显示「新建浏览器验证」。此入口默认关闭，仅支持本机 Chromium 会话。验证页由 Chromium 请求拦截器提供固定内容，输入只包含工作区和时长。
+
+每批最多 10 个工作区，同时最多 3 个。每个工作区使用自己的 Chromium 资料目录。批次状态写入 SQLite，刷新可查看。取消会让已进入启动阶段的任务完成清理，随后结束队列。重试只运行失败的条目。意外重启后，之前的未完成条目标为失败，可重试。
+
+在仓库根目录执行浏览器验收，脚本自建临时数据库和本地服务。
+
+```bash
+PYTHONPATH=. python scripts/accept_cloud_browser_checks.py --out /tmp/cloud-browser-check-evidence
+```
+
 ## 部署到腾讯云
 
 对外入口为 [AiToEarn 云工作区](https://152.136.42.128:8080/zh-CN/cloud-space)。云端安装目录为 `/home/gxwang9/AiToEarn`。

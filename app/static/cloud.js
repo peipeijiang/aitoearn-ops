@@ -1,6 +1,6 @@
 import { wireBatchLogin } from "./cloud-batch-login.js?v=2";
-import { wireCloudBatch } from "./cloud-batch.js?v=20261211-tabs";
-window.__cloudBuild = "cloud-batch-proxy-1";
+import { wireCloudBatch } from "./cloud-batch.js?v=cloud-browser-check-1";
+window.__cloudBuild = "cloud-browser-check-1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -360,12 +360,13 @@ function renderList() {
 }
 
 let listLoading;
+let cloudBatch;
 function loadList() {
   if (listLoading) return listLoading;
   listLoading = api().then(({ spaces }) => {
     state.spaces = spaces;
     renderList();
-    $("#new-cloud-batch").disabled = !spaces.length;
+    cloudBatch?.updateWorkspaces();
     syncWorkspaceSettings(spaces.find((space) => space.id === state.workspaceDialog?.space?.id));
   }).catch((error) => {
     const host = $("#space-list");
@@ -562,7 +563,8 @@ function displayOverview() {
     state.browserSearch = event.target.value;
     if (state.spaces) renderList();
   };
-  wireCloudBatch({ spaces: () => state.spaces || [], filterWorkspaces, escapeHtml, statusText });
+  cloudBatch = wireCloudBatch({ spaces: () => state.spaces || [], filterWorkspaces, escapeHtml, statusText,
+    api, newRequestId, dateLabel });
   const windows = $$("#overview [data-window]");
   for (const control of windows) {
     control.classList.toggle("on", control.dataset.window === state.stats.window);

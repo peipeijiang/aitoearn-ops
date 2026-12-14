@@ -47,7 +47,7 @@ from .db import (
     utc_now,
 )
 from .auth_viewer import AuthorizationNavigationError, create_viewer_browser
-from . import cloudspace, cloudspace_api, warming_api
+from . import cloud_browser_checks, cloudspace, cloudspace_api, warming_api
 from .warming_scheduler import scheduler_loop as warming_scheduler_loop
 from .warming_store import init_warming_schema
 from . import cloud_access
@@ -900,6 +900,8 @@ async def lifespan(_: FastAPI):
     init_cloud_schema(settings.db_path)
     init_geo_schema(settings.db_path)
     recover_cloud(settings.db_path)
+    if cloud_browser_checks.enabled():
+        cloud_browser_checks.init(settings.db_path)
     cloudspace.backfill_account_handles(settings.db_path, _credential_vault())
     recover_authorization_tasks(settings.db_path)
     cloudspace.recover_batch_submissions(settings.db_path)
@@ -983,6 +985,7 @@ async def lifespan(_: FastAPI):
                 with suppress(asyncio.CancelledError):
                     await task
 
+        await cloud_browser_checks.shutdown(settings.db_path)
         await shutdown_cloud(settings.db_path)
 
 
@@ -1002,6 +1005,7 @@ async def revalidate_static_assets(request: Request, call_next):
         response.headers["Cache-Control"] = "no-cache"
     return response
 app.include_router(warming_api.router)
+app.include_router(cloud_browser_checks.router)
 app.include_router(cloudspace_api.router)
 
 
