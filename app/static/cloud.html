@@ -7,7 +7,7 @@
 <title>云工作区 · AiToEarn Ops</title>
 <link rel="icon" href="data:," />
 <link rel="stylesheet" href="static/styles.css" />
-<link rel="stylesheet" href="static/cloud.css?v=20261211-tabs" />
+<link rel="stylesheet" href="static/cloud.css?v=cloud-batch-login-1" />
 <link rel="stylesheet" href="static/cloud-v3.css?v=20261211-tabs" />
 </head>
 <body class="cloud-body">
@@ -50,8 +50,9 @@
 
 <section class="screen" id="batch-screen" aria-labelledby="batch-title" hidden>
   <div class="screen-label" id="batch-title">批量登录 · 在线表格，一行一个账号；中转可空，出口必填</div>
-  <p class="note batch-note">出口格式 <code>host:port:用户名:密码</code>，例如 <code>192.0.2.10:443:user:pass</code>；中转留空表示使用默认中转（SG-Relay）。支持从 Excel / CSV 整块粘贴，密码与 2FA 提交后清空。</p>
+  <p class="note batch-note">出口格式 <code>host:port:用户名:密码</code>，例如 <code>192.0.2.10:443:user:pass</code>；中转留空表示使用默认中转（SG-Relay）。支持从 Excel / CSV 整块粘贴，确认入队后清除该行的密码、2FA 和代理认证输入。</p>
   <div class="table sheet" id="sheet">
+    <div class="batch-scroll" tabindex="0" role="region" aria-label="批量登录表格">
     <table class="batch-table" id="batch-table">
       <thead><tr>
         <th scope="col" class="batch-index">#</th>
@@ -61,10 +62,12 @@
         <th scope="col">中转代理（选填）</th>
         <th scope="col">出口代理（必填）</th>
         <th scope="col">协议</th>
-        <th scope="col">校验</th>
+        <th scope="col">状态</th>
+        <th scope="col">操作</th>
       </tr></thead>
       <tbody></tbody>
     </table>
+    </div>
     <div id="batch-paste-box" class="paste-box" hidden>
       <label class="field">粘贴表格<textarea id="batch-paste-input" rows="3" placeholder="从 Excel / CSV 复制后粘贴到这里，一行一个账号"></textarea></label>
       <button type="button" class="ghost-button" id="batch-paste-apply">填入表格</button>
@@ -74,9 +77,12 @@
     <div class="sheet-foot batch-foot">
       <span class="legend" id="batch-legend" aria-live="polite">已填 <b>0</b> 行 · 就绪 <b>0</b> · 错误 <b>0</b> · 空白 <b>0</b></span>
       <span class="grow"></span>
+      <button type="button" class="ghost-button" id="batch-add">新增一行</button>
       <button type="button" class="ghost-button" id="batch-paste">从剪贴板粘贴</button>
       <button type="button" class="ghost-button" id="batch-validate">校验表格</button>
-      <button type="button" class="primary-button" id="batch-submit" disabled>开始登录（0）</button>
+      <button type="button" class="ghost-button" id="batch-retry" hidden>仅重试失败行</button>
+      <button type="button" class="ghost-button" id="batch-check" hidden>核实提交结果</button>
+      <button type="button" class="primary-button" id="batch-submit" disabled>提交 0 行</button>
       <button type="button" class="ghost-button" id="batch-close">收起</button>
     </div>
   </div>
@@ -330,6 +336,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=20261211-tabs" type="module"></script>
+<script src="static/cloud.js?v=cloud-batch-login-1" type="module"></script>
 </body>
 </html>

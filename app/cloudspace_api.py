@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import AliasChoices, BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, ValidationError
 from playwright.async_api import Error as BrowserError
+from starlette.concurrency import run_in_threadpool
 
 from app import cloud_browser, cloudspace, geoip, rpa_schema
 from app.automations import platform_of, runnable
@@ -22,6 +26,7 @@ from app.cloud_network import (
     test_system_proxy,
 )
 from app.cloud_proxy_routes import ProxyRouteError
+from app.db import connect, get_authorization_task
 
 router = APIRouter(prefix="/api/cloud-spaces", tags=["cloud-spaces"], dependencies=[Depends(require_cloud_operator)])
 NO_CACHE = {"Cache-Control": "no-store"}
@@ -552,103 +557,169 @@ class BatchLoginRow(BaseModel):
     workspace_name: str = Field(default="", max_length=40)
 
 
-class BatchLoginRequest(BaseModel):
+class BatchLoginRequest(BaseModel, extra="forbid"):
     rows: list[BatchLoginRow] = Field(min_length=1, max_length=50)
 
 
-@router.post("/batch-login")
-def batch_login(payload: BatchLoginRequest) -> dict[str, Any]:
-    """Queue one auto login per row, each on its own exit proxy.
+class BatchSubmission(BaseModel):
+    submission_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    rows: list[dict[str, Any]] = Field(min_length=1, max_length=50)
 
-    A bad row fails alone: the valid rows are still queued and reported as
-    ``queued``.  When a row names a workspace, that workspace's profile is used
-    (and created first if it does not exist), so the login lands where the
-    warm-up automation will later run.
-    """
-    from app.main import parse_totp_secret, queue_authorization_login
+
+def _batch_row_config(row: BatchLoginRow) -> tuple[dict[str, Any], str] | tuple[str, str]:
     from app.proxy_bridge import parse_exit_proxy, parse_relay_proxy
+    from app.totp import parse_totp_secret
 
-    path, data_dir = _paths()
-    items: list[dict[str, Any]] = []
-    queued = 0
-    for index, row in enumerate(payload.rows, start=1):
-        account = row.account.strip()
-        if not account or not row.password:
-            if not account and not row.password:
-                continue
-            items.append({"index": index, "status": "failed", "error": "账号和密码都需要填写"})
-            continue
-        if not row.exit.strip():
-            items.append({"index": index, "status": "failed", "error": "缺少出口代理（host:port:用户名:密码）"})
-            continue
+    if not row.account.strip():
+        return "account", "请填写账号"
+    if not row.password:
+        return "password", "请填写密码"
+    if not row.exit.strip():
+        return "exit", "缺少出口代理（host:port:用户名:密码）"
+    try:
+        explicit = parse_exit_proxy(row.exit, row.protocol)
+    except ValueError:
+        return "exit", "出口代理无效，请检查主机、端口及认证信息"
+    if row.relay.strip():
         try:
-            explicit = parse_exit_proxy(row.exit, row.protocol)
-        except ValueError as exc:
-            items.append({"index": index, "status": "failed", "error": f"出口代理无效：{exc}"})
-            continue
-        if row.relay.strip():
-            relay: dict[str, Any] | None = None
-            try:
-                relay = parse_relay_proxy(row.relay)
-            except ValueError:
-                # A bare name is a configured System Proxy node, not an address.
-                node = resolve_proxy_node(row.relay)
-                if node is None:
-                    items.append({"index": index, "status": "failed",
-                                  "error": "中转代理无效：需要 host:port[:用户名:密码]，或一个已配置的节点名"})
-                    continue
-                relay = {**node, "name": row.relay.strip()}
-            if relay is not None:
-                explicit["relay"] = relay
-        two_factor_secret = row.totp.strip()
-        if two_factor_secret:
-            try:
-                parse_totp_secret(two_factor_secret)
-            except ValueError as exc:
-                items.append({"index": index, "status": "failed", "error": f"2FA 密钥无效：{exc}"})
-                continue
-        workspace_id = row.workspace_id.strip()
+            relay = parse_relay_proxy(row.relay)
+        except ValueError:
+            node = resolve_proxy_node(row.relay)
+            if node is None:
+                return "relay", "中转代理无效：需要 host:port[:用户名:密码]，或一个已配置的节点名"
+            relay = {**node, "name": row.relay.strip()}
+        if relay is not None:
+            explicit["relay"] = relay
+    secret = row.totp.strip()
+    if secret:
+        try:
+            parse_totp_secret(secret)
+        except ValueError:
+            return "totp", "2FA 密钥无效，请检查 Base32 或 otpauth 配置"
+    return explicit, secret
+
+
+def _queue_batch_row(path: Path, data_dir: Path, row: BatchLoginRow,
+                     explicit: dict[str, Any], secret: str, *, task_id: str | None = None) -> dict[str, Any]:
+    from app.main import queue_authorization_login
+
+    workspace_id = row.workspace_id.strip()
+    try:
         if row.workspace_name.strip():
-            space = cloudspace.create_space(
-                path,
-                name=row.workspace_name.strip(),
-                platform="tiktok",
-                proxy={"type": "external", **explicit},
-            )
+            space = cloudspace.create_space(path, name=row.workspace_name.strip(), platform="tiktok",
+                                            proxy={"type": "external", **explicit})
             workspace_id = space["id"]
         if workspace_id:
             space = cloudspace.get_space(path, workspace_id)
             if space is None:
-                items.append({"index": index, "status": "failed", "error": f"工作区不存在：{workspace_id}"})
-                continue
+                return {"status": "failed", "error": "工作区不存在"}
             if space.get("status") == "running":
-                items.append({"index": index, "status": "failed", "error": "工作区正在运行，请先停止再登录"})
-                continue
-        try:
-            created = queue_authorization_login(
-                login=account,
-                password=row.password,
-                note=account,
-                explicit_proxy=explicit,
-                two_factor_secret=two_factor_secret,
-                workspace_id=workspace_id,
-                profile_dir=str(cloudspace.profile_dir(data_dir, workspace_id)) if workspace_id else "",
-                operator="cloud-batch",
-                schedule=False,
-            )
-        except Exception:  # noqa: BLE001 - one row must not take the batch down
-            items.append({"index": index, "status": "failed", "error": "无法创建登录任务"})
-            continue
-        queued += 1
-        items.append({
-            "index": index,
-            "status": "queued",
-            "task_id": created["task_id"],
-            "workspace_id": workspace_id,
-            "error": "",
-        })
+                return {"status": "failed", "error": "工作区正在运行，请先停止再登录"}
+        created = queue_authorization_login(
+            login=row.account.strip(), password=row.password, note=row.account.strip(),
+            explicit_proxy=explicit, two_factor_secret=secret, workspace_id=workspace_id,
+            profile_dir=str(cloudspace.profile_dir(data_dir, workspace_id)) if workspace_id else "",
+            operator="cloud-batch", schedule=False, persist_credentials=task_id is None, task_id=task_id,
+        )
+    except Exception:
+        if task_id and get_authorization_task(path, task_id):
+            return {"status": "queued", "task_id": task_id, "workspace_id": workspace_id, "error": ""}
+        return {"status": "failed", "error": "无法创建登录任务"}
+    return {"status": "queued", "task_id": created["task_id"], "workspace_id": workspace_id, "error": ""}
+
+
+def _batch_result(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items, "queued": sum(item["status"] == "queued" for item in items)}
+
+
+def _legacy_batch_login(payload: BatchLoginRequest) -> dict[str, Any]:
+    path, data_dir = _paths()
+    items = []
+    for index, row in enumerate(payload.rows, start=1):
+        config, detail = _batch_row_config(row)
+        result = {"status": "failed", "error": detail} if isinstance(config, str) else (
+            _queue_batch_row(path, data_dir, row, config, detail)
+        )
+        items.append({"index": index, **result})
+    return _batch_result(items)
+
+
+@router.get("/batch-login/submissions/{submission_id}")
+def batch_login_receipt(submission_id: str, response: Response) -> dict[str, Any]:
+    response.headers.update(NO_CACHE)
+    with connect(_paths()[0]) as conn:
+        record = conn.execute("SELECT items_json FROM cloud_batch_submissions WHERE id = ?", (submission_id,)).fetchone()
+    if record is None:
+        raise HTTPException(404, "没有收到这次提交", headers=NO_CACHE)
+    return _batch_result(json.loads(record["items_json"]))
+
+
+@router.post("/batch-login")
+async def batch_login(response: Response, body: Any = Body(None)) -> dict[str, Any]:
     from app.main import schedule_auto_logins
 
-    if queued:
+    response.headers.update(NO_CACHE)
+    try:
+        if isinstance(body, dict) and "submission_id" in body:
+            payload = BatchSubmission.model_validate(body)
+            result = await run_in_threadpool(_submit_batch_login, payload)
+        else:
+            payload = BatchLoginRequest.model_validate(body)
+            result = await run_in_threadpool(_legacy_batch_login, payload)
+    except ValidationError:
+        raise HTTPException(422, "提交格式无效，单次需要 1–50 行", headers=NO_CACHE) from None
+    if result["queued"]:
         schedule_auto_logins()
-    return {"items": items, "queued": queued}
+    return result
+
+
+def _submit_batch_login(payload: BatchSubmission) -> dict[str, Any]:
+    """Claim the submission before queueing. Receipts only contain IDs and outcomes."""
+    row_ids = [raw.get("row_id") for raw in payload.rows]
+    if any(not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key) for key in row_ids) or len(set(row_ids)) != len(row_ids):
+        raise HTTPException(400, "行标识缺失或重复")
+
+    path, data_dir = _paths()
+    items = [{"row_id": key, "status": "pending", "task_id": str(uuid4())} for key in row_ids]
+    with connect(path) as conn:
+        claimed = conn.execute("INSERT OR IGNORE INTO cloud_batch_submissions VALUES (?, ?)",
+                               (payload.submission_id, json.dumps(items))).rowcount
+        if not claimed:
+            record = conn.execute("SELECT items_json FROM cloud_batch_submissions WHERE id = ?",
+                                  (payload.submission_id,)).fetchone()
+            stored = json.loads(record["items_json"])
+            if [item["row_id"] for item in stored] != row_ids:
+                raise HTTPException(409, "提交标识已用于另一份行清单")
+            return _batch_result(stored)
+
+    def save_receipt() -> None:
+        with connect(path) as conn:
+            conn.execute("UPDATE cloud_batch_submissions SET items_json = ? WHERE id = ?",
+                         (json.dumps(items, ensure_ascii=False), payload.submission_id))
+
+    prepared = []
+    for item, raw in zip(items, payload.rows):
+        try:
+            row = BatchLoginRow.model_validate(raw)
+        except ValidationError as exc:
+            field = exc.errors(include_input=False)[0]["loc"][0]
+            item.update(status="failed", field=field, error="此字段为空、过长或格式不正确")
+            continue
+        config, detail = _batch_row_config(row)
+        if isinstance(config, str):
+            item.update(status="failed", field=config, error=detail)
+        else:
+            prepared.append((item, row, config, detail))
+    if len(prepared) != len(items):
+        for item in items:
+            item.pop("task_id")
+        for item, *_ in prepared:
+            item.update(status="failed", error="表格存在校验错误，本行尚未入队")
+        save_receipt()
+        return _batch_result(items)
+
+    for item, row, config, secret in prepared:
+        task_id = item.pop("task_id")
+        item.update(_queue_batch_row(path, data_dir, row, config, secret, task_id=task_id))
+        save_receipt()
+    return _batch_result(items)

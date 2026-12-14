@@ -1100,6 +1100,7 @@ async function loadAuthorizationTasks() {
       };
       actions.append(deleteBtn);
       row.append(actions);
+      row.id = "authorization-task-" + item.id;
       list.append(row);
     }
     updateBulkControls();
@@ -1109,6 +1110,15 @@ async function loadAuthorizationTasks() {
       && Boolean(item.auto_stage)
       && !["manual", "queued", "needs_human", "done"].includes(item.auto_stage)
     );
+    if (linkedAuthTask && !linkedAuthTaskShown) {
+      const target = document.getElementById("authorization-task-" + linkedAuthTask);
+      if (target) {
+        target.tabIndex = -1;
+        target.focus();
+        target.scrollIntoView({ block: "center" });
+        linkedAuthTaskShown = true;
+      }
+    }
     const shouldPoll =
       authStartRequests.size > 0 ||
       items.some(item => item.status === "waiting" || item.status === "pending" || item.status === "awaiting_review") ||
@@ -2062,6 +2072,10 @@ if (applyCustomProxyBtn) {
     }
   };
 }
+
+const linkedAuthTask = new URLSearchParams(location.search).get("authorization_task");
+let linkedAuthTaskShown = false;
+if (linkedAuthTask) selectPane("authorization");
 
 restoreOwnedCapabilities().finally(() => {
   void loadAuthorizationTasks();

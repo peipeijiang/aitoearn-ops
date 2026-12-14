@@ -902,6 +902,7 @@ async def lifespan(_: FastAPI):
     recover_cloud(settings.db_path)
     cloudspace.backfill_account_handles(settings.db_path, _credential_vault())
     recover_authorization_tasks(settings.db_path)
+    cloudspace.recover_batch_submissions(settings.db_path)
     viewer_capabilities.clear()
     viewer_issued.clear()
     viewer_owners.clear()
@@ -1939,16 +1940,17 @@ def queue_authorization_login(
     profile_dir: str = "",
     operator: str,
     schedule: bool = True,
+    persist_credentials: bool = True,
+    task_id: str | None = None,
 ) -> dict[str, Any]:
     """Queue one auto login and return its task plus viewer capability.
 
     Shared by the operator batch form and the Cloud batch table so both go
     through the same queue, credential store and workspace binding.  Credentials
-    stay in volatile RAM until the form fill completes; only the vault copy is
-    persisted.
+    stay in RAM unless the caller also enables encrypted vault storage.
     """
     effective_proxy, proxy_label = _resolve_effective_proxy(explicit_proxy)
-    task_id = str(uuid4())
+    task_id = task_id or str(uuid4())
     item = create_authorization_task(
         settings.db_path,
         task_id,
@@ -1977,7 +1979,8 @@ def queue_authorization_login(
         "workspace_id": workspace_id,
         "profile_dir": profile_dir,
     }
-    _save_task_credentials(task_id, login, password, explicit_proxy, two_factor_secret, workspace_id)
+    if persist_credentials:
+        _save_task_credentials(task_id, login, password, explicit_proxy, two_factor_secret, workspace_id)
     if effective_proxy is not None:
         task_proxy_configs[task_id] = effective_proxy
     auto_queue.append(task_id)
