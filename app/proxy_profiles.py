@@ -443,6 +443,42 @@ def delete_profile(proxy_dir: Path, profile_id: str) -> None:
     _save_meta(proxy_dir, meta)
 
 
+def _existing_cloud_routes(proxy_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Cloud listeners and the proxy chain they dial survive a profile switch.
+
+    Batch/cloud workspaces can be pinned to a shared mihomo listener (for
+    example ``aitoearn-auth-proxy:7903`` -> ``SG-Resi-3`` -> ``SG-Relay``).
+    Activating another subscription profile rewrites ``config.yaml``; dropping
+    those listeners silently makes every pinned workspace fail to start and
+    makes its card show an unresolved binding.  Keep the listeners and every
+    proxy they reference (including ``dialer-proxy`` chains).
+    """
+    cfg_path = proxy_dir / "config.yaml"
+    if not cfg_path.is_file():
+        return [], []
+    try:
+        old = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return [], []
+    if not isinstance(old, dict):
+        return [], []
+    listeners = [item for item in (old.get("listeners") or []) if isinstance(item, dict)]
+    if not listeners:
+        return [], []
+    by_name: dict[str, dict[str, Any]] = {}
+    for node in old.get("proxies") or []:
+        if isinstance(node, dict) and node.get("name"):
+            by_name[str(node["name"])] = node
+    keep: dict[str, dict[str, Any]] = {}
+    for listener in listeners:
+        name = str(listener.get("proxy") or "")
+        while name and name in by_name and name not in keep:
+            node = by_name[name]
+            keep[name] = node
+            name = str(node.get("dialer-proxy") or "")
+    return listeners, list(keep.values())
+
+
 def render_runtime_config(proxy_dir: Path, profile_id: str) -> tuple[dict[str, Any], Path]:
     meta = ensure_bootstrapped(proxy_dir)
     match = next((p for p in meta["profiles"] if p["id"] == profile_id), None)
@@ -452,6 +488,7 @@ def render_runtime_config(proxy_dir: Path, profile_id: str) -> tuple[dict[str, A
     if not profile_path.is_file():
         raise KeyError("配置档案文件不存在")
     data = validate_clash_yaml(profile_path.read_text(encoding="utf-8"))
+    cloud_listeners, cloud_nodes = _existing_cloud_routes(proxy_dir)
 
     # Lock essential server-side runtime keys so proxy auth & UI never break.
     auth_entries = _extract_existing_auth(proxy_dir)
@@ -465,6 +502,15 @@ def render_runtime_config(proxy_dir: Path, profile_id: str) -> tuple[dict[str, A
     data.pop("tun", None)
     if auth_entries:
         data["authentication"] = auth_entries
+    if cloud_listeners:
+        proxies = list(data.get("proxies") or [])
+        names = {str(node.get("name")) for node in proxies if isinstance(node, dict)}
+        for node in cloud_nodes:
+            if str(node.get("name")) not in names:
+                proxies.append(node)
+        if proxies:
+            data["proxies"] = proxies
+        data["listeners"] = cloud_listeners
 
     cfg_path = proxy_dir / "config.yaml"
     rendered = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)

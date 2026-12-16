@@ -137,3 +137,38 @@ def test_dynamic_selector_group_picker_handles_arbitrary_yaml_group_names():
     picked = main._pick_primary_selector_group(proxies)
     assert picked is not None
     assert picked[0] == "三毛机场"
+
+
+def test_switching_profile_keeps_cloud_listeners_and_their_proxy_chain(tmp_path, monkeypatch):
+    proxy_dir = tmp_path / "proxy"
+    proxy_dir.mkdir()
+    (proxy_dir / "subscription.yaml").write_text(SAMPLE_SUB_YAML, encoding="utf-8")
+    (proxy_dir / "config.yaml").write_text(
+        """
+mixed-port: 7890
+proxies:
+  - { name: "SG-Relay", type: ss, server: relay.example.com, port: 13787, cipher: aes-256-gcm, password: "relay-secret" }
+  - { name: "SG-Resi-3", type: http, server: 203.166.135.206, port: 443, username: u, password: "resi-secret", dialer-proxy: "SG-Relay" }
+proxy-groups:
+  - { name: "节点选择", type: select, proxies: ["SG-Resi-3"] }
+rules:
+  - "MATCH,节点选择"
+listeners:
+  - { name: "cloud-sg-3", type: http, listen: 0.0.0.0, port: 7903, proxy: "SG-Resi-3" }
+""".strip(),
+        encoding="utf-8",
+    )
+
+    async def fake_fetch_sub(url: str) -> str:
+        return SAMPLE_SUB_YAML
+
+    monkeypatch.setattr(pp, "fetch_subscription_yaml", fake_fetch_sub)
+    pp.ensure_bootstrapped(proxy_dir)
+    pp.render_runtime_config(proxy_dir, "sub-all-proxy")
+    rendered = yaml.safe_load((proxy_dir / "config.yaml").read_text(encoding="utf-8"))
+    listeners = rendered.get("listeners") or []
+    assert [(l["name"], l["port"], l["proxy"]) for l in listeners] == [("cloud-sg-3", 7903, "SG-Resi-3")]
+    names = {p["name"] for p in rendered.get("proxies") or []}
+    # the listener's exit and the relay it dials through both survive the switch
+    assert {"SG-Resi-3", "SG-Relay"}.issubset(names)
+    assert "新加坡-1" in names
