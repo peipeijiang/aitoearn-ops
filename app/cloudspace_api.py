@@ -222,6 +222,7 @@ def create_workspace(body: SpaceIn) -> dict[str, Any]:
 class WorkspaceBatchIn(BaseModel, extra="forbid", hide_input_in_errors=True):
     request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     names: list[str] = Field(min_length=1, max_length=50)
+    proxy: dict[str, Any] | None = None
 
 
 @router.post("/batch-create", status_code=201)
@@ -236,8 +237,14 @@ def batch_create_workspaces(response: Response, payload: Any = Body(None)) -> di
         raise HTTPException(422, "每个工作区名称需要 1–80 个字符", headers=NO_CACHE)
     if len({name.casefold() for name in names}) != len(names):
         raise HTTPException(422, "同一批次的工作区名称不能重复", headers=NO_CACHE)
+    proxy = None
+    if body.proxy is not None:
+        try:
+            proxy = normalize_proxy(body.proxy)
+        except ValueError:
+            raise HTTPException(400, "Invalid or unavailable workspace proxy. Check the network settings.", headers=NO_CACHE) from None
     try:
-        ids = cloudspace.create_workspace_batch(_paths()[0], body.request_id, names)
+        ids = cloudspace.create_workspace_batch(_paths()[0], body.request_id, names, proxy=proxy)
     except cloudspace.WorkspaceBatchConflict:
         raise HTTPException(409, "请求标识已用于另一批工作区", headers=NO_CACHE) from None
     return {"workspaces": [
@@ -632,15 +639,22 @@ def _queue_batch_row(path: Path, data_dir: Path, row: BatchLoginRow,
     workspace_id = row.workspace_id.strip()
     try:
         if row.workspace_name.strip():
-            space = cloudspace.create_space(path, name=row.workspace_name.strip(), platform="tiktok",
-                                            proxy={"type": "external", **explicit})
-            workspace_id = space["id"]
+            workspace_id = cloudspace.find_or_create_workspace(
+                path, name=row.workspace_name.strip(), platform="tiktok",
+                proxy={"type": "external", **explicit})
         if workspace_id:
             space = cloudspace.get_space(path, workspace_id)
             if space is None:
                 return {"status": "failed", "error": "工作区不存在"}
             if space.get("status") == "running":
                 return {"status": "failed", "error": "工作区正在运行，请先停止再登录"}
+            # The row's exit/relay is what the login browser uses; it must also
+            # become the workspace's saved proxy so a later start uses the same chain.
+            if explicit:
+                try:
+                    cloudspace.update_space(path, workspace_id, {"proxy": {"type": "external", **explicit}})
+                except (ValueError, RuntimeError) as exc:
+                    return {"status": "failed", "error": str(exc) or "工作区代理保存失败"}
         created = queue_authorization_login(
             login=row.account.strip(), password=row.password, note=row.account.strip(),
             explicit_proxy=explicit, two_factor_secret=secret, workspace_id=workspace_id,

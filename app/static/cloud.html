@@ -288,6 +288,7 @@
   <form id="batch-create-workspaces-form">
     <div class="dialog-head"><h2 id="batch-create-workspaces-title">批量创建工作区</h2></div>
     <label class="field">工作区名称<textarea name="names" rows="8" required spellcheck="false" placeholder="每行一个名称，最多 50 个"></textarea></label>
+    <label class="field">系统代理（可选）<select name="proxy_id" id="batch-create-proxy"><option value="">不配置代理</option></select></label>
     <p class="muted">每行创建一个待启动的工作区。创建后可打开各自的浏览器完成登录。</p>
     <p class="form-error" role="alert" hidden></p>
     <div class="dialog-foot">
@@ -365,6 +366,6 @@
     <div class="dialog-foot"><button type="button" class="ghost-button" data-dismiss>取消</button><button class="primary-button" type="submit">保存排程</button></div>
   </form>
 </dialog>
-<script src="static/cloud.js?v=cloud-browser-check-1" type="module"></script>
+<script src="static/cloud.js?v=cloud-browser-check-2" type="module"></script>
 </body>
 </html>

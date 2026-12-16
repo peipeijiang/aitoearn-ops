@@ -2055,8 +2055,20 @@ async def batch_auto_authorization(
         note = entry.note.strip() or login[:200]
         expected = entry.expected_username.strip().lstrip("@")
         workspace_id = entry.workspace_id.strip()
+        workspace_name = entry.workspace_name.strip()
         profile_dir = ""
-        if workspace_id:
+        if workspace_name or workspace_id:
+            if workspace_name:
+                # A spreadsheet row that names a workspace creates it (or reuses
+                # the one with that name) and carries its external proxy with it,
+                # so a later one-click start uses the same exit chain as the login.
+                try:
+                    workspace_id = cloudspace.find_or_create_workspace(
+                        settings.db_path, name=workspace_name, platform="tiktok",
+                        proxy={"type": "external", **explicit_proxy} if explicit_proxy else None,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=f"第 {idx} 行工作区无效：{exc}") from exc
             space = cloudspace.get_space(settings.db_path, workspace_id)
             if not space:
                 raise HTTPException(status_code=422, detail=f"第 {idx} 行工作区不存在：{workspace_id}")
@@ -2065,6 +2077,11 @@ async def batch_auto_authorization(
                     status_code=409,
                     detail=f"第 {idx} 行工作区 {space.get('name') or workspace_id} 正在运行，请先停止再登录",
                 )
+            if explicit_proxy:
+                try:
+                    cloudspace.update_space(settings.db_path, workspace_id, {"proxy": {"type": "external", **explicit_proxy}})
+                except (ValueError, RuntimeError) as exc:
+                    raise HTTPException(status_code=422, detail=f"第 {idx} 行工作区代理保存失败：{exc}") from exc
             profile_dir = str(cloudspace.profile_dir(settings.data_dir, workspace_id))
         parsed_entries.append(
             (login, password, note, expected, explicit_proxy, two_factor_secret, workspace_id, profile_dir))

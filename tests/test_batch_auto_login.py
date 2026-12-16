@@ -1015,3 +1015,30 @@ def test_login_proxy_keeps_the_relay_hop():
 
     plain = ViewerBrowser()._resolve_proxy({'server': 'http://61.13.170.93:443'})
     assert plain is not None and 'relay' not in plain
+
+
+def test_batch_auto_carries_external_proxy_into_named_workspace(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from app import cloudspace
+
+    monkeypatch.setattr(main, 'settings', replace(main.settings, data_dir=tmp_path, public_base_url='http://testserver', viewer_allow_insecure_test=True))
+    monkeypatch.setattr(main, 'schedule_auto_logins', lambda: None)
+    monkeypatch.setattr(main, '_resolve_effective_proxy', lambda proxy: (proxy, 'sheet-exit'))
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        entry = {'login': 'sheet@example.com', 'password': 'pw', 'workspace_name': 'Sheet WS',
+                 'exit': 'gate.example:8080:user:pass', 'protocol': 'http'}
+        resp = client.post('/api/authorization-tasks/batch-auto', json={'entries': [entry]})
+        assert resp.status_code == 201
+        resp = client.post('/api/authorization-tasks/batch-auto', json={'entries': [entry]})
+        assert resp.status_code == 201
+
+    spaces = [space for space in cloudspace.list_spaces(main.settings.db_path) if space['name'] == 'Sheet WS']
+    assert len(spaces) == 1
+    assert spaces[0]['proxy']['type'] == 'external'
+    assert spaces[0]['proxy']['server'] == 'http://gate.example:8080'
+    task = main.list_authorization_tasks(main.settings.db_path)[-1]
+    saved = main._load_task_credentials(task['id'])
+    assert saved['workspace_id'] == spaces[0]['id']

@@ -290,11 +290,26 @@ def create_space(path: Path, *, name: str, platform: str = "tiktok", proxy: dict
     return get_space(path, space_id)  # type: ignore[return-value]
 
 
+def find_or_create_workspace(path: Path, *, name: str, platform: str = "tiktok",
+                             proxy: dict[str, Any] | None = None) -> str:
+    """Return the id of the live workspace with this name, creating it if absent."""
+    clean = name.strip()
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        found = conn.execute(
+            "SELECT id FROM cloud_spaces WHERE name = ? AND platform = ? AND archived_at IS NULL "
+            "ORDER BY created_at LIMIT 1", (clean, platform)).fetchone()
+        if found is not None:
+            return str(found["id"])
+        return _insert_space(conn, name=clean, platform=platform, proxy=proxy)
+
+
 class WorkspaceBatchConflict(ValueError):
     pass
 
 
-def create_workspace_batch(path: Path, request_id: str, names: list[str]) -> list[str]:
+def create_workspace_batch(path: Path, request_id: str, names: list[str],
+                           proxy: dict[str, Any] | None = None) -> list[str]:
     with connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
@@ -305,7 +320,7 @@ def create_workspace_batch(path: Path, request_id: str, names: list[str]) -> lis
                 raise WorkspaceBatchConflict
             return json.loads(existing["workspace_ids_json"])
 
-        ids = [_insert_space(conn, name=name) for name in names]
+        ids = [_insert_space(conn, name=name, proxy=proxy) for name in names]
         conn.execute("INSERT INTO cloud_workspace_batches (id, names_json, workspace_ids_json) VALUES (?, ?, ?)",
                      (request_id, json.dumps(names), json.dumps(ids)))
         return ids

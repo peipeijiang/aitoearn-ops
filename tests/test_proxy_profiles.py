@@ -172,3 +172,12 @@ listeners:
     # the listener's exit and the relay it dials through both survive the switch
     assert {"SG-Resi-3", "SG-Relay"}.issubset(names)
     assert "新加坡-1" in names
+    assert (proxy_dir / "cloud_routes.yaml").is_file()
+
+    # Even a config that lost its listeners (e.g. hand-edited profile render)
+    # gets them back from the snapshot on the next switch.
+    rendered.pop("listeners", None)
+    (proxy_dir / "config.yaml").write_text(yaml.safe_dump(rendered, sort_keys=False), encoding="utf-8")
+    pp.render_runtime_config(proxy_dir, "sub-clash-full")
+    again = yaml.safe_load((proxy_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert [(l["name"], l["port"], l["proxy"]) for l in (again.get("listeners") or [])] == [("cloud-sg-3", 7903, "SG-Resi-3")]

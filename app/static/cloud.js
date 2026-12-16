@@ -1,6 +1,6 @@
 import { wireBatchLogin } from "./cloud-batch-login.js?v=2";
-import { wireCloudBatch } from "./cloud-batch.js?v=cloud-browser-check-1";
-window.__cloudBuild = "cloud-browser-check-1";
+import { wireCloudBatch } from "./cloud-batch.js?v=cloud-browser-check-2";
+window.__cloudBuild = "cloud-browser-check-2";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const API = new URL("api/cloud-spaces", document.baseURI).href;
@@ -305,13 +305,10 @@ function renderSpaceCard(space) {
   controls.append(enter, stage);
   const action = lifecycleAction(space);
   if (action) {
-    const control = button(action === "start" ? "启动" : "停止", (control) => {
-      if (action === "start") return openWorkspace(space, null, "start");
-      return withButton(control, $("#app-error"), async () => {
-        await api("/" + encodeURIComponent(space.id) + "/stop", "POST");
-        await loadList();
-      });
-    }, "link");
+    const control = button(action === "start" ? "启动" : "停止", (control) => withButton(control, $("#app-error"), async () => {
+      await api("/" + encodeURIComponent(space.id) + "/" + action, "POST");
+      await loadList();
+    }), "link");
     control.dataset.focusKey = space.id + ":lifecycle";
     controls.append(control);
   }
@@ -1179,7 +1176,21 @@ function renderDetail() {
 async function changeLifecycle() {
   const action = lifecycleAction(state.space);
   if (!action || lifecyclePending) return;
-  if (action === "start") return openWorkspace(state.space, null, "start");
+  if (action === "start") {
+    lifecyclePending = true;
+    sessionRevision++;
+    state.space = { ...state.space, status: "starting" };
+    notice(detailError);
+    renderDetail();
+    try { await api(spacePath + "/start", "POST"); }
+    catch (error) { notice(detailError, "启动失败。" + (error.message || "")); }
+    finally {
+      lifecyclePending = false;
+      if (detailRefresh) await detailRefresh;
+      await refreshDetail();
+    }
+    return;
+  }
   lifecyclePending = true;
   sessionRevision++;
   state.space = { ...state.space, status: "stopping", expires_at: null };
@@ -2168,8 +2179,24 @@ let batchCreateRequest;
 const batchCreateNames = batchCreateForm.elements.names;
 const batchCreateError = $(".form-error", batchCreateForm);
 const batchCreateSubmit = $("[type=submit]", batchCreateForm);
+const batchCreateProxy = batchCreateForm.elements.proxy_id;
+async function loadBatchCreateProxies() {
+  try {
+    const catalog = await api("/proxies");
+    const keep = batchCreateProxy.value;
+    batchCreateProxy.replaceChildren(new Option("不配置代理", ""));
+    for (const proxy of catalog.proxies || []) {
+      const option = document.createElement("option");
+      option.value = proxy.id;
+      option.textContent = proxy.name + (proxy.profile_name ? " · " + proxy.profile_name : "");
+      batchCreateProxy.append(option);
+    }
+    if ([...batchCreateProxy.options].some((option) => option.value === keep)) batchCreateProxy.value = keep;
+  } catch { /* keep the no-proxy default */ }
+}
 $("#batch-create-workspaces").onclick = () => {
   $("#cloud-tab-browsers").click();
+  loadBatchCreateProxies();
   batchCreateDialog.showModal();
 };
 batchCreateDialog.addEventListener("cancel", (event) => {
@@ -2185,7 +2212,10 @@ batchCreateForm.onsubmit = async (event) => {
     batchCreateNames.focus();
     return;
   }
-  batchCreateRequest ||= { request_id: newRequestId(), names };
+  if (!batchCreateRequest) {
+    batchCreateRequest = { request_id: newRequestId(), names };
+    if (batchCreateProxy.value) batchCreateRequest.proxy = { type: "proxy", id: batchCreateProxy.value };
+  }
   batchCreateForm.inert = true;
   try {
     const { workspaces } = await api("/batch-create", "POST", batchCreateRequest, AbortSignal.timeout(15000));

@@ -443,30 +443,15 @@ def delete_profile(proxy_dir: Path, profile_id: str) -> None:
     _save_meta(proxy_dir, meta)
 
 
-def _existing_cloud_routes(proxy_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Cloud listeners and the proxy chain they dial survive a profile switch.
+_CLOUD_ROUTES_FILE = "cloud_routes.yaml"
 
-    Batch/cloud workspaces can be pinned to a shared mihomo listener (for
-    example ``aitoearn-auth-proxy:7903`` -> ``SG-Resi-3`` -> ``SG-Relay``).
-    Activating another subscription profile rewrites ``config.yaml``; dropping
-    those listeners silently makes every pinned workspace fail to start and
-    makes its card show an unresolved binding.  Keep the listeners and every
-    proxy they reference (including ``dialer-proxy`` chains).
-    """
-    cfg_path = proxy_dir / "config.yaml"
-    if not cfg_path.is_file():
-        return [], []
-    try:
-        old = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return [], []
-    if not isinstance(old, dict):
-        return [], []
-    listeners = [item for item in (old.get("listeners") or []) if isinstance(item, dict)]
+
+def _extract_cloud_routes(data: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    listeners = [item for item in (data.get("listeners") or []) if isinstance(item, dict)]
     if not listeners:
         return [], []
     by_name: dict[str, dict[str, Any]] = {}
-    for node in old.get("proxies") or []:
+    for node in data.get("proxies") or []:
         if isinstance(node, dict) and node.get("name"):
             by_name[str(node["name"])] = node
     keep: dict[str, dict[str, Any]] = {}
@@ -477,6 +462,51 @@ def _existing_cloud_routes(proxy_dir: Path) -> tuple[list[dict[str, Any]], list[
             keep[name] = node
             name = str(node.get("dialer-proxy") or "")
     return listeners, list(keep.values())
+
+
+def _existing_cloud_routes(proxy_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Cloud listeners and the proxy chain they dial survive a profile switch.
+
+    Batch/cloud workspaces can be pinned to a shared mihomo listener (for
+    example ``aitoearn-auth-proxy:7903`` -> ``SG-Resi-3`` -> ``SG-Relay``).
+    Activating another subscription profile rewrites ``config.yaml``; dropping
+    those listeners silently makes every pinned workspace fail to start and
+    makes its card show an unresolved binding.  The first time listeners are
+    seen they are snapshotted to ``cloud_routes.yaml`` so later switches cannot
+    lose them even if a profile render happens without the previous config.
+    """
+    snapshot = proxy_dir / _CLOUD_ROUTES_FILE
+    if snapshot.is_file():
+        try:
+            saved = yaml.safe_load(snapshot.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            saved = None
+        if isinstance(saved, dict):
+            listeners, nodes = _extract_cloud_routes(saved)
+            if listeners:
+                return listeners, nodes
+    cfg_path = proxy_dir / "config.yaml"
+    if not cfg_path.is_file():
+        return [], []
+    try:
+        old = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return [], []
+    if not isinstance(old, dict):
+        return [], []
+    return _extract_cloud_routes(old)
+
+
+def _save_cloud_routes(proxy_dir: Path, listeners: list[dict[str, Any]], nodes: list[dict[str, Any]]) -> None:
+    snapshot = proxy_dir / _CLOUD_ROUTES_FILE
+    snapshot.write_text(
+        yaml.safe_dump({"listeners": listeners, "proxies": nodes}, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    try:
+        os.chmod(snapshot, 0o600)
+    except OSError:
+        pass
 
 
 def render_runtime_config(proxy_dir: Path, profile_id: str) -> tuple[dict[str, Any], Path]:
@@ -503,6 +533,7 @@ def render_runtime_config(proxy_dir: Path, profile_id: str) -> tuple[dict[str, A
     if auth_entries:
         data["authentication"] = auth_entries
     if cloud_listeners:
+        _save_cloud_routes(proxy_dir, cloud_listeners, cloud_nodes)
         proxies = list(data.get("proxies") or [])
         names = {str(node.get("name")) for node in proxies if isinstance(node, dict)}
         for node in cloud_nodes:

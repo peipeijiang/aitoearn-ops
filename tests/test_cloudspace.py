@@ -1120,3 +1120,24 @@ def test_batch_workspace_creation_rejects_invalid_input_without_writing(api, nam
     result = api["client"].post("/api/cloud-spaces/batch-create", json={"request_id": uuid4().hex, "names": names})
     assert result.status_code == 422
     assert cloudspace.list_spaces(api["db"]["db"]) == []
+
+
+def test_batch_create_carries_workspace_proxy(api):
+    client = api["client"]
+    proxy = {"type": "external", "server": "http://gate.example:8080", "username": "u", "password": "p"}
+    result = client.post("/api/cloud-spaces/batch-create",
+                         json={"request_id": uuid4().hex, "names": ["Carry 01", "Carry 02"], "proxy": proxy})
+    assert result.status_code == 201
+    spaces = result.json()["workspaces"]
+    assert [space["name"] for space in spaces] == ["Carry 01", "Carry 02"]
+    stored = {space["id"]: space for space in cloudspace.list_spaces(api["db"]["db"])}
+    for space in spaces:
+        assert stored[space["id"]]["proxy"]["type"] == "external"
+        assert stored[space["id"]]["proxy"]["server"] == "http://gate.example:8080"
+
+
+def test_batch_create_rejects_bad_proxy_without_writing(api):
+    result = api["client"].post("/api/cloud-spaces/batch-create",
+                                json={"request_id": uuid4().hex, "names": ["Bad"], "proxy": {"type": "external", "server": "nope"}})
+    assert result.status_code == 400
+    assert cloudspace.list_spaces(api["db"]["db"]) == []
