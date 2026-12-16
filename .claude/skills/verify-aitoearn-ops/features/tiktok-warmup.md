@@ -1,54 +1,21 @@
-# TikTok warmup — browse, watch, like
+# TikTok warmup and execution report
 
 ## Sub-features
-- 浏览 For You / Following, scrolling each item with a randomised dwell time.
-- 点赞 with a probability per item (`targetLikeProbabilityPercent` for items that
-  match `targetRules`, `nonTargetLikeProbabilityPercent` otherwise) and a hard
-  cap (`maxLikes`).
-- 排除 `excludedKeywords` items from liking.
-- Execution records visible in the workspace's 记录 tab (`items_done`,
-  `likes_done`, `duration_seconds`, `error`, `logs`).
+
+Scripts: `tiktok-web-warmup` (platform tiktok), `facebook-web-warmup` / reels (platform facebook). Detail page → 自动化 tab → 运行脚本 (schema-driven form from `GET /api/cloud-spaces/rpa/scripts`), 执行记录 (list + 详情 dialog with per-item rows, 统计, 运行参数), 排程. API: `POST /api/cloud-spaces/{id}/rpa/executions` `{script_id, params}`, `GET /api/cloud-spaces/{id}/rpa/executions?page=&pageSize=&status=`, `GET /api/cloud-spaces/{id}/rpa/executions/{execution_id}` (rows + stats), `POST .../{execution_id}/stop`.
 
 ## How to get to it (user POV)
-云工作区 → card → 养号 (or 执行记录 → 新建). Pick `TikTok Web`, set 时长 and
-最多视频数, start, then watch the row go `queued → running → succeeded`.
 
-## Driving it with Playwright
-```python
-await call(page, "POST", f"/{space}/rpa/executions", {
-    "script_id": "tiktok-web-warmup",
-    "params": {"maxVideos": 5, "maxDurationSeconds": 300, "maxLikes": 2},
-})
-```
-Then poll `GET /{space}/rpa/executions?limit=1` every 10 s until the status is
-terminal. The helper `scripts/verify_tiktok_warmup.py` does this and writes
-`execution.json`, `page.png` and `workspace.png`.
+Open a running (or stopped — execution starts the browser) workspace → 自动化 → 运行脚本 → fill parameters (defaults: feed for-you, maxVideos 15, maxDurationSeconds 900, maxLikes 3, watchDurationSeconds 8–28, transitionTimeoutSeconds 45, maxConsecutiveLoadFailures 3) → 开始执行 → read 执行记录.
+
+## Driving it with Playwright / API
+
+Short verification run: `{"script_id":"tiktok-web-warmup","params":{"feed":"for-you","maxDurationSeconds":150,"maxVideos":3,"maxLikes":1,"watchDurationSeconds":{"min":8,"max":14}}}` → 202 `{execution_id, status:"queued"}`. Poll detail until terminal. Success = `status=="succeeded"`, `items_done>0`, `len(items)==items_done`, `stats.source=="items"`.
 
 ## Gotchas
-- The feed's action bar (and therefore the like control,
-  `div[data-e2e="like-icon"][data-key-interaction="action_like"]`) mounts ~55 s
-  after the item appears in the container. A 30-second run scrolled fine but
-  could not like anything — `likes_done: 0` there is expected, not a bug.
-- Liking needs a logged-in profile. A fresh profile hits `LoginRequired` and the
-  execution fails honestly; fix the login, do not lower the assertion.
-- `items_done` counts videos that became actionable; `succeeded` with
-  `items_done: 0` means the loop ran against a feed that never rendered.
-- Only one browser per workspace: `start` is idempotent-guarded and a second
-  execution while one runs is rejected.
 
-## Verified runs
-
-| when | workspace | params | result | evidence |
-|---|---|---|---|---|
-| 2026-12-10 13:56Z | SG-02 `ws_8d15602c88d8a207` | videos 5, 360s, likes 2, default watch | `succeeded`, `items_done=5`, `likes_done=0` (53s) | `.claude/artifacts/verify/20261210-135602/` |
-| 2026-12-10 13:58Z | SG-02 | videos 3, 400s, likes 2, watch 60–75s, like% 100 | `succeeded`, `items_done=3`, `likes_done=2` (194s) | `.claude/artifacts/verify/20261210-135852/` |
-| 2026-12-10 15:54Z | SG-02 `ws_8d15602c88d8a207` | videos 8, 600s, likes 3, default watch | `succeeded`, `items_done=8`, `likes_done=0`, `stats.missed=8`, avg dwell 12.9s | `.claude/artifacts/verify/20261210-155424/` |
-| 2026-12-10 14:34Z | SG-02 | videos 8, 600s, likes 3, **cloud defaults** (watch 8–28s, like% 30/6) | `succeeded`, `items_done=8`, `likes_done=1` (185s) | `.claude/artifacts/verify/20261210-143458/` |
-
-The third row is the shipped pacing end to end: the run primed the rail once
-(`action rail ready after 34.8s`) and then recorded a like on a 30% roll.
-
-The first row is the honest baseline: with the default 8–20s watch the runner never
-reaches the action bar, so `likes_done` stays 0 — that is "did not get there", not
-"the like control is broken". The second row raises the watch window past the
-~55s it takes the like control to mount and the run records real likes.
+- Action bar (like button) mounts late (~55 s after load in containers); short watches count items as `not_likeable` and keep `likes_done` at 0 — that is normal, not a failure.
+- `succeeded` with `items_done==0` proves nothing; treat as fail for browse proof.
+- Like probability: 30% targeted / 6% non-target (empty targetRules ⇒ everyone non-target), capped by maxLikes; likes are not guaranteed on short runs.
+- Login wall / captcha → `needs_login`, not failed; a fresh profile without sessionid normally still browses anonymously.
+- Per-item `dwell_ms`, `likeable`, `liked`, `skipped_reason` (`not_likeable`, `max_likes_reached`, `already_liked`, `not_allowlisted`, `excluded`, `dice_miss`, `not_confirmed`).

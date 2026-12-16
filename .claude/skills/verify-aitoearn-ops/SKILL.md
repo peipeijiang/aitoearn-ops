@@ -1,137 +1,106 @@
 ---
 name: verify-aitoearn-ops
-description: Drive the AiToEarn Ops console (FastAPI + vanilla JS at /ops) the way an operator does — start a cloud workspace, run a TikTok warmup, watch an execution finish, switch a workspace proxy — and capture proof. Use when a change to app/cloudspace*.py, app/warming_runner.py, app/cloud_network.py or app/static/cloud* needs to be shown working on a real instance instead of asserted in prose.
+description: Drive the AiToEarn Ops console (FastAPI + vanilla JS at /ops) the way an operator does — create/batch-create cloud workspaces, configure system or external(+relay) proxies, start a workspace, watch its live browser, run a TikTok warmup, and read the card/execution state — capturing proof on a real instance. Use when app/cloudspace*.py, app/cloud_network.py, app/proxy_profiles.py, app/warming_runner.py or app/static/cloud* changes, or when production "cloud workspace does not start / shows 未知".
 ---
 
 # Verify AiToEarn Ops
 
-Surface: a web console. `GET /ops` (素材与发布) and `GET /ops/cloud` (云工作区) are
-static pages talking to `/ops/api/*`; cloud workspaces are Playwright browsers
-that live on the Ops host, so "browse TikTok" means a real Chrome process with a
-persistent profile, not a fetch.
-
-Two instances exist and they are not interchangeable:
+Surface: web console. `GET /ops` (素材与发布) and `GET /ops/cloud-space` (云工作区) are static pages talking to `/ops/api/*`. Cloud workspaces are Playwright Chromium processes on the Ops host: "browse TikTok" is a real Chrome with a persistent profile, not a fetch.
 
 | Instance | Base | Data |
 |---|---|---|
-| deployed (default for proofs) | `https://152.136.42.128:8080/ops` | the operator's real workspaces, logins and relays |
+| deployed (default for proofs) | `https://152.136.42.128:8080/ops` | operator's real workspaces, logins, proxy nodes |
 | local dev | `http://127.0.0.1:8091` | `OPS_DATA_DIR`, empty unless seeded |
 
-Proofs about TikTok behaviour (login state, feed, likes) are only meaningful on
-the deployed instance or a local one that has been given a logged-in profile.
-Everything else — API shape, UI wiring, dialog state — can be proven locally.
+Cloud pages want an operator cookie. On the deployed instance the login page `#cloud-login` takes a username only (`gxwang9`); pairing code only appears when device auth is not yet trusted. Do the login **from the page** so the cookie lands in the browser context:
+
+```python
+await page.goto(BASE + "/cloud-space")
+if await page.locator("#cloud-login").count():
+    await page.fill("input[name=username]", "gxwang9")
+    await page.click("#cloud-login button[type=submit]")
+```
+
+`ctx.request.post(.../api/cloud-login, data={"username": ...})` (form-encoded, no Origin) gets 403/401 — never use it.
 
 ## Launch
 
-Deployed: nothing to start. `curl -sk https://152.136.42.128:8080/ops/api/health`
-must answer `{"ok": true, "service": "aitoearn-ops"}`.
+Deployed: nothing to start: `curl -sk https://152.136.42.128:8080/ops/api/health` → `{"ok": true, "service": "aitoearn-ops"}`.
 
 Local:
 
 ```bash
 cd /Users/shane/Documents/ChatGPT/aitoearn-ops
-OPS_DATA_DIR=/tmp/ops-verify OPS_WARMING_ENABLED=0 \
+OPS_DATA_DIR=/tmp/ops-verify OPS_WARMING_ENABLED=0 OPS_CLOUD_USERNAME=operator \
+OPS_CLOUD_PASSWORDLESS_ACCOUNTS=operator \
   .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8091 > /tmp/ops-verify.log 2>&1 &
 echo $! > /tmp/ops-verify.pid
 ```
 
-`OPS_DATA_DIR` is mandatory: the default `/data` is the container path and fails
-with `OSError: [Errno 30] Read-only file system: '/data'`. Ready means
-`/api/health` answers and `/api/cloud-spaces` returns 200 for a logged-in
-operator — a bare TCP connect is not enough, the SQLite schema is created during
-lifespan startup.
+`OPS_DATA_DIR` is mandatory (`/data` is read-only locally). Ready when `/api/health` answers and `/api/cloud-spaces` is 200 for the logged-in operator (503 without `OPS_CLOUD_*` config; that is expected).
 
-A bare local instance has no cloud operator configured: `GET /api/cloud-spaces`
-answers **503** `{"detail":"Cloud workspace access has not been configured"}` until
-`OPS_CLOUD_USERNAME` (and `OPS_CLOUD_PASSWORD`, or a username listed in
-`OPS_CLOUD_PASSWORDLESS_ACCOUNTS`) is exported. That is expected — local runs
-prove the page and the API wiring, cloud proofs run against the deployed instance.
-
-Teardown: `kill "$(cat /tmp/ops-verify.pid)"`; never `pkill -f uvicorn`, the
-operator may have their own instance.
+Teardown: `kill "$(cat /tmp/ops-verify.pid)"`.
 
 ## Doctor
-
-One read-only check, safe to run before anything else:
 
 ```bash
 BASE=https://152.136.42.128:8080/ops
 curl -sk "$BASE/api/health" | jq -e '.ok == true'
 ```
 
-If it fails, stop and report — a proof against a dead instance proves nothing.
-For the local instance use `http://127.0.0.1:8091`.
+On production also check the shared proxy side when workspaces show 出口配置未知 / 启动失败:
+`docker exec aitoearn-auth-proxy netstat -ltn | grep -E '790[1-5]'` — legacy batch-proof workspaces (SG-01..05) dial `http://aitoearn-auth-proxy:7901..7905`, served by mihomo `listeners` in `config.yaml`.
 
 ## Drive
 
-Cloud routes want an operator cookie, not Basic auth. Establish it once and let
-the browser carry it:
+Browser: `channel="chrome"` (bundled Chromium lacks H.264/AAC so TikTok never plays). UI handles:
 
-```python
-import asyncio
-from playwright.async_api import async_playwright
+- Overview `GET /ops/cloud-space`: header buttons `#batch-login` (批量登录), `#batch-create-workspaces` (批量创建工作区), `#new-workspace`; tabs `[role=tab]` = 浏览器管理 / 任务管理; cards are `#space-list > *`, each has name, status pill, account, `已登录/未登录/未检测`, platform, 配置出口 / 配置中转 / 上次实测出口, and buttons 打开工作区 / 画面 / 启动 / 设置 / 删除.
+- Detail `GET /ops/cloud-space/<ws_id>`: `#space-title`, `#space-meta` (network summary), `#lifecycle` (启动/重新启动/停止工作区). Clicking 启动 opens the workspace settings dialog first — confirm there to launch. Stream `<img src="/ops/api/cloud-spaces/<id>/stream">`, fallback screenshot `/screenshot`, tabs: 浏览器画面, 自动化 (运行脚本 / 执行记录 / 排程).
+- Settings dialog `#workspace-dialog`: name, platform, 代理类型 (默认网络 / 系统代理 / 外部代理). 系统代理 = pick from `/api/cloud-spaces/proxies` (`batch-*` ids resolved from the active proxy profile). 外部代理 = `server` `http://host:port`, username/password, plus optional 中转代理 (HTTP/HTTPS/SOCKS5 → bridge chain 本机→中转→外部代理). Password blank keeps stored value.
+- Batch login panel `#batch-screen`: table `#batch-table`, columns 账号 / 密码 / 2FA / 中转代理 / 出口代理 / 协议 / 校验, footer `#batch-legend`, submit `#batch-submit` → `POST /api/cloud-spaces/batch-login {submission_id, rows:[{account,password,totp,relay,exit,protocol,workspace_id,workspace_name}]}`. `exit` is `host:port:user:pass`; `relay` is empty or `host:port[:user:pass]` or a System Proxy node name. A row with `workspace_name` creates a workspace already carrying `proxy={type:external, server, username, password, relay?, name?}` and logs into its persistent profile.
 
-OPS = "https://152.136.42.128:8080/ops"
+Prefer API calls from inside the page (`page.evaluate(fetch(url, {credentials:'same-origin'}))`) so cookies and Origin are right:
 
-async def main():
-    async with async_playwright() as p:
-        b = await p.chromium.launch(channel="chrome", headless=True)
-        ctx = await b.new_context(ignore_https_errors=True)
-        await ctx.request.post(OPS + "/api/cloud-login", data={"username": "gxwang9"})
-        page = await ctx.new_page()
-        await page.goto(OPS + "/cloud", wait_until="networkidle")
-        print(await page.evaluate("() => fetch('/ops/api/cloud-spaces').then(r => r.status)"))
-        await b.close()
+| Call | Proof it gives |
+|---|---|
+| `GET /api/cloud-spaces/{id}` | `status=running`, `network.exit_label` / `relay` / `relay_mode` resolved (no 未知), `login.state` |
+| `GET /api/cloud-spaces/{id}/session` | tabs with real TikTok URL |
+| `GET /api/cloud-spaces/{id}/screenshot` | JPEG bytes > 5 KB |
+| `POST /api/cloud-spaces/{id}/rpa/executions` `{script_id:"tiktok-web-warmup", params:{...}}` | execution id (202) |
+| `GET /api/cloud-spaces/{id}/rpa/executions/{ex}` | terminal `succeeded`, `items_done>0`, `items[]` rows, `stats.source` |
 
-asyncio.run(main())
-```
-
-`channel="chrome"` matters: Playwright's bundled Chromium has no AAC/H.264, so
-TikTok's player errors out and the feed never becomes actionable.
-
-Drive the UI when the thing under test is the UI (`app/static/cloud.js`): cards
-are `#space-list .card`, the proxy dialog opens from the card's `代理` button and
-is `#workspace-dialog`, its source/node selects are `select[name=proxy_source]`
-and `select[name=proxy_id]`. Drive the API when the thing under test is server
-behaviour; both paths hit the same handlers.
+Script params read from `GET /api/cloud-spaces/rpa/scripts`; validation is an object even when only one key changed (`watchDurationSeconds: {min, max}`; unknown keys rejected).
 
 ## Evidence
 
-Write proof under `artifacts/verify/<YYYYmmdd-HHMMSS>/` in the repo:
-`execution.json` (the execution row the server returned), `page.png` (the screen
-the operator would see), and any workspace screenshot bytes fetched from
-`GET /api/cloud-spaces/{id}/screenshot`.
+Everything proof-worthy goes to `artifacts/verify/<YYYYmmdd-HHMMSS>-cloud-chain/`:
+`summary.json` (per-check PASS/FAIL), `overview.png` (card), `screen.jpg` (browser pixels), `workspace.json`, `execution.json`, `detail.png`.
 
-Proof standards, learned the hard way in this repo:
+Proof standards:
 
-- An execution is proof only when its `status` is terminal **and** its own
-  numbers back the claim — `items_done > 0` for browsing, `likes_done > 0` for
-  liking, `error` empty on success. A `succeeded` row with `items_done: 0`
-  proves the loop ran and did nothing.
-- Capture the action and the result: the `POST .../rpa/executions` response
-  (queued id) next to the finished row.
-- A green screenshot is not proof of liking. The like control appears only after
-  the action bar mounts (~55 s into an item in the container), so short runs
-  legitimately show `likes_done: 0`; say that instead of calling it a pass.
-- `tiktok-web-warmup` refuses to like when the profile is not logged in, and it
-  says so via `LoginRequired`; that is a finding, not a flake.
+- A card is right only if 配置出口/配置中转 show resolved values (e.g. `SG-Resi-3 · SG-Relay` or the system node name) and not 未知 / 无法解析.
+- Start proof = 200 `{status:"running"}`, then `network` has `exit_label`; 502 `"Browser did not start. Check the workspace network and retry."` with card `出口配置未知` means the proxy side is broken (missing listener, wrong proxy).
+- Execution proof = terminal `succeeded` with `items_done>0`, `items` rows agreeing with the counts (`len(items)==items_done`, `sum(liked)==likes_done`, `stats.source=="items"`). `succeeded` with 0 items proves nothing.
+- Likes are probabilistic (default non-target 6%, max 3) and the action bar mounts late (~55 s in a fresh container); `likes_done=0` on a short run is normal, say so rather than pass/fail on likes.
+- Screenshot > 5 KB and session tabs show a real page. A tiny black frame means the browser has not navigated yet.
 
 ## Cleanup
 
-Stop what the run started: `POST /api/cloud-spaces/{id}/stop`, and for local
-runs kill the uvicorn PID you recorded. Remove `/tmp/ops-verify` scratch if you
-created it. Evidence under `artifacts/verify/` survives — cleanup never deletes
-it.
+Stop with `POST /api/cloud-spaces/{id}/stop`; delete temp workspaces with `DELETE /api/cloud-spaces/{id}` (archives, history remains). Never delete an existing operator workspace unless the user asked. Evidence survives cleanup.
 
 ## Helpers
 
-`scripts/verify_tiktok_warmup.py` runs the whole journey (login → start →
-execute → poll → capture → stop) and prints the evidence directory:
+`scripts/verify_cloud_chain.py` proves the whole chain and cleans up after itself:
 
 ```bash
-python3 .claude/skills/verify-aitoearn-ops/scripts/verify_tiktok_warmup.py \
-  --space ws_8d15602c88d8a207 --max-videos 5 --max-seconds 300
+.venv/bin/python .claude/skills/verify-aitoearn-ops/scripts/verify_cloud_chain.py \
+  --base https://152.136.42.128:8080/ops --username gxwang9 \
+  --workspace-name verify-cloud-chain --proxy-id <batch-id from GET /api/cloud-spaces/proxies>
+# or prove an existing workspace without creating one (it is left stopped):
+.venv/bin/python ... --workspace-id ws_598f6937884ef269
 ```
 
-It exits non-zero when the execution ends `failed`, ends `succeeded` with
-`items_done == 0`, or never reaches a terminal state.
+Checks: health, create (or target) workspace, card text (proxy shown, no 未知), start → running, network summary resolved, screenshot bytes, session tab, warmup succeeded with items>0 and row/count agreement, detail page errors, cleanup. Writes the evidence directory and exits non-zero on any FAIL.
+
+`scripts/verify_tiktok_warmup.py` only drives an existing workspace's warmup (login → start → execute → poll → capture → stop) and expects a logged-in profile.
