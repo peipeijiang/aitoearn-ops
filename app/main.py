@@ -93,6 +93,8 @@ default_proxy_state: dict[str, Any] = {
 }
 auto_queue: list[str] = []
 _last_auto_start_at: float = 0.0
+# Per-exit start clock: exit label -> monotonic time of its last auto login start.
+_last_exit_start_at: dict[str, float] = {}
 auto_worker_tasks: dict[str, asyncio.Task] = {}
 _publish_sync_locks: dict[int, asyncio.Lock] = {}
 _auth_start_locks: dict[int, asyncio.Lock] = {}
@@ -688,6 +690,20 @@ async def run_auto_login_worker(task_id: str, session: dict[str, Any]) -> None:
             auto_worker_tasks.pop(task_id, None)
 
 
+def _exit_label_in_use() -> set[str]:
+    """Exit labels whose login browser currently holds a slot."""
+    busy: set[str] = set()
+    for task_id, session in list(viewer_sessions.items()):
+        if session.get("closing") or session.get("slot_released"):
+            continue
+        label = session.get("exit_label")
+        if label is None:
+            item = get_authorization_task(settings.db_path, task_id)
+            label = str((item or {}).get("proxy_label") or "") or "direct"
+        busy.add(label)
+    return busy
+
+
 def schedule_auto_logins(*, force: bool = False) -> int:
     try:
         loop = asyncio.get_running_loop()
@@ -706,13 +722,32 @@ def schedule_auto_logins(*, force: bool = False) -> int:
     # One start per stagger interval: a 20-row CSV becomes a drip of real
     # sign-ins instead of ten simultaneous ones behind the same egress IP.
     budget = 1 if stagger > 0 else target
-    _last_auto_start_at = now_mono
+    # With pacing on, two accounts behind the same exit do not sign in at the
+    # same time: wait until that exit is free and its gap since the last start
+    # has passed.  stagger=0 keeps the unpaced behaviour tests rely on.
+    paced = stagger > 0
+    exit_gap = settings.auto_exit_gap_seconds if paced else 0.0
+    busy_exits = _exit_label_in_use() if paced else set()
     while auto_queue and active < target and started < budget:
-        task_id = auto_queue.pop(0)
-        item = get_authorization_task(settings.db_path, task_id)
-        if not item or item["status"] != "pending" or task_id in viewer_sessions or task_id not in pending_auto_credentials:
-            _drop_auto_state(task_id)
-            continue
+        picked: tuple[str, str] | None = None
+        for _ in range(len(auto_queue)):
+            task_id = auto_queue.pop(0)
+            item = get_authorization_task(settings.db_path, task_id)
+            if not item or item["status"] != "pending" or task_id in viewer_sessions or task_id not in pending_auto_credentials:
+                _drop_auto_state(task_id)
+                continue
+            label = str(item.get("proxy_label") or "") or "direct"
+            if paced and not force and (
+                label in busy_exits
+                or (exit_gap > 0 and now_mono - _last_exit_start_at.get(label, float("-inf")) < exit_gap)
+            ):
+                auto_queue.append(task_id)
+                continue
+            picked = (task_id, label)
+            break
+        if picked is None:
+            break
+        task_id, label = picked
         browser = create_viewer_browser()
         now = time.monotonic()
         viewer_issued[task_id] = now
@@ -726,11 +761,17 @@ def schedule_auto_logins(*, force: bool = False) -> int:
             "closing": False,
             "finishing": False,
             "auto_sync": True,
+            "exit_label": label,
         }
         viewer_sessions[task_id] = session
+        if paced:
+            _last_exit_start_at[label] = now_mono
+            busy_exits.add(label)
         auto_worker_tasks[task_id] = loop.create_task(run_auto_login_worker(task_id, session))
         started += 1
         active += 1
+    if started:
+        _last_auto_start_at = now_mono
     return started
 
 
@@ -926,6 +967,7 @@ async def lifespan(_: FastAPI):
     publish_sync_last_run = 0.0
     _auth_start_last_at = 0.0
     _last_auto_start_at = 0.0
+    _last_exit_start_at.clear()
     cleanup = asyncio.create_task(expire_viewers())
     syncer = asyncio.create_task(sync_active_viewers())
     publish_syncer = asyncio.create_task(sync_publish_status_loop())

@@ -39,6 +39,7 @@ from app import cloud_browser, cloud_execution
 from app.cloud_network import browser_proxy, has_external_relay, is_batch_route, network_summary
 from app.cloud_proxy_routes import PinnedRoute, ProxyRouteError
 from app.automations import WarmingScript, platform_of
+from app.browser_channel import default_headless, installed_chrome_version
 from app.browser_profile import build_profile
 from app.db import connect, utc_now
 
@@ -854,9 +855,11 @@ async def _container_surface(space: dict[str, Any], data_dir: Path, *, headless:
     )
 
 
-async def _open_surface(space: dict[str, Any], data_dir: Path, *, headless: bool, manual: bool) -> Any:
+async def _open_surface(space: dict[str, Any], data_dir: Path, *, headless: bool | None, manual: bool) -> Any:
     from app import cloud_container
 
+    if headless is None:
+        headless = default_headless()
     if cloud_container.enabled():
         return await _container_surface(space, data_dir, headless=headless, manual=manual)
     return _surface_for(space, data_dir, headless=headless, manual=manual)
@@ -882,7 +885,7 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
     browser_env.setdefault("OPS_BROWSER_LOCALE", "en-SG")
     browser_env.setdefault("OPS_BROWSER_TIMEZONE", "Asia/Singapore")
     browser_profile = build_profile(
-        os.getenv("OPS_BROWSER_CHROMIUM_VERSION", "140"), browser_env, identity=space["id"]
+        installed_chrome_version(), browser_env, identity=space["id"]
     )
     browser_profile = dataclasses.replace(
         browser_profile,
@@ -906,7 +909,7 @@ def _surface_for(space: dict[str, Any], data_dir: Path, *, headless: bool, manua
     )
 
 
-async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bool = True,
+async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bool | None = None,
                       manual: bool = True) -> dict[str, Any]:
     async with _space_lock(space_id):
         space = get_space(path, space_id)
@@ -915,7 +918,7 @@ async def start_space(path: Path, data_dir: Path, space_id: str, *, headless: bo
         return await _start_locked(path, data_dir, space, headless=headless, manual=manual)
 
 
-async def _start_locked(path: Path, data_dir: Path, space: dict[str, Any], *, headless: bool = True,
+async def _start_locked(path: Path, data_dir: Path, space: dict[str, Any], *, headless: bool | None = None,
                         manual: bool = True, measure_network: bool = True) -> dict[str, Any]:
     space_id = space["id"]
     if space_id in LIVE:
@@ -1299,7 +1302,7 @@ async def stop_execution(path: Path, execution_id: str) -> dict[str, Any] | None
     return get_execution(path, execution_id)
 
 
-async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headless: bool = True,
+async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headless: bool | None = None,
                         rng: Any = None) -> str:
     execution = get_execution(path, execution_id)
     if execution is None:
@@ -1354,7 +1357,7 @@ async def run_execution(path: Path, execution_id: str, *, data_dir: Path, headle
     return status
 
 
-def launch_execution(path: Path, data_dir: Path, execution_id: str, *, headless: bool = True) -> None:
+def launch_execution(path: Path, data_dir: Path, execution_id: str, *, headless: bool | None = None) -> None:
     task = asyncio.create_task(run_execution(path, execution_id, data_dir=data_dir, headless=headless))
     _EXECUTIONS[execution_id] = task
     def forget(finished: asyncio.Task) -> None:
@@ -1371,7 +1374,7 @@ async def shutdown_cloud(path: Path) -> None:
         await stop_space(path, space_id)
 
 
-async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headless: bool = True) -> list[str]:
+async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headless: bool | None = None) -> list[str]:
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     created: list[str] = []
     for schedule in due_schedules(path, moment):
@@ -1389,7 +1392,7 @@ async def tick(path: Path, data_dir: Path, *, now: datetime | None = None, headl
 
 
 async def scheduler_loop(path: Path, data_dir: Path, *, interval_seconds: int = 60,
-                         stop: asyncio.Event | None = None, headless: bool = True) -> None:
+                         stop: asyncio.Event | None = None, headless: bool | None = None) -> None:
     """Fire due schedules until ``stop`` is set."""
     halt = stop or asyncio.Event()
     while not halt.is_set():

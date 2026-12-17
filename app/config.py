@@ -44,6 +44,12 @@ class Settings:
     auto_stagger_seconds: float = max(
         0.0, min(60.0, float(os.getenv("OPS_AUTO_STAGGER_SECONDS", "4")))
     )
+    # Minimum seconds between two sign-in starts sharing one exit.  A batch
+    # sheet often puts two accounts behind the same proxy; firing them back to
+    # back from one IP reads as scripted.  0 disables the per-exit pacing.
+    auto_exit_gap_seconds: float = max(
+        0.0, min(3600.0, float(os.getenv("OPS_AUTO_EXIT_GAP_SECONDS", "60")))
+    )
     # How long a parked browser waits for a human before the slot is handed
     # back.  The browser itself stays until human_hold_seconds.
     auto_hold_seconds: int = max(30, min(3600, _int_env("OPS_AUTO_HOLD_SECONDS", 90)))

@@ -226,19 +226,23 @@ def test_cloud_surface_uses_the_coherent_browser_profile(tmp_path, monkeypatch):
         "home_url": "https://www.tiktok.com/foryou",
     }
 
+    monkeypatch.setattr(cloudspace, "installed_chrome_version", lambda *a, **k: "159.0.8154.107")
     cloudspace._surface_for(space, tmp_path, headless=True, manual=True)
 
     options = captured["context_options"]
     assert captured["profile_dir"] == tmp_path / "cloud_spaces" / "ws_profile"
     assert options["viewport"] == {"width": 1280, "height": 720}
-    assert "user_agent" in options
+    # The profile must describe the Chrome that is actually installed, not a
+    # stale constant: UA and Client Hints major track the real binary.
+    assert "Chrome/159.0.0.0" in options["user_agent"]
     from app.browser_profile import build_profile
 
-    expected = build_profile("140", {"OPS_BROWSER_CHROMIUM_VERSION": "140"}, identity="ws_profile")
-    assert (
-        options["extra_http_headers"]["sec-ch-ua-platform"]
-        == expected.context_options()["extra_http_headers"]["sec-ch-ua-platform"]
+    expected = build_profile(
+        "159.0.8154.107",
+        {"OPS_BROWSER_LOCALE": "en-SG", "OPS_BROWSER_TIMEZONE": "Asia/Singapore"},
+        identity="ws_profile",
     )
+    assert options["extra_http_headers"] == expected.context_options()["extra_http_headers"]
     assert "--disable-blink-features=AutomationControlled" in captured["launch_args"]
     assert "defineGetter(Navigator.prototype, 'webdriver', false)" in captured["init_script"]
     assert captured["cdp_metadata"]["userAgent"] == options["user_agent"]

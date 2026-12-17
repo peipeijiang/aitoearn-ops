@@ -67,8 +67,10 @@ def test_parse_account_document_supports_csv_tsv_and_xlsx():
 def _reset_auto_start_clock():
     """Stagger is process state; every test starts from a clean clock."""
     main._last_auto_start_at = 0.0
+    main._last_exit_start_at.clear()
     yield
     main._last_auto_start_at = 0.0
+    main._last_exit_start_at.clear()
 
 
 def test_compute_smart_concurrency_respects_viewer_limit():
@@ -1042,3 +1044,85 @@ def test_batch_auto_carries_external_proxy_into_named_workspace(tmp_path, monkey
     task = main.list_authorization_tasks(main.settings.db_path)[-1]
     saved = main._load_task_credentials(task['id'])
     assert saved['workspace_id'] == spaces[0]['id']
+
+
+def test_batch_auto_paces_logins_per_exit(tmp_path, monkeypatch):
+    started = []
+
+    class Browser:
+        async def start(self, url, proxy=None):
+            await asyncio.sleep(0.01)
+
+        async def attempt_auto_login(self, login, password, **kwargs):
+            started.append(login)
+            return {'state': 'needs_human', 'reason': '检测到验证码'}
+
+        async def screenshot(self):
+            return b'frame'
+
+        async def close(self):
+            pass
+
+    async def upstream():
+        return {'url': 'https://auth.example/s', 'sessionId': 'st-1'}
+
+    async def upstream_status(session_id):
+        return {'sessionId': session_id, 'status': 'pending'}
+
+    monkeypatch.setattr(
+        main,
+        'settings',
+        replace(
+            main.settings,
+            data_dir=tmp_path,
+            public_base_url='http://testserver',
+            viewer_allow_insecure_test=True,
+            viewer_limit=3,
+            auto_stagger_seconds=0.05,
+            auto_exit_gap_seconds=60,
+            auto_hold_seconds=30,
+        ),
+    )
+    monkeypatch.setattr(main, 'create_viewer_browser', Browser)
+    monkeypatch.setattr(main.client, 'start_account_auth', upstream)
+    monkeypatch.setattr(main.client, 'account_auth_session_status', upstream_status)
+    monkeypatch.setattr(main, 'compute_smart_concurrency', lambda limit: {
+        'recommended': 3, 'viewer_limit': limit, 'memory_available_mb': 4096, 'cpu_count': 4,
+    })
+
+    with TestClient(main.app, headers={'Origin': 'http://testserver'}) as client:
+        establish_session(client)
+        resp = client.post(
+            '/api/authorization-tasks/batch-auto',
+            json={'entries': [
+                {'login': 'a1@example.com', 'password': 'P1!', 'note': 'a1', 'proxy': 'http://127.0.0.1:7101'},
+                {'login': 'a2@example.com', 'password': 'P2!', 'note': 'a2', 'proxy': 'http://127.0.0.1:7101'},
+                {'login': 'b1@example.com', 'password': 'P3!', 'note': 'b1', 'proxy': 'http://127.0.0.1:7102'},
+            ]},
+        )
+        assert resp.status_code == 201
+        ids = {entry['item']['note']: entry['item']['id'] for entry in resp.json()['items']}
+        deadline = time.time() + 4
+        while time.time() < deadline and not started:
+            time.sleep(0.05)
+        assert started == ['a1@example.com']
+
+        # Exit B becomes free after the stagger interval; a2 stays queued
+        # behind a1 because they share exit 1.
+        deadline = time.time() + 12
+        while time.time() < deadline and len(started) < 2:
+            time.sleep(0.1)
+        assert started == ['a1@example.com', 'b1@example.com']
+
+        # a1 parked on a human check still owns exit 1.
+        time.sleep(4)
+        assert started == ['a1@example.com', 'b1@example.com']
+
+        # Slot released and the 60 s exit gap elapsed: a2 can start.
+        main.viewer_sessions[ids['a1']]['human_since'] -= 31
+        assert 'http://127.0.0.1:7101' in main._last_exit_start_at
+        main._last_exit_start_at['http://127.0.0.1:7101'] -= 61
+        deadline = time.time() + 15
+        while time.time() < deadline and len(started) < 3:
+            time.sleep(0.1)
+        assert started == ['a1@example.com', 'b1@example.com', 'a2@example.com']

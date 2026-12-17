@@ -8,7 +8,7 @@ import time
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
-from .browser_channel import channel_args, preferred_channel
+from .browser_channel import channel_args, default_headless, preferred_channel
 from .browser_profile import BrowserProfile, build_profile
 from .egress import detect_egress
 from .proxy_bridge import LocalProxyBridge, needs_local_bridge, parse_proxy_config
@@ -86,6 +86,10 @@ class ViewerBrowser:
         # a signed-in session to the cloud workspace that owns it.
         self.profile_dir = ''
         self._persistent = False
+        # Headed whenever a display is available (Xvfb in the container): login
+        # pages treat a headless shell differently, and the image already runs
+        # an X server for the manual viewers.
+        self.headless = default_headless()
 
     def _resolve_proxy(self, proxy: dict[str, str] | None) -> dict[str, str] | None:
         """Normalize a task proxy or the unified proxy into one shape.
@@ -200,7 +204,7 @@ class ViewerBrowser:
             raise AuthorizationNavigationError(f'{message}（{cause}），请检查本任务的代理') from None
 
     async def _launch_browser(self, profile: BrowserProfile):
-        options = {'headless': True, 'args': profile.launch_args()}
+        options = {'headless': self.headless, 'args': profile.launch_args()}
         executable = (os.getenv('OPS_BROWSER_EXECUTABLE_PATH') or '').strip()
         if executable:
             # Local development can point at an already installed Chrome
@@ -221,7 +225,7 @@ class ViewerBrowser:
 
     async def _launch_persistent(self, profile: BrowserProfile, context_options: dict[str, Any]):
         options = dict(context_options)
-        options.update({'headless': True, 'args': profile.launch_args()})
+        options.update({'headless': self.headless, 'args': profile.launch_args()})
         executable = (os.getenv('OPS_BROWSER_EXECUTABLE_PATH') or '').strip()
         if executable:
             return await self.playwright.chromium.launch_persistent_context(

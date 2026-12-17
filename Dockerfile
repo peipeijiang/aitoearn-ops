@@ -37,6 +37,9 @@ RUN pip install --no-cache-dir --timeout 120 --retries 5 \
     && rm /tmp/chrome.deb \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=cloud-proxy /mihomo /usr/local/bin/mihomo
+# Desktop font stacks (Helvetica Neue / Segoe UI / system-ui) must not fall back
+# to the CJK font: that changes text metrics in every rendered page.
+COPY docker/fontconfig/60-aitoearn-aliases.conf /etc/fonts/conf.d/60-aitoearn-aliases.conf
 COPY app ./app
 
 RUN useradd --create-home --uid 10001 ops \
