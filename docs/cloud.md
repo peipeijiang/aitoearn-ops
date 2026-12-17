@@ -230,3 +230,12 @@ git pull --ff-only origin main
 
 没有外网时仍可用 rsync 兜底（排除 `.git/.env/data/.venv/.scratch`）：
 `rsync -az ./ tencent-gpu:/home/gxwang9/AiToEarn/aitoearn-ops/`，但那样服务器上的 `git log` 会失真，发布后应以镜像的 `org.opencontainers.image.revision` 标签为准。
+
+## 浏览器仿真（2026-12-17）
+
+登录浏览器和云工作区浏览器从四处对齐真实 Chrome，减少指纹不一致：
+
+- **有头模式**：`app/browser_channel.py` 的 `default_headless()` 先看 `OPS_BROWSER_HEADLESS`（1/true/yes/on 为 headless），否则看 `DISPLAY` 是否存在。`compose.yml` 已在容器内启动 `Xvfb :99` 并 `export DISPLAY=:99`，所以线上登录和云工作区都跑有头 Chrome；本机 macOS 没有 `DISPLAY` 时自动保持 headless。`ViewerBrowser` 和 `cloudspace._open_surface` 都用这个默认值。容器里 Chrome 会读取系统时区 `TZ`，当前 compose 未设，仍是 UTC。
+- **UA 与 Client Hints 版本**：`installed_chrome_version()` 跑安装的 Chrome `--version` 取四段版本号（如 159.0.8154.107），`build_profile` 据此生成 `Chrome/159.0.0.0` 和 `sec-ch-ua`；`OPS_BROWSER_CHROMIUM_VERSION` 仍可覆盖。此前写死的 140 与真实 159 引擎不一致。
+- **字体**：`docker/fontconfig/60-aitoearn-aliases.conf` 把 Helvetica Neue / Segoe UI / system-ui / -apple-system / sans-serif 映射到 Liberation Sans，serif → Liberation Serif，monospace → Liberation Mono，PingFang SC / Microsoft YaHei 等中文名 → WenQuanYi Zen Hei，避免文本度量被 CJK 回退字体改变。
+- **出口节流**：批量自动登录同一出口同时只跑一个浏览器，相邻两次启动间隔 `OPS_AUTO_EXIT_GAP_SECONDS`（默认 60 秒，0 关闭）；不同出口仍按 `OPS_AUTO_STAGGER_SECONDS`（默认 4 秒）错峰。
